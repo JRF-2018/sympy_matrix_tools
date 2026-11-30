@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.9.0' # Time-stamp: <2026-11-03T01:08:23Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -180,6 +180,18 @@ def _unify (s, t, sigma, local):
         return
     if type(s) != type(t):
         return
+    if isinstance(s, MatMul):
+        # The scalar coefficient is split into its factors, so that
+        # -?M unifies with (-s2)*A*A.T by ?M := s2*A*A.T.
+        sargs, targs = _matmul_args(s), _matmul_args(t)
+        if len(sargs) == len(targs):
+            yield from _unify_args(sargs, targs, sigma, local)
+        else:
+            if len(sargs) > len(targs):
+                s, t, sargs, targs = t, s, targs, sargs
+            if len(targs) <= MAX_AC_ARGS:
+                yield from _unify_assoc(sargs, targs, t, sigma, local)
+        return
     if len(s.args) != len(t.args):
         # A metavariable may stand for several arguments, e.g.
         # ?M + ?N and A + B + C, or P.T*?M*P and P.T*A*B*P.
@@ -193,8 +205,6 @@ def _unify (s, t, sigma, local):
                 if r not in seen:
                     seen.append(r)
                     yield r
-        elif isinstance(s, MatMul):
-            yield from _unify_assoc(s, t, sigma, local)
         return
 
     if _is_commutative_op(s) and len(t.args) <= MAX_PERMUTATION_ARGS:
@@ -215,7 +225,21 @@ def _is_var (a):
 def _group (t, args):
     if len(args) == 1:
         return args[0]
+    if isinstance(t, MatMul) and not any(a.is_Matrix for a in args):
+        return Mul(*args)
     return eval_matrix_ops(construct_term(t.func, *args))
+
+
+def _matmul_args (t):
+    # The factors of a MatMul with its coefficient split, e.g.
+    # (-1, s2, A, A.T) for (-s2)*A*A.T.
+    l = []
+    for a in t.args:
+        if a.is_Matrix:
+            l.append(a)
+        else:
+            l.extend(Mul.make_args(a))
+    return tuple(l)
 
 
 def _unify_ac (s, t, sigma, local):
@@ -252,10 +276,9 @@ def _unify_ac (s, t, sigma, local):
             yield from assign(vs, rest, r)
 
 
-def _unify_assoc (s, t, sigma, local):
-    # s has fewer factors than t.  A metavariable of s may take a
-    # contiguous segment of the factors of t.
-    sargs, targs = s.args, t.args
+def _unify_assoc (sargs, targs, t, sigma, local):
+    # sargs has fewer factors than targs (the factors of t).  A
+    # metavariable of sargs may take a contiguous segment of targs.
 
     def go (i, j, sigma):
         if i == len(sargs):

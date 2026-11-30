@@ -29,14 +29,15 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.10.0' # Time-stamp: <2026-11-03T03:41:31Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
+import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
     MatrixSymbol, Wild, Dummy, sympify
 from sympy import preorder_traversal
 from .apply import PredApply, Apply
 from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy
-from .unif_tools import rename_bound_symbols_uniquely
+from .unif_tools import rename_bound_symbols_uniquely, renamed_symbol
 from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     melt_theorem, auto, and_implication_normal_form, formula_str, \
     get_forall_symbols, get_syms_prems_concl, resolve_implications, \
@@ -99,6 +100,54 @@ def _variables (exprs, exclude=()):
     return sorted(vs, key=lambda v: str(v.name))
 
 
+def _base_name (name):
+    m = re.match(r'(.*[^0-9])?([0-9]+)$', name)
+    return (m.group(1) or "") if m else name
+
+
+def _outer_variables (statement):
+    # The outer bound variables of a statement before
+    # and_implication_normal_form, in its order (sorted by name).
+    vs, parts, z = [], [], statement
+    while True:
+        if isinstance(z, Implies):
+            parts.extend(z.args[:-1])
+            z = z.args[-1]
+        elif is_ForAll(z) and len(z.arguments) == 1 \
+             and isinstance(z.arguments[0], Lambda):
+            vs.extend(z.arguments[0].signature)
+            z = z.arguments[0].expr
+        else:
+            break
+    parts.append(z)
+    free = set().union(*[sympify(a).free_symbols for a in parts])
+    return sorted([v for v in vs if v in free], key=lambda v: v.name)
+
+
+def _display_statement (statement, normal):
+    # The normal form renames the bound variables, e.g. s2 to s (the
+    # digits are dropped so that the forms can be compared).  Give the
+    # outer ones their names back for printing and instance().
+    orig = _outer_variables(statement)
+    vs, body = get_forall_symbols(normal)
+    if len(orig) != len(vs) or len({v.name for v in orig}) != len(orig):
+        return normal
+    d = {}
+    for o, v in zip(orig, vs):
+        if o.name == v.name:
+            continue
+        if _base_name(o.name) != _base_name(v.name):
+            return normal
+        d[v] = o.name
+    if not d:
+        return normal
+    others = {a.name for a in normal.atoms(Symbol, MatrixSymbol)
+              if a not in d}
+    if others & set(d.values()):
+        return normal
+    return normal.xreplace({v: renamed_symbol(v, n) for v, n in d.items()})
+
+
 class Theorem:
     """A named statement with its proof.
 
@@ -123,6 +172,9 @@ class Theorem:
             statement = parse_formula(statement, symbols=symbols)
         self.name = name
         self.statement = and_implication_normal_form(statement)
+        # The statement with the names of the outer variables given by
+        # the user (self.statement may rename s2 to s).
+        self.display = _display_statement(statement, self.statement)
         self.proof = proof
         self.axiom = axiom or kind == "axiom"
         self.kind = kind or ("axiom" if axiom else "theorem")
@@ -160,7 +212,7 @@ class Theorem:
 
     def variables (self):
         """The outer bound variables of the statement."""
-        return get_forall_symbols(self.statement)[0]
+        return get_forall_symbols(self.display)[0]
 
     def instance (self, name=None, over=None, **subs):
         """The instance where the bound variables named by the keys
@@ -178,7 +230,7 @@ class Theorem:
         >>> th.instance(x=2*y)
         instance all_P[x := 2*y]: ∀y. P(2*y)
         """
-        vs, body = get_forall_symbols(self.statement)
+        vs, body = get_forall_symbols(self.display)
         byname = {str(v.name): v for v in vs}
         d = {}
         for k, t in subs.items():
@@ -201,6 +253,22 @@ class Theorem:
                 raise ValueError("%s := %s: %s is a formula." % (k, t, k))
             d[v] = t
         rest = tuple(v for v in vs if v not in d)
+        # Rename the other outer variables away from the new terms, so
+        # that ∀x y. P(x, y) with x := y is ∀y y1. P(y, y1).
+        fv = set().union(*[t.free_symbols for t in d.values()])
+        used = {a.name for a in body.atoms(Symbol, MatrixSymbol)} \
+            | {a.name for a in fv}
+        ren = {}
+        for v in rest:
+            if v in fv:
+                base, k = _base_name(v.name), 1
+                while "%s%d" % (base, k) in used:
+                    k += 1
+                used.add("%s%d" % (base, k))
+                ren[v] = renamed_symbol(v, "%s%d" % (base, k))
+        if ren:
+            body = body.xreplace(ren)
+            rest = tuple(ren.get(v, v) for v in rest)
         # Rename the inner bound symbols away from the new terms.
         body = rename_bound_symbols_uniquely([[body] + list(d.values())],
                                              free_wild=False,
@@ -208,7 +276,7 @@ class Theorem:
         body = body.xreplace(d)
         if over is None:
             over = _variables(list(d.values()),
-                              exclude=self.statement.free_symbols)
+                              exclude=self.display.free_symbols)
         over = [v for v in over if v not in rest]
         bound = rest + tuple(over)
         st = ForAll(Lambda(bound, body)) if bound else body
@@ -233,7 +301,7 @@ class Theorem:
             else func
         fname = func if isinstance(func, str) \
             else getattr(func, '__name__', 'cas')
-        st = _map_terms(self.statement, f)
+        st = _map_terms(self.display, f)
         return Theorem(name or "%s.%s" % (self.name, fname), st,
                        kind="instance", uses=[self])
 
@@ -276,7 +344,7 @@ class Theorem:
 
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
-                              formula_str(self.statement))
+                              formula_str(self.display))
 
 
 def _st (r):

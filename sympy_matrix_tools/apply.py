@@ -7,7 +7,7 @@ used for predicates with any number of arguments.
 
 See docs/wild_apply.md.
 """
-__version__ = '0.7.0' # Time-stamp: <2026-10-22T17:31:49Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
 from sympy import Expr, MatrixExpr, AppliedPredicate, Lambda,\
     sympify, Wild, Dummy
@@ -24,6 +24,14 @@ class Apply (Expr):
         if isinstance(lmd, Lambda) or callable(lmd):
             return lmd(*args, **kwargs)
         return Expr.__new__(cls, lmd, *args, **kwargs)
+
+    def _eval_is_commutative (self):
+        # A scalar function applied to arguments (e.g. a lifted Wild
+        # s2 in s2*D*D.T) is a commutative scalar unless its symbol is
+        # not; otherwise MatMul thinks it a noncommutative scalar.
+        f = self.function
+        return False if getattr(f, 'is_commutative', None) is False \
+            else True
 
     @property
     def function (self):
@@ -113,6 +121,9 @@ class MatApply (Apply, MatrixExpr):
 
 
 class PredApply (Apply, AppliedPredicate):
+    def _eval_is_commutative (self):
+        return None
+
     def __new__ (cls, lmd, *args, **kwargs):
         lmd = sympify(lmd)
         if isinstance(lmd, Lambda) or callable(lmd):

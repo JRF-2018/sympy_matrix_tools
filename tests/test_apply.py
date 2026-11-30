@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.2.3' # Time-stamp: <2022-06-25T07:25:18Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
 import pytest
 from sympy import MatrixSymbol, Symbol, Function, Predicate, Lambda, \
@@ -15,7 +15,7 @@ b = Predicate("b")
 def test_apply ():
     assert \
         str(Apply(Q, 3) + 3) \
-        == "3 + Apply(Q, 3)"
+        == "Apply(Q, 3) + 3"
     assert \
         str(MatApply(3, 3, Q, 3) + MQ) \
         == "MatApply(3, 3, Q, 3) + MQ"

@@ -5,6 +5,36 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.11.0] - 2026-11-30
+
+Fixes for problems found while proving the Gauss-Markov theorem.
+
+### Fixed
+- `Derivation.check` (`Derivation.instance`): a definition with an
+  inverse, e.g. `A = K**-1*X.T` with `Q.invertible(K)`, raised
+  `NonInvertibleMatrixError` for a random singular `K` (e.g. when
+  `X` has fewer rows than columns).  `Q.invertible(K)` is now checked
+  as soon as `K` can be evaluated, and an instance with another
+  singular inverse is skipped.
+- `Theorem` (e.g. `Derivation.theorem`) printed a bound variable
+  `s2` as `s`, and `instance(s2=...)` did not work.  The outer
+  variables keep the names given by the user in printing,
+  `variables()`, `instance()` and `cas()` (`Theorem.display`); the
+  normal form used to compare statements (`Theorem.statement`) is
+  unchanged.
+- `Theorem.instance` bound a new free symbol and another outer
+  variable of the same name together (`∀x y. P(x, y)` with
+  `x := y` was `∀y. P(y, y)`; now `∀y y1. P(y, y1)`).
+- Unification of a formula with a scalar variable in a matrix
+  product (e.g. a ledger theorem `∀... s2. s2*D*D.T = ...`) raised
+  `NotImplementedError: noncommutative scalars in MatMul`.  `Apply`
+  of a scalar function is now commutative (so `Apply(Q, 3) + 3` is
+  printed in this order, like `f(3) + 3`).
+- Unification of matrix products splits the scalar coefficient into
+  its factors, so `-?M` unifies with `(-s2)*A*A.T` (e.g.
+  `psd(N - M)` of a definition with `psd(s2*C*C.T - s2*A*A.T)`).
+
+
 ## [0.10.0] - 2026-11-03
 
 ### Added

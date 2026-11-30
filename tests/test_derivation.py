@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.7.0' # Time-stamp: <2026-10-22T17:31:49Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
-from sympy import symbols, MatrixSymbol, Eq, ZeroMatrix, Symbol
+from sympy import symbols, MatrixSymbol, Eq, ZeroMatrix, Symbol, Q, \
+    Identity
 from sympy_matrix_tools.derivation import Derivation, Grad, cas, rule
 
 n, m = symbols("n m", integer=True, positive=True)
@@ -98,3 +99,18 @@ def test_matrix_functions ():
     assert "F'(t**2)" in r
     assert "DG(t*X)[X]" in r
 
+
+def test_inverse_in_definition ():
+    # The dimensions are random, so X.T*X is often singular (m > n).
+    # Q.invertible(K) must reject the instance before A = K**-1*X.T
+    # is evaluated.
+    X = MatrixSymbol("X", n, m)
+    A = MatrixSymbol("A", m, n)
+    d = Derivation("inverse in a definition")
+    d.hypothesis(Q.invertible(K), "K_inv")
+    d.define(K, X.T*X, "K_def")
+    d.define(A, K.I*X.T, "A_def")
+    d.calc("A_unb", A*X, (K.I*X.T*X, rule("A_def")),
+           (K.I*K, rule("K_def")), (Identity(m), cas("doit")))
+    assert d.check(trials=5)
+    assert d.facts["A_unb"].steps[0].numeric == (5, 5)

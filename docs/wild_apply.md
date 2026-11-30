@@ -146,7 +146,7 @@ the pattern `Apply(F, x)` with `F = Wild("F")` matches `x + 1` with
 
 ```python
 >>> Apply(Q, 3) + 3
-3 + Apply(Q, 3)
+Apply(Q, 3) + 3
 >>> MatApply(3, 3, Q, 3) + MQ
 MatApply(3, 3, Q, 3) + MQ
 >>> And(PredApply(Q, 3), b(1))

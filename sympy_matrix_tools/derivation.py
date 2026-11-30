@@ -19,7 +19,7 @@ whoever wrote them, a human, an AI or a buggy CAS.
 As in the calc of Lean, the intermediate expressions are written in
 the script, so that the script can be read without running it.
 """
-__version__ = '0.9.0' # Time-stamp: <2026-11-03T01:08:23Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
 import random
 from sympy import Basic, Eq, Symbol, MatrixSymbol, MatrixExpr, \
@@ -28,6 +28,7 @@ from sympy import Basic, Eq, Symbol, MatrixSymbol, MatrixExpr, \
     Subs, Implies, And
 from sympy import latex as _latex
 from sympy.assumptions.assume import AppliedPredicate
+from sympy.matrices.exceptions import NonInvertibleMatrixError
 from .matrix_tools import mat_expand, mat_coeff
 from .matrix_function import mat_diff, AppliedMatrixUndef, derivative_str
 from .logic_tools import ForAll
@@ -637,19 +638,42 @@ class Derivation:
                                 key=lambda x: str(x[0])):
             values[head] = self._random_function(head, app, values, rng)
         pending = dict(defs)
-        while pending:
-            done = False
-            for k, v in list(pending.items()):
-                if not (v.free_symbols & set(pending)) \
-                   and not any(v.has(p) for p in pending):
-                    values[k] = self.evaluate(v, values)
-                    del pending[k]
-                    done = True
-            if not done:
-                raise ValueError("Circular definitions.")
-        for k in inv:
-            if self.evaluate(k, values).det() == 0:
+        unchecked = list(inv)
+
+        def ready (e):
+            return not (e.free_symbols & set(pending)) \
+                and not any(e.has(p) for p in pending)
+
+        def invertible ():
+            # Check Q.invertible(K) as soon as K can be evaluated, so
+            # that a definition with K**-1 is not evaluated for a
+            # singular K.
+            for k in list(unchecked):
+                if ready(k):
+                    unchecked.remove(k)
+                    if self.evaluate(k, values).det() == 0:
+                        return False
+            return True
+
+        try:
+            if not invertible():
                 return None
+            while pending:
+                done = False
+                for k, v in list(pending.items()):
+                    if ready(v):
+                        values[k] = self.evaluate(v, values)
+                        del pending[k]
+                        done = True
+                        if not invertible():
+                            return None
+                if not done:
+                    raise ValueError("Circular definitions.")
+            if not invertible():
+                return None
+        except (NonInvertibleMatrixError, ZeroDivisionError):
+            # Another inverse in a definition is singular.
+            return None
         return values
 
     def evaluate (self, expr, values):

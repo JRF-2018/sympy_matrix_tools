@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.10.0' # Time-stamp: <2026-11-03T03:41:31Z>
+__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -265,3 +265,40 @@ def test_rewrite_occurrence ():
     r = rewrite_goal(z, double)
     assert get_syms_prems_concl(r)[1][0] == PredApply(Ps, 2*x1, 2*x1 + 1)
     assert rewrite_goal(z, double, occurrence=2) is None
+
+
+def test_names_with_digits ():
+    # A bound s2 is printed as s2 and instance(s2=...) works, though
+    # the normal form for comparison names it s.
+    s2 = Symbol("s2", positive=True)
+    d = Derivation("names")
+    d.calc("sc", s2*(M + N), (s2*M + s2*N, cas(mat_expand)))
+    t = d.theorem("sc")
+    assert formula_str(t.statement).startswith("∀M N s. ")
+    assert str(t) == "ledger sc: ∀M N s2. s2*(M + N) = s2*M + s2*N"
+    assert t.variables() == (M, N, s2)
+    u = Symbol("u", positive=True)
+    i = t.instance(s2=2*u)
+    assert "(2*u)*(M + N)" in str(i)
+    assert i.verify()
+    th = Theorem("t", "∀x1 y. P(x1, y)", axiom=True)
+    assert str(th) == "axiom t: ∀x1 y. P(x1, y)"
+    assert str(th.instance(x1=Symbol("y"))) == "instance t[x1 := y]: ∀y y1. P(y, y1)"
+
+
+def test_scalars_and_matrices ():
+    # A scalar variable in a matrix product (lifted to Apply) is a
+    # commutative scalar, and -?M unifies with (-s2)*A*A.T.
+    ax = axioms()
+    s2 = Symbol("s2", positive=True)
+    T = dict(S, s2=s2)
+    d = Derivation("scalars")
+    d.calc("sc", s2*(M + N), (s2*M + s2*N, cas(mat_expand)))
+    sc = d.theorem("sc")
+    t = Theorem("t", "s2*(A + B) = s2*A + s2*B", by_auto(sc),
+                symbols=T)
+    assert t.verify()
+    le = Theorem("le", "mat_le(s2*A*A.T, s2*C*C.T)", axiom=True, symbols=T)
+    cor = Theorem("cor", "∀x. nonneg(x.T*(s2*C*C.T - s2*A*A.T)*x)",
+                  by_auto(le, ax["le_def"], ax["psd_def"]), symbols=T)
+    assert cor.verify()
