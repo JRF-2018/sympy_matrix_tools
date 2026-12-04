@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.5.0' # Time-stamp: <2026-10-22T16:34:30Z>
+__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -90,3 +90,36 @@ def test_non_theorems ():
     with pytest.raises(ValueError):
         prove("or_to_and", Implies(Or(A, B), A),
               disjI1, ccontr, botE, max_nodes=60)
+
+
+def test_printed_as_written ():
+    # Printed as written, proved and used in the normal form.
+    syll = Theorem("syll", "(A → B) ∧ (B → C) → (A → C)", by_auto())
+    contra = Theorem("contra", "(A → B) → (¬B → ¬A)", by_auto())
+    assert str(syll) == "theorem syll: ((A → B) ∧ (B → C)) → (A → C)"
+    assert str(contra) == "theorem contra: (A → B) → (¬B → ¬A)"
+    assert syll.verify() and contra.verify()
+    assert formula_str(contra.statement) == "¬(A ∧ (A → B) ∧ ¬B)"
+    lines = contra.explain().splitlines()
+    assert lines[0] == "theorem contra: (A → B) → (¬B → ¬A)"
+    assert lines[1] == "  normal form: ¬(A ∧ (A → B) ∧ ¬B)"
+    # No normal form line if it is printed the same.
+    assert "normal form" not in exI.explain()
+    # Two theorems with the same normal form are printed differently,
+    # but are the same statement for the tactics.
+    contra2 = Theorem("contra2", "(A → B) ∧ ¬B → ¬A", by_auto())
+    assert str(contra2) != str(contra)
+    assert contra2.statement == contra.statement
+    P, Q, R = symbols("P Q R")
+    use = Theorem("use", Implies(And(Implies(P, Q), Implies(Q, R)),
+                                 Implies(P, R)), by_auto(syll))
+    assert use.verify()
+    # variables() and instance() follow the normal form, which explain()
+    # shows, and an instance is printed in the normal form.
+    t = Theorem("t", "∀x. P(x) → (∀y. Q(y) → P(x))", by_auto())
+    assert str(t) == "theorem t: ∀x. P(x) → (∀y. Q(y) → P(x))"
+    assert "normal form: ∀x y. (P(x) ∧ Q(y)) → P(x)" in t.explain()
+    assert [str(v) for v in t.variables()] == ["x", "y"]
+    c = Symbol("c")
+    assert str(t.instance(y=c)) \
+        == "instance t[y := c]: ∀c x. (P(x) ∧ Q(c)) → P(x)"

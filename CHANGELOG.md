@@ -5,6 +5,26 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.13.0] - 2026-12-04
+
+Found while writing a lecture note on propositional logic.
+
+### Changed
+- A `Theorem` is printed as written (`Theorem.given`), e.g.
+  `theorem contra: (A → B) → (¬B → ¬A)`, instead of in its normal
+  form (`¬(A ∧ (A → B) ∧ ¬B)`).  `explain()` adds a line
+  `normal form: ...` when the normal form is printed differently.
+  The proofs, the tactics, `variables()`, `instance()` and `cas()`
+  use the normal form as before, and the theorems made by
+  `instance()` and `cas()` are printed in it.  The printed form of
+  some theorems changed, e.g. `ex_unfold`, `or_unfold` and `exE`
+  are printed as defined.
+
+### Fixed
+- `Derivation._repr_latex_`: the space after "obligation", lost in
+  0.12.0.
+
+
 ## [0.12.0] - 2026-12-04
 
 Fixes for problems found while writing a lecture note on the

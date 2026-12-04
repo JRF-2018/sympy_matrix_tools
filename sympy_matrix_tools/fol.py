@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
 
 import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
@@ -162,6 +162,24 @@ class Theorem:
     uses are the theorems that the proof uses; they are taken from the
     tactic.  dependencies() and explain() show what a theorem rests
     on.
+
+    The statement is kept as written (given), which is printed, and in
+    a normal form (statement, by and_implication_normal_form), which
+    is proved and used by the tactics.  display is the normal form
+    with the names of the outer variables given by the user; it is
+    used by variables(), instance() and cas().  explain() shows the
+    normal form if it is printed differently.
+
+    >>> contra = Theorem("contra", "(A → B) → (¬B → ¬A)", by_auto())
+    >>> contra
+    theorem contra: (A → B) → (¬B → ¬A)
+    >>> contra.verify()
+    True
+    >>> print(contra.explain())
+    theorem contra: (A → B) → (¬B → ¬A)
+      normal form: ¬(A ∧ (A → B) ∧ ¬B)
+      proof: auto()
+      verified: yes
     """
 
     def __init__ (self, name, statement, proof=None, axiom=False,
@@ -171,6 +189,8 @@ class Theorem:
             from .logic_parser import parse_formula
             statement = parse_formula(statement, symbols=symbols)
         self.name = name
+        # The statement as written, for printing.
+        self.given = statement
         self.statement = and_implication_normal_form(statement)
         # The statement with the names of the outer variables given by
         # the user (self.statement may rename s2 to s).
@@ -283,7 +303,10 @@ class Theorem:
         if name is None:
             name = "%s[%s]" % (self.name, ", ".join(
                 "%s := %s" % (str(v.name), t) for v, t in d.items()))
-        return Theorem(name, st, kind="instance", uses=[self])
+        th = Theorem(name, st, kind="instance", uses=[self])
+        # Made from the normal form; print it in the normal form.
+        th.given = th.display
+        return th
 
     def cas (self, func="doit", name=None):
         """The theorem whose terms are computed by SymPy (a function or
@@ -302,8 +325,10 @@ class Theorem:
         fname = func if isinstance(func, str) \
             else getattr(func, '__name__', 'cas')
         st = _map_terms(self.display, f)
-        return Theorem(name or "%s.%s" % (self.name, fname), st,
-                       kind="instance", uses=[self])
+        th = Theorem(name or "%s.%s" % (self.name, fname), st,
+                     kind="instance", uses=[self])
+        th.given = th.display
+        return th
 
     def dependencies (self):
         """All the theorems that this theorem rests on, the used ones
@@ -321,6 +346,9 @@ class Theorem:
         """A text that shows the statement, how it is proved, and the
         axioms and ledger facts that it rests on."""
         lines = [repr(self)]
+        normal = formula_str(self.display)
+        if normal != formula_str(self.given):
+            lines.append("  normal form: %s" % normal)
         if self.kind == "theorem":
             how = getattr(self.proof, 'desc', None)
             if how:
@@ -344,7 +372,7 @@ class Theorem:
 
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
-                              formula_str(self.display))
+                              formula_str(self.given))
 
 
 def _st (r):

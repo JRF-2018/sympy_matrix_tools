@@ -105,10 +105,10 @@ listed in `AXIOMS`.  The usual rules are theorems proved from them
 >>> for th in [ex_fold, ex_unfold, ccontr, exI, exE, excluded_middle]:
 ...     print(th)
 axiom ex_fold: ∀P. (∀R. (∀x. P(x) → R) → R) → (∃y. P(y))
-axiom ex_unfold: ∀P R. ((∃y. P(y)) ∧ (∀x. P(x) → R)) → R
+axiom ex_unfold: ∀P. (∃y. P(y)) → (∀R. (∀x. P(x) → R) → R)
 axiom ccontr: ∀A. ¬¬A → A
 theorem exI: ∀P x. P(x) → (∃y. P(y))
-theorem exE: ∀C P. ((∃y. P(y)) ∧ (∀x. P(x) → C)) → C
+theorem exE: ∀P C. ((∃y. P(y)) ∧ (∀x. P(x) → C)) → C
 theorem excluded_middle: ∀A. A ∨ ¬A
 >>> all(th.verify() for th in THEOREMS)
 True
@@ -171,6 +171,48 @@ prem 0: ∀x1 y. (∀y2. P(x1, y2)) → P(?x(x1, y), y)
 gl*: ∀y1. (∃x2. ∀y3. P(x2, y3)) → (∃x3. P(x3, y1))
 ---
 gl*: ∀y. (∃x. ∀y1. P(x, y1)) → (∃x1. P(x1, y))
+
+```
+
+### The written form and the normal form
+
+A theorem keeps its statement in two forms.  It is printed as written
+(`th.given`), and proved and used by the tactics in a normal form
+(`th.statement`, by `and_implication_normal_form`), where the
+premises are collected and the inner `∀` are moved out.  `explain()`
+adds a line with the normal form when it is printed differently, so
+that you can see what was proved.  Two theorems written differently
+may have the same normal form; they are the same statement for the
+tactics.
+
+```python
+>>> contra = Theorem("contra", "(A → B) → (¬B → ¬A)", by_auto())
+>>> contra.verify()
+True
+>>> print(contra.explain())
+theorem contra: (A → B) → (¬B → ¬A)
+  normal form: ¬(A ∧ (A → B) ∧ ¬B)
+  proof: auto()
+  verified: yes
+
+```
+
+Here `¬X` is `X → ⊥` (`parse_formula` writes it so, and `X → ⊥` is
+printed as `¬X`).  The premises `A → B`, `¬B` and `A` are collected,
+and the normal form `(A ∧ (A → B) ∧ ¬B) → ⊥` is printed as
+`¬(A ∧ (A → B) ∧ ¬B)`: "A, A → B and ¬B do not hold together".
+`variables()`, `instance()` and `cas()` follow the normal form (with
+the names of the outer variables as written), and their results are
+printed in the normal form.
+
+```python
+>>> t = Theorem("t", "∀x. P(x) → (∀y. Q(y) → P(x))", by_auto())
+>>> t
+theorem t: ∀x. P(x) → (∀y. Q(y) → P(x))
+>>> t.variables()
+(x, y)
+>>> t.instance(y=Symbol("c"))
+instance t[y := c]: ∀c x. (P(x) ∧ Q(c)) → P(x)
 
 ```
 

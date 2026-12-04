@@ -371,6 +371,9 @@ Limits to tell the user about:
     `Derivative(x(t), t)` (which is a scalar `Derivative`).
   * `derivative_str(expr)` shows derivatives as `x'(t)`, `F'(a)` and
     `DF(a)[d]`, which is easier to read than the default `Subs(...)`.
+  * A `Theorem` is printed as written, but proved and used in a normal
+    form; `explain()` shows the normal form when it differs, and
+    `variables()` and `instance()` follow it.
   * Dummy names such as `_xi_1` and `_s_1` in derivatives are bound
     variables of `Subs`; they are not free symbols.
   * `fix_ExpectationMatrix_expand()` and

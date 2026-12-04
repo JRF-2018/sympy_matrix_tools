@@ -19,7 +19,7 @@ whoever wrote them, a human, an AI or a buggy CAS.
 As in the calc of Lean, the intermediate expressions are written in
 the script, so that the script can be read without running it.
 """
-__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
+__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
 
 import random
 from sympy import Basic, Eq, Symbol, MatrixSymbol, MatrixExpr, \
@@ -1011,7 +1011,7 @@ class Derivation:
                                        self._symbolic_str(st.symbolic),
                                        self._numeric_str(st.numeric)))))
             for p, by in f.obligations:
-                rows.append(r"\quad%s %s: %s"
+                rows.append(r"\quad%s\ %s: %s"
                             % (_tex_text("obligation"), latex(p),
                                _tex_text(("discharged by " + by)
                                          if by else "OPEN")))
