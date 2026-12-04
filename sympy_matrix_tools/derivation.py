@@ -19,12 +19,12 @@ whoever wrote them, a human, an AI or a buggy CAS.
 As in the calc of Lean, the intermediate expressions are written in
 the script, so that the script can be read without running it.
 """
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
 
 import random
 from sympy import Basic, Eq, Symbol, MatrixSymbol, MatrixExpr, \
     ImmutableMatrix, Matrix, Rational, Integer, ZeroMatrix, Identity, \
-    MatAdd, MatMul, Add, Q, diff, sympify, Dummy, Lambda, Derivative, \
+    MatAdd, MatMul, MatPow, Add, Q, diff, sympify, Dummy, Lambda, Derivative, \
     Subs, Implies, And
 from sympy import latex as _latex
 from sympy.assumptions.assume import AppliedPredicate
@@ -149,6 +149,8 @@ class rule (Justification):
                 add(lambda: e.subs(a, b))
                 add(lambda: e.xreplace({a: b}))
                 add(lambda: _subs_part(e, a, b))
+                for side in ("left", "right"):
+                    add(lambda: _subs_pow(e, a, b, side))
         return cands
 
     def __str__ (self):
@@ -192,6 +194,32 @@ def _subs_part (e, old, new):
             return MatMul(*(a[:i] + [new] + a[i + k:]))
         return e.replace(lambda u: find(u) is not None, repl)
     return e
+
+
+def _subs_pow (e, old, new, side):
+    """Replace X**k = old by new in X**m (m > k), where old is X**k
+    or X*...*X: X**m becomes X**(m - k)*new (side "left") or
+    new*X**(m - k) (side "right")."""
+    if isinstance(old, MatPow) and old.exp.is_Integer:
+        X, k = old.base, old.exp
+    elif isinstance(old, MatMul) and len(old.args) > 1 \
+         and all(a == old.args[0] for a in old.args):
+        X, k = old.args[0], Integer(len(old.args))
+    else:
+        return e
+    if k <= 0:
+        return e
+
+    def match (u):
+        return isinstance(u, MatPow) and u.base == X \
+            and u.exp.is_Integer and u.exp > k
+
+    def repl (u):
+        rest = MatPow(X, u.exp - k).doit()
+        if side == "left":
+            return MatMul(rest, new)
+        return MatMul(new, rest)
+    return e.replace(match, repl)
 
 
 def _is_zero (e):
@@ -239,6 +267,33 @@ def symbolic_equal (a, b, symmetric=()):
         return False
     except Exception:
         return False
+
+
+# The special characters of TeX, written in math mode, where both
+# LaTeX and MathJax read them (MathJax shows "\_" in \text{} as it is).
+_TEX_SPECIALS = {
+    "\\": r"\backslash ", "_": r"\_", "^": r"\hat{\ }", "{": r"\{",
+    "}": r"\}", "#": r"\#", "$": r"\$", "%": r"\%", "&": r"\&",
+    "~": r"\sim ",
+}
+
+
+def _tex_text (s, cmd=r"\text"):
+    r'''s as text in math mode: \text{...} (or cmd{...}) with the
+    special characters of TeX outside it.'''
+    r = []
+    buf = ""
+    for ch in s:
+        if ch in _TEX_SPECIALS:
+            if buf:
+                r.append(r"%s{%s}" % (cmd, buf))
+                buf = ""
+            r.append(_TEX_SPECIALS[ch])
+        else:
+            buf += ch
+    if buf:
+        r.append(r"%s{%s}" % (cmd, buf))
+    return "".join(r)
 
 
 # Facts and steps.
@@ -706,9 +761,16 @@ class Derivation:
         G = ImmutableMatrix(r, c, lambda i, j: diff(f, X[i, j]))
         return G.xreplace(dict(zip(X, xv)))
 
-    def check (self, trials=3, seed=0):
+    def check (self, trials=3, seed=0, strict=False):
         """Check every step and fact numerically.  Return True if no
-        failure is found."""
+        numerical check fails.
+
+        A step that fails the symbolic check and cannot be checked
+        numerically (n/a) is not a failure, nor is an asserted step.
+        With strict=True, check returns False also if unverified()
+        lists something: such a step, an asserted step or an open
+        obligation.
+        """
         rng = random.Random(seed)
         instances = []
         tries = 0
@@ -745,7 +807,36 @@ class Derivation:
                     st.numeric = (n, len(instances))
                     ok = ok and n == len(instances)
                 prev = st.expr
+        if strict and self.unverified():
+            return False
         return ok
+
+    def unverified (self):
+        """Return the steps and facts that nothing has checked, as a
+        list of (fact name, step number or None, reason), where reason
+        is "asserted" (a step without justification), "unchecked" (a
+        step that fails the symbolic check and passes no numerical
+        check, e.g. n/a) or "open obligation".  Numerical failures are
+        not listed (check returns False for them).  Call check first:
+        before it, a step that fails the symbolic check is unchecked.
+        """
+        def passed (num):
+            return isinstance(num, tuple) and num[1] > 0 \
+                and num[0] == num[1]
+        r = []
+        for name in self.order:
+            f = self.facts[name]
+            for i, st in enumerate(f.steps):
+                if not st.justifications:
+                    r.append((name, i + 1, "asserted"))
+                elif st.symbolic is not True and not passed(st.numeric):
+                    r.append((name, i + 1, "unchecked"))
+            if hasattr(f, 'solved') and not passed(f.numeric):
+                r.append((name, None, "unchecked"))
+            for p, by in f.obligations:
+                if by is None:
+                    r.append((name, None, "open obligation"))
+        return r
 
     def _check_solved (self, f, instances):
         fact_name, x = f.solved
@@ -905,22 +996,24 @@ class Derivation:
 
     def _repr_latex_ (self):
         latex = lambda e: self._show(e, _latex)
-        rows = [r"\textbf{%s}" % self.title.replace("_", r"\_")]
+        rows = [_tex_text(self.title, r"\textbf")]
         for name in self.order:
             f = self.facts[name]
-            nm = name.replace("_", r"\_")
-            rows.append(r"\text{[%s] %s:}\ %s" % (f.kind, nm, latex(f.prop)))
+            rows.append(r"%s\ %s" % (_tex_text("[%s] %s:" % (f.kind, name)),
+                                      latex(f.prop)))
             if f.steps:
                 rows.append(r"\quad %s" % latex(f.start))
                 for st in f.steps:
-                    lab = st.label().replace("_", r"\_")
-                    rows.append(r"\quad = %s & \text{%s; %s, %s}"
-                                % (latex(st.expr), lab,
-                                   self._symbolic_str(st.symbolic),
-                                   self._numeric_str(st.numeric)))
+                    rows.append(r"\quad = %s & %s"
+                                % (latex(st.expr),
+                                   _tex_text("%s; %s, %s" % (
+                                       st.label(),
+                                       self._symbolic_str(st.symbolic),
+                                       self._numeric_str(st.numeric)))))
             for p, by in f.obligations:
-                rows.append(r"\quad\text{obligation } %s: \text{%s}"
-                            % (latex(p), ("discharged by " + by)
-                               .replace("_", r"\_") if by else "OPEN"))
+                rows.append(r"\quad%s %s: %s"
+                            % (_tex_text("obligation"), latex(p),
+                               _tex_text(("discharged by " + by)
+                                         if by else "OPEN")))
         return r"$\begin{array}{ll}" + r"\\".join(rows) \
             + r"\end{array}$"

@@ -5,6 +5,38 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.12.0] - 2026-12-04
+
+Fixes for problems found while writing a lecture note on the
+derivation ledger.
+
+### Added
+- `Derivation.unverified()` lists what nothing has checked: asserted
+  steps, steps that fail the symbolic check and pass no numerical
+  check (e.g. `n/a` for a hypothesis that random values do not
+  satisfy), and open obligations.
+- `Derivation.check(strict=True)` returns `False` also if
+  `unverified()` is not empty.  The default (`strict=False`) is
+  unchanged: `False` only for a numerical failure.
+
+### Changed
+- `mat_expand` expands a power of a sum to a positive integer, e.g.
+  `(A + B)**2` to `A**2 + A*B + B*A + B**2` (`MatPow.expand()` leaves
+  it), and takes scalar coefficients out of powers
+  (`(2*x*B)**2` to `4*x**2*B**2`).  So the symbolic check of the
+  ledger accepts `(A + B)**2 = A**2 + A*B + B*A + B**2` by
+  `cas("expand")` or `cas(mat_expand)`.
+- `rule` rewrites inside a power: with `Eq(Q**2, Q + I)`, `Q**3`
+  becomes `Q*(Q + I)` or `(Q + I)*Q`.
+
+### Fixed
+- `Derivation._repr_latex_`: the title was put into `\textbf{}`
+  without escaping (a title with `^` broke in MathJax), and `_` in
+  the names (e.g. `cas mat_expand`, `rule A_sym`) was shown as `\_`
+  in MathJax.  The special characters of TeX are now written outside
+  `\text{}`/`\textbf{}`.
+
+
 ## [0.11.0] - 2026-11-30
 
 Fixes for problems found while proving the Gauss-Markov theorem.

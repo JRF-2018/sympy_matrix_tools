@@ -13,7 +13,7 @@ the corresponding operations for **non-commutative matrix expressions**:
 | `mat_collect(X, Y)` | collect all terms `C*Y` of `X` into `(sum of C)*Y` |
 | `mat_divide(X, Y)` | multiply `X` by `Y**-1` and cancel `Y` where possible |
 | `mat_trivial_divide(X)` | cancel products like `(A*B)**-1*A*B` |
-| `mat_expand(X)` | `expand()` that also expands scalar coefficients |
+| `mat_expand(X)` | `expand()` that also expands scalar coefficients and powers of sums |
 | `partial_apply(X, arg, f)` | apply `f` only to the subexpression `arg` |
 
 They are typically used to transform the result of a derivation by
@@ -176,6 +176,20 @@ In SymPy 1.14, `MatMul.expand()` doesn't expand scalar coefficients,
 and `x1*x1**(N - 2)` is not combined.  `mat_expand(X)` expands them and
 applies `powsimp` to them.  `expand_inner=True` of `mat_collect` uses
 `mat_expand`.
+
+`MatPow.expand()` leaves a power of a sum such as `(M1 + M2)**2` as it
+is (and SymPy turns `(M1 + M2)*(M1 + M2)` back into it).
+`mat_expand` expands a power of a sum to a positive integer, keeping
+the order of the factors, and takes scalar coefficients out of the
+powers.
+
+```python
+>>> mat_expand((M1 + M2) ** 2)
+M1**2 + M2**2 + M1*M2 + M2*M1
+>>> mat_expand((M1 + 2 * x1 * M2) ** 2)
+(2*x1)*M1*M2 + (2*x1)*M2*M1 + (4*x1**2)*M2**2 + M1**2
+
+```
 
 The following also shows `expand_pow` with symbolic exponents: `2`
 splits `M1**N` as `M1**(N - 2)*M1**2`, and the dict

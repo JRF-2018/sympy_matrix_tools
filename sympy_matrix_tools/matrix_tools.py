@@ -9,7 +9,7 @@ has fix_ExpectationMatrix_expand for sympy.stats.
 
 See docs/matrix_tools.md.
 """
-__version__ = '0.7.0' # Time-stamp: <2026-10-22T17:31:49Z>
+__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
 
 from sympy import Basic, Mul, Add, MatMul, MatAdd, Integer, \
   Identity, MatPow, Pow, Inverse, Transpose, powsimp
@@ -79,6 +79,37 @@ def fix_ExpectationMatrix_expand ():
   ExpectationMatrix.expand = _ExpectationMatrix_fixed_expand
 
 
+def _is_matpow_of_sum (e):
+  return isinstance(e, MatPow) and isinstance(e.base, MatAdd) \
+    and e.exp.is_Integer and e.exp > 0
+
+
+def _expand_matpow_of_sum (X):
+  # (A + B)**k -> the sum of the products of the terms.  Not by
+  # MatMul(A + B, A + B), which SymPy turns back into (A + B)**2.
+  if not isinstance(X, Basic) or not X.has(MatPow):
+    return X
+
+  def repl (e):
+    b = _expand_matpow_of_sum(e.base).expand()
+    terms = list(b.args) if isinstance(b, MatAdd) else [b]
+    prods = [()]
+    for i in range(int(e.exp)):
+      prods = [p + (t,) for p in prods for t in terms]
+    return MatAdd(*[MatMul(*p).doit() for p in prods]).doit()
+
+  def is_scaled_pow (e):
+    # (c*A)**k, which SymPy makes of (c*A)*(c*A).
+    return isinstance(e, MatPow) and isinstance(e.base, MatMul) \
+      and e.exp.is_Integer and e.base.args[0].is_commutative
+
+  def scaled_pow (e):
+    c, m = e.base.as_coeff_mmul()
+    return (c ** e.exp * MatPow(m.doit(), e.exp).doit()).doit()
+  X = X.replace(_is_matpow_of_sum, repl)
+  return X.replace(is_scaled_pow, scaled_pow)
+
+
 def mat_expand (X, **hints):
   """expand() that also expands and powsimp's scalar coefficients of MatMul.
 
@@ -91,8 +122,18 @@ def mat_expand (X, **hints):
   >>> M1 = MatrixSymbol("M1", N, N)
   >>> mat_expand(x1 * x1 ** (N - 2) * (M1 + M1 ** 2))
   x1**(N - 1)*M1**2 + x1**(N - 1)*M1
+
+  A power of a sum of matrices to a positive integer is expanded too,
+  which MatPow.expand() leaves as it is.
+
+  >>> A = MatrixSymbol("A", N, N)
+  >>> B = MatrixSymbol("B", N, N)
+  >>> mat_expand((A + B) ** 2)
+  A**2 + B**2 + A*B + B*A
   """
+  X = _expand_matpow_of_sum(X)
   X = X.expand(**hints).doit()
+  X = _expand_matpow_of_sum(X)
   return X.replace(
     lambda e: isinstance(e, MatMul),
     lambda e: MatMul(*[powsimp(x.expand(**hints)) if x.is_commutative else x

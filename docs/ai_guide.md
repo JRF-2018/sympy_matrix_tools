@@ -114,6 +114,11 @@ How to read the result:
   * `asserted` steps have no justification; prefer to give one.
   * An `OPEN` obligation (e.g. `Q.invertible(K)`) must be assumed or
     proved.
+  * `check()` returns `True` unless a numerical check fails, so a step
+    with `symbolic: FAILED` and `numeric: n/a` (checked by nothing)
+    does not make it `False`.  `d.unverified()` lists such steps,
+    asserted steps and open obligations; `d.check(strict=True)` is
+    `False` if there are any.
 
 See [derivation.md](derivation.md) for `solve_linear`, obligations
 and the LaTeX output.
@@ -360,7 +365,8 @@ Limits to tell the user about:
   * `Predicate` takes one argument; use `PredApply(P, x, y)`.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.
-  * `MatMul.expand()` leaves scalar coefficients; use `mat_expand`.
+  * `MatMul.expand()` leaves scalar coefficients, and `MatPow.expand()`
+    leaves `(A + B)**2`; use `mat_expand`.
   * Write the derivative of a `MatrixFunction` as `x(t).diff(t)`, not
     `Derivative(x(t), t)` (which is a scalar `Derivative`).
   * `derivative_str(expr)` shows derivatives as `x'(t)`, `F'(a)` and

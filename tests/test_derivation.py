@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
 
 from sympy import symbols, MatrixSymbol, Eq, ZeroMatrix, Symbol, Q, \
     Identity
 from sympy_matrix_tools.derivation import Derivation, Grad, cas, rule
+from sympy_matrix_tools.matrix_tools import mat_expand
 
 n, m = symbols("n m", integer=True, positive=True)
 A = MatrixSymbol("A", n, n)
@@ -114,3 +115,60 @@ def test_inverse_in_definition ():
            (K.I*K, rule("K_def")), (Identity(m), cas("doit")))
     assert d.check(trials=5)
     assert d.facts["A_unb"].steps[0].numeric == (5, 5)
+
+
+def test_power_of_sum ():
+    B = MatrixSymbol("B", n, n)
+    d = Derivation("(A + B)^2")
+    e = A**2 + A*B + B*A + B**2
+    d.calc("sq", (A + B)**2, (e, cas("expand")))
+    d.calc("sq2", (A + B)**2, (e, cas(mat_expand)))
+    # Wrong: A*B = B*A is not given.
+    d.calc("bad", (A + B)**2, (A**2 + 2*A*B + B**2, cas(mat_expand)))
+    assert [d.facts[k].steps[0].symbolic for k in ("sq", "sq2", "bad")] \
+        == [True, True, False]
+    assert not d.check(trials=2)
+
+
+def test_rule_in_power ():
+    Qm = MatrixSymbol("Q", n, n)
+    I = Identity(n)
+    d = Derivation("Q**2 = Q + I")
+    d.hypothesis(Eq(Qm**2, Qm + I), "QQ")
+    d.calc("q3", Qm**3, (Qm*(Qm + I), rule("QQ")))
+    d.calc("q3r", Qm**3, ((Qm + I)*Qm, rule("QQ")))
+    d.calc("q4", A*Qm**4*A, (A*Qm**2*(Qm + I)*A, rule("QQ")))
+    d.calc("bad", Qm**3, (Qm*Qm, rule("QQ")))
+    assert [d.facts[k].steps[0].symbolic
+            for k in ("q3", "q3r", "q4", "bad")] == [True, True, True, False]
+
+
+def test_latex_escapes ():
+    d = Derivation("(A + B)^2 & {x}_1")
+    d.hypothesis(Eq(A.T, A), "A_sym")
+    d.calc("A_sq", A.T*A, (A**2, rule("A_sym"), cas(mat_expand)))
+    s = d._repr_latex_()
+    assert r"\textbf{(A + B)}\hat{\ }\textbf{2 }\&\textbf{ }\{" \
+        r"\textbf{x}\}\_\textbf{1}" in s
+    # "\_" outside \text{}, where MathJax reads it.
+    assert r"\text{[hypothesis] A}\_\text{sym:}" in s
+    assert r"\text{rule A}\_\text{sym; cas mat}\_\text{expand; ok, " in s
+    assert r"\text{mat\_" not in s
+
+
+def test_unverified ():
+    B = MatrixSymbol("B", n, n)
+    d = Derivation("unverified steps")
+    d.hypothesis(Eq(A*B, B*A), "AB")
+    # Wrong, and not checked numerically (AB is not respected).
+    d.calc("bad", A*B, (A*A, rule("AB")))
+    d.calc("asserted", (A + B).T, A.T + B.T)
+    d.calc("good", (A*B).T, (B.T*A.T, cas("doit")))
+    assert d.check(trials=2)
+    assert not d.check(trials=2, strict=True)
+    assert d.unverified() == [("bad", 1, "unchecked"),
+                              ("asserted", 1, "asserted")]
+    d2 = Derivation("all verified")
+    d2.calc("good", (A*B).T, (B.T*A.T, cas("doit")))
+    assert d2.check(trials=2, strict=True)
+    assert d2.unverified() == []

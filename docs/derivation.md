@@ -40,7 +40,8 @@ with random values, so that a wrong step is found at once.
 | `rule(name)` | a justification: rewrite by the named fact, in either direction |
 | `d.solve_linear(name, fact_name, x)` | derive `x = -K**-1*c` from the fact `K*x + c = 0`, with the obligation that `K` is invertible |
 | `d.alias(expr, name)` | show `expr` as `name` in the reports (only for display) |
-| `d.check(trials=3, seed=0)` | check every step numerically; return `True` if no failure is found |
+| `d.check(trials=3, seed=0, strict=False)` | check every step numerically; return `True` if no numerical check fails (with `strict=True`, also `False` if `unverified()` is not empty) |
+| `d.unverified()` | the steps and facts that nothing has checked: asserted steps, steps with `symbolic: FAILED` and no numerical check (`n/a`), open obligations |
 | `d.report()`, `d.summary()` | a text report, and the counts of steps, assertions, failures and open obligations |
 | `Grad(f, x)` | the unevaluated gradient of a scalar `f` by a matrix `x` (`doit()` computes it) |
 | `d.theorem(name)` | the derived fact as a `Theorem` of the logic tools (kind `"ledger"`), see [fol.md](fol.md) |
@@ -128,8 +129,36 @@ False
 
 ```
 
+`check()` returns `True` unless a numerical check fails.  A wrong step
+that cannot be checked numerically is not found by it: here the rule
+`AB` (a constraint that random values do not satisfy) is misused, so
+the step fails the symbolic check and is "n/a" numerically, and
+`check()` still returns `True`.  Read the report, or use
+`unverified()` or `check(strict=True)`:
+
+```python
+>>> C = MatrixSymbol("C", n, n)
+>>> D = MatrixSymbol("D", n, n)
+>>> d4 = Derivation("An unchecked step")
+>>> d4.hypothesis(Eq(C*D, D*C), "CD")
+>>> d4.calc("bad", C*D, (C*C, rule("CD")))
+>>> d4.calc("asserted", (C + D).T, C.T + D.T)
+>>> d4.check(trials=3)
+True
+>>> d4.check(trials=3, strict=True)
+False
+>>> d4.unverified()
+[('bad', 1, 'unchecked'), ('asserted', 1, 'asserted')]
+
+```
+
+An asserted step is listed even if its numerical check passes; give
+it a justification (e.g. `cas("doit")`) to remove it from the list.
+
 In a notebook, a `Derivation` is shown as a LaTeX table by
-`_repr_latex_`.
+`_repr_latex_`.  The title and the names are written as text, with
+the special characters of TeX (`_`, `^`, `&`, ...) escaped so that
+both MathJax and LaTeX show them.
 
 
 ## Undefined functions in a ledger
@@ -198,8 +227,11 @@ ledger facts and proofs in the logic are combined.
 
 The symbolic check applies the justifications to the previous
 expression and compares the result with the written expression after
-`mat_expand`.  A rule rewrites in both directions, also the transposed
-form of the fact, a part of a sum and a contiguous part of a product.
+`mat_expand` (which also expands a power of a sum such as
+`(A + B)**2`).  A rule rewrites in both directions, also the transposed
+form of the fact, a part of a sum, a contiguous part of a product and
+a part of a power: with `Eq(Q**2, Q + I)`, `Q**3` becomes
+`Q*(Q + I)` or `(Q + I)*Q`.
 For (1, 1) matrices, a term and its transpose are identified, using the
 symmetry `X.T = X` of the facts cited in the step.
 

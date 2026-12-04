@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.4.0' # Time-stamp: <2026-10-22T14:29:04Z>
+__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
 
 import pytest
 from sympy import MatrixSymbol, Symbol, MatMul, Rational, Identity
@@ -237,3 +237,16 @@ def test_mat_trivial_divide ():
     assert \
         mat_trivial_divide(z) \
         == M1 + Identity(N)
+
+
+def test_mat_expand_power_of_sum ():
+    # MatPow.expand() leaves (M1 + M2)**2 as it is.
+    assert mat_expand((M1 + M2) ** 2) \
+        == M1 ** 2 + M1 * M2 + M2 * M1 + M2 ** 2
+    assert mat_expand(M2 * (M1 + I) ** 2) == M2 * M1 ** 2 + 2 * M2 * M1 + M2
+    # Scalar coefficients are taken out of the powers.
+    assert mat_expand((M1 + 2 * x1 * M2) ** 2) \
+        == M1 ** 2 + 2 * x1 * M1 * M2 + 2 * x1 * M2 * M1 + 4 * x1 ** 2 * M2 ** 2
+    # Not for other exponents.
+    assert mat_expand((M1 + M2) ** -1) == (M1 + M2) ** -1
+    assert mat_expand((M1 + M2) ** N) == (M1 + M2) ** N
