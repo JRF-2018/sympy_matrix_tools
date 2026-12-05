@@ -29,12 +29,13 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
+__version__ = '0.20.0' # Time-stamp: <2026-12-05T15:23:48Z>
 
 import itertools
 import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
-    MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S, Equality
+    MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S, Equality, \
+    Basic
 from sympy.assumptions.assume import AppliedPredicate
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy import preorder_traversal
@@ -47,8 +48,9 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     iter_resolve_implications, iter_remove_trivial_assumptions, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
-    _SUBST_ERRORS, FrozenGoal
-from .hounif import eval_matrix_ops
+    _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
+    formula_match
+from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
     ImmutableMatrix, Integer
@@ -592,9 +594,9 @@ def _tactic (f, desc, uses, index=None):
         y = f(z)
         if collapsed(z, y):
             prems = get_syms_prems_concl(z)[1]
-            if isinstance(index, int) and -len(prems) <= index < len(prems):
-                which = "the subgoal %d (%s)" % (index,
-                                                formula_str(prems[index]))
+            i = None if index is None else get_prems_index(prems, index)
+            if i is not None:
+                which = "the subgoal %d (%s)" % (i, formula_str(prems[i]))
             else:
                 which = "a subgoal"
             _failure[0] = "%s made %s False." % (desc, which)
@@ -675,22 +677,105 @@ def _solves (tactic, x):
     return not prems and isinstance(il, FrozenGoal)
 
 
-def _on_subgoal (tactic, index):
-    # The tactic applied to the subgoal of the index alone: the
-    # subgoal is removed if the tactic proves it.  A subgoal with
-    # metavariables (shared with other subgoals) is not tried.
+def _pick (z, index):
+    # The number of the subgoal of z chosen by index (see
+    # logic_tools.get_prems_index), or None.
+    return get_prems_index(get_syms_prems_concl(z)[1], index)
+
+
+def _index_str (c):
+    # An index (a number or a condition of formula_match) as text.
+    if isinstance(c, type):
+        return c.__name__
+    if isinstance(c, str):
+        return repr(c)
+    if isinstance(c, tuple) and len(c) == 2 and isinstance(c[0], str):
+        return "(%r, %s)" % (c[0], _index_str(c[1]))
+    if isinstance(c, (list, tuple)):
+        return "[%s]" % ", ".join(_index_str(a) for a in c)
+    if isinstance(c, Basic):
+        return formula_str(c) if isinstance(c, Boolean) else _term_str(c)
+    return str(c)
+
+
+def _index_opt (index, default=0):
+    # ", index=..." for a description, only for a condition (a number
+    # is not shown, as before).
+    if index is None or isinstance(index, int):
+        return ""
+    return ", index=%s" % _index_str(index)
+
+
+def _focus_step (tactic, z, i):
+    # The tactic applied to the subgoal i of z alone: its proofstate
+    # replaces the subgoal by the subgoals that remain (the subgoal
+    # follows from them), and None if it fails, changes nothing or
+    # leaves metavariables (which other subgoals might share).
+    gvs, prems, il = get_syms_prems_concl(z)
+    x = prems[i]
+    if x.has(Wild):
+        return None
+    z0 = make_proofstate(x)
+    y = tactic(z0)
+    if y is None or y == z0 or y.has(Wild):
+        return None
+    ygvs, yprems, yil = get_syms_prems_concl(y)
+    # The goal must be x (up to the names of its bound variables).
+    if ygvs or not isinstance(yil, FrozenGoal):
+        return None
+    g = yil.args[0]
+    if g != x and not any(d == {} for d in itertools.islice(
+            ho_unify(g, x), 10)):
+        return None
+    new = prems[:i] + list(yprems) + prems[i + 1:]
+    rs = Implies(And(*new), il) if new else il
+    if gvs:
+        rs = ForAll(Lambda(gvs, rs))
+    return and_implication_normal_form(rs, free_dummy=False)
+
+
+def by_focus (tactic, index=0):
+    """The tactic applied to one subgoal alone, chosen by index (a
+    number, or a condition such as ("concl", Equality); see "Choosing
+    subgoals" of docs/fol.md), like on_goal of Lean.  The subgoals
+    that the tactic leaves take its place; e.g. by_focus(by_steps(...),
+    -1) works on the last subgoal while the others stay as they are.
+    """
     def proof (z):
-        gvs, prems, il = get_syms_prems_concl(z)
-        i = index + len(prems) if index < 0 else index
-        if not 0 <= i < len(prems) or prems[i].has(Wild) \
-           or not _solves(tactic, prems[i]):
-            return None
-        rest = prems[:i] + prems[i + 1:]
-        rs = Implies(And(*rest), il) if rest else il
-        if gvs:
-            rs = ForAll(Lambda(gvs, rs))
-        return and_implication_normal_form(rs, free_dummy=False)
-    return proof
+        i = _pick(z, index)
+        return None if i is None else _focus_step(tactic, z, i)
+    return _tactic(proof, "focus(%s, %s)" % (getattr(tactic, 'desc', '?'),
+                                             _index_str(index)),
+                   getattr(tactic, 'uses', ()), index)
+
+
+def by_each (tactic, index=None):
+    """The tactic applied to every subgoal alone (or to every one
+    that matches the condition index), where it works, like any_goals
+    of Lean; it fails if it works nowhere.  E.g.
+    by_each(by_auto(clos, e_in)) proves the side conditions that it
+    can, and by_each(by_rewrite(id_l)) rewrites every subgoal where
+    id_l applies."""
+    def proof (z):
+        prems = get_syms_prems_concl(z)[1]
+        if index is None:
+            targets = list(prems)
+        else:
+            m, n = separate_cond_num(index)
+            targets = [x for x in prems if formula_match(m, x)] \
+                if m else []
+        done = False
+        for x in targets:
+            i = _find_subgoal(z, x)
+            if i is None:
+                continue
+            y = _focus_step(tactic, z, i)
+            if y is not None:
+                z, done = y, True
+        return z if done else None
+    opt = "" if index is None else ", %s" % _index_str(index)
+    return _tactic(proof, "each(%s%s)" % (getattr(tactic, 'desc', '?'), opt),
+                   getattr(tactic, 'uses', ()))
 
 
 def _side (side):
@@ -734,9 +819,12 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
                     safe=[(_st(r), i) for r, i in safe])
     desc = "auto(%s)" % ", ".join(_name(r) for r in rules)
     if index is not None:
-        proof = _on_subgoal(proof, index)
+        whole = proof
+        def proof (z):
+            i = _pick(z, index)
+            return None if i is None else _focus_step(whole, z, i)
         desc = "auto(%s)" % ", ".join([_name(r) for r in rules]
-                                      + ["index=%d" % index])
+                                      + ["index=%s" % _index_str(index)])
     return _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
                    index)
 
@@ -747,12 +835,16 @@ def by_rule (th, index=0, num=0):
     so use it in by_steps."""
     def proof (z):
         k = num
+        i = _pick(z, index)
+        if i is None:
+            return None
         for r in _rules([th]):
-            y = resolve_implications(z, r, index=index, num=k)
+            y = resolve_implications(z, r, index=i, num=k)
             if y is not None:
                 return y
         return None
-    return _tactic(proof, "rule(%s)" % _name(th), [th], index)
+    return _tactic(proof, "rule(%s%s)" % (_name(th), _index_opt(index)),
+                   [th], index)
 
 
 def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
@@ -769,10 +861,14 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     ones that it does not prove remain.  A negative index counts from
     the end."""
     def proof (z):
-        return rewrite_goal(z, _st(eq), index=index, reverse=reverse,
+        i = _pick(z, index)
+        if i is None:
+            return None
+        return rewrite_goal(z, _st(eq), index=i, reverse=reverse,
                             num=num, occurrence=occurrence,
                             side=_side(side))
     opt = "" if occurrence is None else ", occurrence=%d" % occurrence
+    opt += _index_opt(index)
     return _tactic(proof, "rewrite%s(%s%s%s)" % (
         "_rev" if reverse else "", _name(eq), opt, _side_desc(side)),
         [eq] + list(getattr(side, 'uses', ())), index)
@@ -799,13 +895,16 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
         if isinstance(n, str):
             from .logic_parser import parse_formula
             n = cell[0] = parse_formula(n, symbols=symbols)
-        return rewrite_goal_by_assumption(z, index=index, num=n,
+        i = _pick(z, index)
+        if i is None:
+            return None
+        return rewrite_goal_by_assumption(z, index=i, num=n,
                                           reverse=reverse,
                                           occurrence=occurrence,
                                           side=_side(side))
     arg = num if isinstance(num, (int, str)) else formula_str(num)
-    t = _tactic(proof, "rewrite%s_asm(%s%s)" % (
-        "_rev" if reverse else "", arg, _side_desc(side)),
+    t = _tactic(proof, "rewrite%s_asm(%s%s%s)" % (
+        "_rev" if reverse else "", arg, _index_opt(index), _side_desc(side)),
         list(getattr(side, 'uses', ())), index)
     t.resolve = resolve
     return t
@@ -849,9 +948,11 @@ def by_induct (rule, var, index=0):
            if any(a.function == v for a in rule.statement.atoms(PredApply))]
     if len(pvs) != 1:
         raise ValueError("%s must have one predicate variable." % rule.name)
-    joined = isinstance(index, (list, tuple))
+    # A list is of several subgoals; a tuple is a condition, e.g.
+    # ("concl", Equality).
+    joined = isinstance(index, list)
     idxs = list(index) if joined else [index]
-    if len(set(idxs)) != len(idxs):
+    if all(isinstance(i, int) for i in idxs) and len(set(idxs)) != len(idxs):
         raise ValueError("index has the same subgoal twice.")
     def variable (lvs, first):
         ks = [v for v in lvs if str(v.name) == var]
@@ -861,9 +962,8 @@ def by_induct (rule, var, index=0):
         return ks[0] if len(ks) == 1 else None
     def proof (z):
         gvs, prems, il = get_syms_prems_concl(z)
-        ii = [i + len(prems) if i < 0 else i for i in idxs]
-        if any(not 0 <= i < len(prems) for i in ii) \
-           or len(set(ii)) < len(ii):
+        ii = [get_prems_index(prems, i) for i in idxs]
+        if None in ii or len(set(ii)) < len(ii):
             return None
         bodies = []
         k = None
@@ -903,7 +1003,8 @@ def by_induct (rule, var, index=0):
         return z
     return _tactic(proof, "induct(%s, %s%s)"
                    % (rule.name, var,
-                      ", index=%s" % list(idxs) if joined else ""), [rule])
+                      ", index=%s" % _index_str(idxs) if joined
+                      else _index_opt(index)), [rule])
 
 
 def _finite_domain (v, prems):
@@ -1041,8 +1142,8 @@ def by_enum (index=None, max_cases=100000):
         if index is None:
             idx = range(len(prems))
         else:
-            i = index + len(prems) if index < 0 else index
-            if not 0 <= i < len(prems):
+            i = get_prems_index(prems, index)
+            if i is None:
                 return None
             idx = [i]
         done = [i for i in idx if not prems[i].has(Wild)
@@ -1054,7 +1155,7 @@ def by_enum (index=None, max_cases=100000):
         if gvs:
             rs = ForAll(Lambda(gvs, rs))
         return and_implication_normal_form(rs, free_dummy=False)
-    opt = "" if index is None else "index=%d" % index
+    opt = "" if index is None else "index=%s" % _index_str(index)
     return _tactic(proof, "enum(%s)" % opt, [], index)
 
 
@@ -1064,10 +1165,11 @@ def by_cas (func="doit", index=0):
     conclusion of the subgoal of the index (see
     logic_tools.cas_goal).  It fails if nothing changes."""
     def proof (z):
-        return cas_goal(z, func, index=index)
+        i = _pick(z, index)
+        return None if i is None else cas_goal(z, func, index=i)
     name = func if isinstance(func, str) else getattr(func, '__name__',
                                                        str(func))
-    return _tactic(proof, "cas(%s)" % name, [], index)
+    return _tactic(proof, "cas(%s%s)" % (name, _index_opt(index)), [], index)
 
 
 def by_steps (*tactics):

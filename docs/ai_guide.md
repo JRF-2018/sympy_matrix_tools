@@ -484,8 +484,10 @@ Limits to tell the user about:
     formula is in brackets, `[Contains(a, S)]`).
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
-    `by_rewrite(assoc, side=by_auto(clos))`) or address the rewritten
-    subgoal by `index=-1`.
+    `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
+    subgoal by its form, `index=("concl", Equality)` (or `index=-1`).
+    The subgoals are in SymPy's order, so prefer conditions,
+    `by_each(tactic)` and `by_focus(tactic, index)` to numbers.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.
   * `MatMul.expand()` leaves scalar coefficients, and `MatPow.expand()`

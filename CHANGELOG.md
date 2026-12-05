@@ -5,6 +5,30 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.20.0] - 2026-12-06
+
+Subgoals chosen by their form, as in the old `formula_match` of
+logic_tools, now in every tactic of fol.
+
+### Added
+- The `index` of every tactic (`by_rule`, `by_rewrite`,
+  `by_rewrite_asm`, `by_cas`, `by_induct`, `by_auto`, `by_enum`) may be
+  a condition on the form of the subgoal instead of a number, e.g.
+  `("concl", Equality)`, a pattern with `Wild`s, or
+  `[("concl", Equality), -1]` for the last match (see "Choosing
+  subgoals" of docs/fol.md).  The subgoals are in the order of SymPy's
+  normal form, so a condition is steadier than a number.  A
+  description shows a condition (not a number, as before).
+- `by_focus(tactic, index)` applies a tactic to one subgoal alone
+  (`on_goal` of Lean), and `by_each(tactic, index=None)` to every
+  subgoal where it works (`any_goals`).
+
+### Changed
+- A pattern in a condition of `formula_match` matches by higher-order
+  unification first (matrices, `Apply`), then by SymPy's `match`.
+- `get_prems_index` takes a negative number, also for the n-th match
+  of a condition.
+
 ## [0.19.0] - 2026-12-06
 
 Found while relativizing the group axioms of a lecture note to a

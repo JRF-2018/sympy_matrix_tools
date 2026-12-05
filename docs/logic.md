@@ -249,7 +249,8 @@ The steps:
 Each `*_implications` function has an `iter_*` version that yields all
 the results, and takes `index` (which subgoal) and `num` (which
 result); they may be numbers or conditions such as a type or a
-predicate (see `formula_match`).  `print_proofstate(ps, pretty=True)`
+predicate (see `formula_match`, and "Choosing subgoals" of
+[fol.md](fol.md) for the forms of the conditions).  `print_proofstate(ps, pretty=True)`
 and `formula_str` show formulas in the logical notation, and
 `parse_formula` reads that notation back (see [fol.md](fol.md)).
 The tactics of [fol.md](fol.md) (`by_rule`, `by_rewrite`, `by_cas`,

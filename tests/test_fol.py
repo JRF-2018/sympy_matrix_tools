@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
+__version__ = '0.20.0' # Time-stamp: <2026-12-05T15:23:48Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -531,3 +531,46 @@ def test_relativized_models ():
                                          Eq(a * b, b * a))))
     with pytest.raises(ValueError):
         Theorem("comm_D4", comm, by_enum()).verify()
+
+
+def test_choose_subgoals ():
+    from sympy import Function, Equality, Wild
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_tools import get_prems_index
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = _rel_group(S)
+    goal = "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b"
+    z = by_rewrite(assoc, reverse=True)(
+        make_proofstate(parse_formula(goal, symbols=S)))
+    prems = get_syms_prems_concl(z)[1]
+    EQ = ("concl", Equality)
+    w = Wild("w")
+    G = Symbol("G")
+    assert get_prems_index(prems, EQ) == 3
+    assert get_prems_index(prems, ("concl", PredApply(G, inv(w)))) == 2
+    assert get_prems_index(prems, [("concl", ("not", Equality)), -1]) == 2
+    assert get_prems_index(prems, [("concl", ("not", Equality)), 3]) is None
+    assert get_prems_index(prems, -1) == 3
+    assert get_prems_index(prems, -5) is None
+    assert by_rewrite(inv_l, index=("concl", PredApply(G, w)))(z) is None
+    side = by_auto(clos, e_in, inv_in)
+    for tacs, desc in [
+            ([by_rewrite(inv_l, index=EQ), by_rewrite(id_l, index=EQ), side],
+             "rewrite(inv_l, index=('concl', Equality))"),
+            ([by_each(side), by_rewrite(inv_l), by_each(side),
+              by_rewrite(id_l), side], "each(auto(clos, e_in, inv_in))"),
+            ([by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
+                       EQ), by_each(side)],
+             "focus(rewrite(inv_l); rewrite(id_l), ('concl', Equality))")]:
+        t = Theorem("p", goal, by_steps(by_rewrite(assoc, reverse=True),
+                                        *tacs), symbols=S)
+        assert t.verify() and desc in t.explain()
+        assert "axioms: assoc" in t.explain()
+    # by_each fails if it works nowhere; by_focus leaves the others.
+    assert by_each(by_rewrite(id_r))(z) is None
+    z2 = by_focus(by_rewrite(inv_l), EQ)(z)
+    p2 = get_syms_prems_concl(z2)[1]
+    assert len(p2) == 4 and "m(e, b" in formula_str(p2[-1])
+    assert by_focus(by_rewrite(inv_l), 0)(z) is None

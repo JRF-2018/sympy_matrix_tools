@@ -316,6 +316,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `index=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
+| `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
@@ -381,8 +382,12 @@ rewriting `s(0) = 1` by `s(0) = 0`) fails, and `verify()` says so:
 SymPy would turn the whole proofstate into `True`, which is not a
 proof but the sign that the subgoal is false.
 
-  * The subgoal is chosen by `index` (from 0); a negative index
-    counts from the end, as in Python.
+  * The subgoal is chosen by `index`: a number (from 0; a negative
+    one counts from the end, as in Python) or a condition on its
+    form, such as `("concl", Equality)` for the subgoal whose
+    conclusion is an equation (see "Choosing subgoals" below).  The
+    order of the subgoals is that of SymPy's normal form, so a
+    condition is often steadier than a number.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
     backward, like `rule` of Isabelle.
   * `by_rewrite(eq, index=0, reverse=False, num=0, occurrence=None)`
@@ -432,6 +437,11 @@ proof but the sign that the subgoal is false.
     [ai_guide.md](ai_guide.md).
   * `by_steps(*tactics)` applies the tactics in order; the last one
     must solve all the subgoals.
+  * `by_focus(tactic, index=0)` applies a tactic to one subgoal alone
+    (`on_goal` of Lean); the subgoals that it leaves take its place.
+    `by_each(tactic, index=None)` applies it to every subgoal (that
+    matches `index`) where it works (`any_goals` of Lean), and fails
+    if it works nowhere.
 
 The steps can be run by hand to see the proofstates.  Here the
 algebra x.T*(M + N)*x = x.T*M*x + x.T*N*x is assumed as an axiom; the
@@ -724,6 +734,48 @@ as before.  (Without it, the rewritten subgoal comes last:
 ...         using=["h1", "h3"])
 >>> inv_uniq_G = pf.show(by_auto(same), using=["p", "q"])
 >>> gen_G = inv_uniq_G.discharge(RGROUP, over=["m", "e", "inv", "G"])
+
+```
+
+**Choosing subgoals.**  After `by_rewrite(assoc, reverse=True)`
+without `side=`, the conditions come first and the rewritten subgoal
+last.  Instead of counting, choose a subgoal by its form, in the way
+of `match goal` of Coq's Ltac: an `index` may be
+
+  * a number (negative from the end);
+  * a type, which the subgoal contains (`Equality`), a string, the
+    name of a symbol in it, or a pattern with `Wild`s, which it
+    matches by higher-order unification (`G(inv(?w))` as
+    `PredApply(G, inv(w))`);
+  * `("concl", c)` or `("prem", c)`: its conclusion, or one of its
+    premises, meets `c`; `("not", c)`, `("or", [c1, c2])`,
+    `("sub", c)` (it or an argument meets `c`);
+  * a list of conditions, which must all hold, with a number in it
+    for the n-th match: `[("concl", Equality), -1]` is the last
+    subgoal whose conclusion is an equation.
+
+(`by_induct` takes a list of several subgoals, so give a condition
+there as a tuple or inside the list.)  `by_each` needs no index at
+all.
+
+```python
+>>> EQ = ("concl", Equality)
+>>> side = by_auto(clos, e_in, inv_in)
+>>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+...     by_steps(by_rewrite(assoc, reverse=True),
+...              by_rewrite(inv_l, index=EQ), by_rewrite(id_l, index=EQ),
+...              by_each(side)), symbols=SG)
+>>> p2.verify()
+True
+>>> print(p2.explain().splitlines()[1])
+  proof: rewrite_rev(assoc); rewrite(inv_l, index=('concl', Equality)); rewrite(id_l, index=('concl', Equality)); each(auto(clos, e_in, inv_in))
+>>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+...     by_steps(by_rewrite(assoc, reverse=True),
+...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
+...                       EQ),
+...              by_each(side)), symbols=SG)
+>>> p3.verify()
+True
 
 ```
 

@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
+__version__ = '0.20.0' # Time-stamp: <2026-12-05T15:23:48Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -228,7 +228,20 @@ def simple_match (m, z):
     if isinstance(m, type):
         return not not z.atoms(m)
     if isinstance(m, Basic):
-        return m.match(z) is not None
+        # A pattern with Wild's: higher-order unification (which
+        # knows matrices and Apply), then SymPy's match.
+        ws = m.atoms(Wild)
+        if ws:
+            try:
+                for d in ho_unify(m, z):
+                    if set(d) <= ws:
+                        return True
+            except Exception:
+                pass
+        try:
+            return m.match(z) is not None
+        except Exception:
+            return False
     if isinstance(m, str):
         vs = z.atoms(Symbol) | z.atoms(MatrixSymbol)
         names = {v.name for v in vs}
@@ -344,21 +357,25 @@ def separate_cond_num (num):
 
 
 def get_prems_index (prems, index):
+    """The index of the premise (subgoal) chosen by index: a number
+    (negative from the end), or a condition of formula_match, with a
+    number in a list for the n-th match (from 0, negative from the
+    end), e.g. ("concl", Equality) or [("concl", Equality), -1].
+    None if there is none."""
     m, i = separate_cond_num(index)
     if m is None and i is None:
         return None
     if m is None and isinstance(i, int):
-        if i < len(prems):
-            return i
-        else:
-            return None
+        if i < 0:
+            i += len(prems)
+        return i if 0 <= i < len(prems) else None
     if i is None:
         i = 0
     l = []
     for j, x in enumerate(prems):
         if formula_match(m, x):
             l.append(j)
-    if i < len(l):
+    if -len(l) <= i < len(l):
         return l[i]
     return None
 
