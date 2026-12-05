@@ -7,13 +7,13 @@ conditional_apply.
 
 See docs/logic.md.
 """
-__version__ = '0.7.0' # Time-stamp: <2026-10-22T17:31:49Z>
+__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
 
 import re
 from sympy import preorder_traversal, Eq, Equivalent, And, Implies
 from sympy import Sum, Product, ITE, Piecewise, Not, Lambda, Basic
 from sympy.unify import unify, rewriterule
-from sympy import Symbol, MatrixSymbol, Wild, Dummy
+from sympy import Symbol, MatrixSymbol, Wild, Dummy, ImmutableDenseMatrix
 from sympy.unify.usympy import basic_new_legal, eval_false_legal, illegal
 
 
@@ -178,6 +178,10 @@ def clean_addressed_symbols (z, exclude=()):
 
 
 def construct_term (func, *args):
+    if issubclass(func, ImmutableDenseMatrix):
+        # An explicit matrix, a MatrixExpr whose args are its shape
+        # and the Tuple of its entries.
+        return func(*args)
     if any(issubclass(func, cls) for cls in eval_false_legal):
         return func(*args, evaluate=False)
     elif any(issubclass(func, cls) for cls in basic_new_legal):

@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
+__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
 
 import itertools
 import re
@@ -46,7 +46,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     get_forall_symbols, get_syms_prems_concl, resolve_implications, \
     iter_resolve_implications, iter_remove_trivial_assumptions, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
-    _split_concl, _map_terms, is_symbol_boolean
+    _split_concl, _map_terms, is_symbol_boolean, collapsed
 from sympy.logic.boolalg import Boolean
 
 
@@ -230,9 +230,11 @@ class Theorem:
                 raise ValueError("%s: %s" % (self.name, msg))
             self.verified = True
             return True
+        _failure[0] = None
         z = self.proof(make_proofstate(self.statement))
         if z is None:
-            raise ValueError("%s: the proof failed." % self.name)
+            why = " " + _failure[0] if _failure[0] else ""
+            raise ValueError("%s: the proof failed.%s" % (self.name, why))
         z = melt_theorem(z)
         if and_implication_normal_form(z) != self.statement:
             raise ValueError("%s: the proof proved %s." % (self.name, z))
@@ -507,10 +509,31 @@ def _rules (rules):
     return l
 
 
-def _tactic (f, desc, uses):
-    f.desc = desc
-    f.uses = list(uses)
-    return f
+# Why the last tactic failed, if it made a subgoal False (see
+# _tactic); Theorem.verify adds it to its message.
+_failure = [None]
+
+
+def _tactic (f, desc, uses, index=None):
+    """The tactic f with its description and the theorems it uses.  A
+    step that makes a subgoal False (e.g. rewriting s(0) = 1 to 0 = 1)
+    fails: SymPy would turn the proofstate into True, which looks
+    proved."""
+    def tactic (z):
+        y = f(z)
+        if collapsed(z, y):
+            prems = get_syms_prems_concl(z)[1]
+            if index is not None and index < len(prems):
+                which = "the subgoal %d (%s)" % (index,
+                                                formula_str(prems[index]))
+            else:
+                which = "a subgoal"
+            _failure[0] = "%s made %s False." % (desc, which)
+            return None
+        return y
+    tactic.desc = desc
+    tactic.uses = list(uses)
+    return tactic
 
 
 def _elim_rule (th, safe):
@@ -612,7 +635,7 @@ def by_rule (th, index=0, num=0):
             if y is not None:
                 return y
         return None
-    return _tactic(proof, "rule(%s)" % _name(th), [th])
+    return _tactic(proof, "rule(%s)" % _name(th), [th], index)
 
 
 def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None):
@@ -626,7 +649,7 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None):
                             num=num, occurrence=occurrence)
     opt = "" if occurrence is None else ", occurrence=%d" % occurrence
     return _tactic(proof, "rewrite%s(%s%s)" % ("_rev" if reverse else "",
-                                               _name(eq), opt), [eq])
+                                               _name(eq), opt), [eq], index)
 
 
 def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
@@ -655,9 +678,20 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
                                           occurrence=occurrence)
     arg = num if isinstance(num, (int, str)) else formula_str(num)
     t = _tactic(proof, "rewrite%s_asm(%s)" % ("_rev" if reverse else "",
-                                              arg), [])
+                                              arg), [], index)
     t.resolve = resolve
     return t
+
+
+def _find_subgoal (z, x):
+    # The index of the subgoal x of z, up to the names of the bound
+    # variables, or None.
+    from .hounif import ho_unify
+    for i, p in enumerate(get_syms_prems_concl(z)[1]):
+        if p == x or any(d == {} for d in itertools.islice(ho_unify(p, x),
+                                                           10)):
+            return i
+    return None
 
 
 def by_induct (rule, var, index=0):
@@ -673,6 +707,13 @@ def by_induct (rule, var, index=0):
     is the conclusion of the subgoal (with the premises that contain
     var), and the subgoal is resolved with the instance.  The subgoals
     of the base case and of the step remain.
+
+    index may be a list of subgoals, which are proved by one induction
+    on the conjunction of them, e.g. [0, 1] for ∀k. A(k) ∧ B(k), which
+    the proofstate splits into the subgoals ∀k. A(k) and ∀k1. B(k1)
+    (a loop invariant whose step needs both).  The variable of the
+    other subgoals is the one named var, or else the one whose name
+    is var with a number (k1), or else their only bound variable.
     """
     if not isinstance(rule, Theorem):
         rule = Theorem("induction", rule, axiom=True)
@@ -680,20 +721,59 @@ def by_induct (rule, var, index=0):
            if any(a.function == v for a in rule.statement.atoms(PredApply))]
     if len(pvs) != 1:
         raise ValueError("%s must have one predicate variable." % rule.name)
+    joined = isinstance(index, (list, tuple))
+    idxs = list(index) if joined else [index]
+    if len(set(idxs)) != len(idxs):
+        raise ValueError("index has the same subgoal twice.")
+    def variable (lvs, first):
+        ks = [v for v in lvs if str(v.name) == var]
+        if not ks and not first:
+            ks = [v for v in lvs if _base_name(str(v.name)) == var] \
+                or (list(lvs) if len(lvs) == 1 else [])
+        return ks[0] if len(ks) == 1 else None
     def proof (z):
         gvs, prems, il = get_syms_prems_concl(z)
-        if index >= len(prems):
+        if any(i >= len(prems) for i in idxs):
             return None
-        lvs, xprems, xil = get_syms_prems_concl(prems[index])
-        ks = [v for v in lvs if str(v.name) == var]
-        if not ks:
-            return None
-        k = ks[0]
-        dep = [p for p in xprems if p.has(k)]
-        body = Implies(And(*dep), xil) if dep else xil
-        inst = rule.instance(**{str(pvs[0].name): Lambda(k, body)})
-        return resolve_implications(z, inst.statement, index=index)
-    return _tactic(proof, "induct(%s, %s)" % (rule.name, var), [rule])
+        bodies = []
+        k = None
+        for n, i in enumerate(idxs):
+            lvs, xprems, xil = get_syms_prems_concl(prems[i])
+            ki = variable(lvs, n == 0)
+            if ki is None:
+                return None
+            if k is None:
+                k = ki
+            elif ki != k:
+                if ki.assumptions0 != k.assumptions0:
+                    return None
+                xprems = [p.xreplace({ki: k}) for p in xprems]
+                xil = xil.xreplace({ki: k})
+            dep = [p for p in xprems if p.has(k)]
+            bodies.append(Implies(And(*dep), xil) if dep else xil)
+        inst = rule.instance(**{str(pvs[0].name): Lambda(k, And(*bodies))})
+        if not joined:
+            return resolve_implications(z, inst.statement, index=idxs[0])
+        # The instance is used as its parts, one for each subgoal; the
+        # base case and the step of the parts are the same subgoals.
+        # Resolution may move and rename the subgoals, so they are
+        # found again (up to the names of the bound variables).
+        parts = _rules([inst])
+        for x in [prems[i] for i in idxs]:
+            i = _find_subgoal(z, x)
+            if i is None:
+                return None
+            for r in parts:
+                y = resolve_implications(z, r, index=i)
+                if y is not None and _find_subgoal(y, x) is None:
+                    z = y
+                    break
+            else:
+                return None
+        return z
+    return _tactic(proof, "induct(%s, %s%s)"
+                   % (rule.name, var,
+                      ", index=%s" % list(idxs) if joined else ""), [rule])
 
 
 def by_cas (func="doit", index=0):
@@ -705,7 +785,7 @@ def by_cas (func="doit", index=0):
         return cas_goal(z, func, index=index)
     name = func if isinstance(func, str) else getattr(func, '__name__',
                                                        str(func))
-    return _tactic(proof, "cas(%s)" % name, [])
+    return _tactic(proof, "cas(%s)" % name, [], index)
 
 
 def by_steps (*tactics):

@@ -5,6 +5,37 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.18.0] - 2026-12-05
+
+Found while writing a lecture note on mathematical induction (loop
+invariants, Fibonacci numbers and the powers of a 2×2 matrix).
+
+### Added
+- `by_induct(rule, var, index=[0, 1])` proves several subgoals by one
+  induction on their conjunction.  The proofstate splits `∀k. A(k) ∧
+  B(k)` into two subgoals, and a loop invariant such as `f(k) = F(k) ∧
+  g(k) = F(k + 1)` needs both in the hypothesis of each step.
+- Higher-order unification (`ho_unify`) unifies indices with offsets
+  by their numeric constants: `?k + 2` with `k + 3` (`?k := k + 1`)
+  and with `2` (`?k := 0`).  So `by_rewrite` by `∀k. F(k + 2) = ...`
+  rewrites `F(k + 3)` and `F(2)`, which appear in the base cases and
+  the steps of inductions.
+
+### Fixed
+- Formulas with an explicit matrix (`Matrix([[1, 1], [0, 1]])`) raised
+  AttributeError (`'ImmutableDenseMatrix' object has no attribute
+  '_cols'`): `construct_term` rebuilt the matrix by `Basic.__new__`.
+  A product with an explicit matrix is also printed in one line.
+- A pattern variable keeps the assumptions of its variable: `?k` of a
+  `k` with `nonnegative=True` no longer takes `-1`, or a symbol that
+  SymPy does not know to be nonnegative.  Before, an axiom `∀k. ...`
+  about nonnegative `k` could be instantiated at any term.
+- A step that made a subgoal `False` (e.g. rewriting `s(0) = 1` by
+  `s(0) = 0`) turned the proofstate into `True` (`gl: True`), which
+  looked proved, and `verify()` said "Already melted.".  Now the
+  tactic fails (`None`) and `verify()` says "rewrite(s_0) made the
+  subgoal 0 (s(0) = 1) False.".  `auto` skips such steps.
+
 ## [0.17.0] - 2026-12-05
 
 Found while writing a lecture note on the group axioms, where the

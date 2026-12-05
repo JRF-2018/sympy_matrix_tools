@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
+__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
 
 import re
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
@@ -1399,6 +1399,15 @@ def cas_goal (proofstate, func="doit", index=0):
     return and_implication_normal_form(r, free_dummy=False)
 
 
+def collapsed (before, after):
+    """Whether a step from the proofstate before made a subgoal False:
+    the proofstate after has lost its goal (FrozenGoal), because SymPy
+    evaluates (False & ...) -> G to True.  Such a step does not prove
+    anything; it shows that the subgoal is false."""
+    return after is not None and before.has(FrozenGoal) \
+        and not after.has(FrozenGoal)
+
+
 def _subgoals (proofstate):
     gvs, prems, il = get_syms_prems_concl(proofstate)
     return prems
@@ -1469,7 +1478,8 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
         cands.append(r)
     l = []
     for r in cands:
-        if r is not None and r not in seen and r not in l:
+        if r is not None and r not in seen and r not in l \
+           and not collapsed(proofstate, r):
             l.append(r)
     l = sorted(l, key=lambda x: len(_subgoals(x)))
     for r in l:
@@ -1529,6 +1539,10 @@ def melt_theorem (z, exclude=()):
         return z
     if z.atoms(FrozenGoal):
         raise ValueError("There remain subgoals.")
+    if z == True:
+        raise ValueError("Not a proofstate (True): a step made a subgoal"
+                         " False, e.g. 0 = 1, and the proofstate"
+                         " collapsed.")
     raise ValueError("Already melted.")
 
 
@@ -1546,7 +1560,12 @@ def _term_str (z):
             "(%s)" % f
         return "%s(%s)" % (fs, ", ".join(_term_str(a)
                                           for a in z.arguments))
-    return str(z)
+    s = str(z)
+    if "\n" in s:
+        # An explicit matrix in a product is printed in rows by SymPy,
+        # with its columns aligned.
+        s = re.sub(r",\s+", ", ", s).replace("\n", "")
+    return s
 
 
 def _paren (z):

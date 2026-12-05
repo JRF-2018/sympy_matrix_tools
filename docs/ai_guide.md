@@ -295,6 +295,114 @@ theorem sq: ∀k. s(k) = k**2
 The Loewner example proves `V_mono` (Vk ≼ Vk+1 for all k) and
 `V_nonneg` in the same way, for a sequence of matrices.
 
+**A forgotten base case.**  A step that makes a subgoal false fails,
+and `verify()` names it.  Here the claim `s(k) = k**2 + 1` passes the
+step but not the base case: `s(0) = 1` becomes `0 = 1`.
+
+```python
+>>> bad = Theorem("bad", "∀k. s(k) = k**2 + 1",
+...     by_steps(by_induct(nat_induct, "k"),
+...              by_rewrite(s_step, index=1), by_rewrite_asm(index=1),
+...              by_cas("expand", index=1),   # the step is done
+...              by_rewrite(s_0)),            # s(0) = 1 becomes 0 = 1
+...     symbols=T)
+>>> bad.verify()
+Traceback (most recent call last):
+  ...
+ValueError: bad: the proof failed. rewrite(s_0) made the subgoal 0 (s(0) = 1) False.
+
+```
+
+**Indices with offsets.**  A recurrence such as `F_step: ∀k. F(k + 2)
+= F(k + 1) + F(k)` rewrites `F(k + 3)` (with `k + 1` for `k`) and
+`F(2)` (with `0`), but not `F(1)`, since `k` is nonnegative.
+
+**Several sequences at once.**  A loop `f, g = g, f + g` has the
+invariant `f(k) = F(k) ∧ g(k) = F(k + 1)`, and the step of each part
+needs the other.  The proofstate splits `∀k. A ∧ B` into two subgoals;
+`by_induct(rule, var, index=[0, 1])` proves them by one induction on
+their conjunction.
+
+```python
+>>> F, f, g = Function("F"), Function("f"), Function("g")
+>>> T.update({"F": F, "f": f, "g": g})
+>>> ax = {n: Theorem(n, st, axiom=True, symbols=T) for n, st in [
+...     ("F_0", "F(0) = 0"), ("F_1", "F(1) = 1"),
+...     ("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)"),
+...     ("f_0", "f(0) = 0"), ("g_0", "g(0) = 1"),
+...     ("f_step", "∀k. f(k + 1) = g(k)"),
+...     ("g_step", "∀k. g(k + 1) = f(k) + g(k)")]}
+>>> z = make_proofstate(parse_formula("∀k. f(k) = F(k) ∧ g(k) = F(k + 1)",
+...                                   symbols=T))
+>>> z = by_induct(nat_induct, "k", index=[0, 1])(z)
+>>> print_proofstate(z, pretty=True)
+prem 0: f(0) = F(0)
+prem 1: g(0) = F(1)
+prem 2: ∀k. (f(k) = F(k) ∧ g(k) = F(k + 1)) → f(k + 1) = F(k + 1)
+prem 3: ∀k1. (f(k1) = F(k1) ∧ g(k1) = F(k1 + 1)) → g(k1 + 1) = F(k1 + 2)
+gl*: ∀k2. f(k2) = F(k2) ∧ g(k2) = F(k2 + 1)
+>>> for t in [by_rewrite(ax["f_0"]), by_rewrite(ax["F_0"]),
+...           by_rewrite(ax["g_0"]), by_rewrite(ax["F_1"]),   # base cases
+...           by_rewrite(ax["f_step"]), by_rewrite_asm(1),    # f(k + 1)
+...           by_rewrite(ax["g_step"]), by_rewrite(ax["F_step"]),
+...           by_rewrite_asm(0), by_rewrite_asm(1)]:         # g(k + 1)
+...     z = t(z)
+>>> print_proofstate(z, pretty=True)
+gl*: ∀k. f(k) = F(k) ∧ g(k) = F(k + 1)
+
+```
+
+**Sequences of explicit matrices.**  An explicit `Matrix` may appear
+in a formula built with SymPy.  With `Qp(k) = Q**k` for
+`Q = Matrix([[1, 1], [1, 0]])`, the powers give the Fibonacci numbers,
+and the determinant gives Cassini's identity.  `det_mul` is an axiom
+here (a fact of a textbook).
+
+```python
+>>> from sympy import Matrix, eye, Determinant, MatrixSymbol, Lambda, Eq
+>>> from sympy_matrix_tools import MatrixFunction, ForAll
+>>> Qp = MatrixFunction("Qp", 2, 2)
+>>> Q = Matrix([[1, 1], [1, 0]])
+>>> Qp_0 = Theorem("Qp_0", Eq(Qp(0), eye(2)), axiom=True)
+>>> Qp_step = Theorem("Qp_step", ForAll(Lambda(k, Eq(Qp(k + 1), Qp(k) * Q))),
+...                   axiom=True)
+>>> Qp_step
+axiom Qp_step: ∀k. Qp(k + 1) = Qp(k)*Matrix([[1, 1], [1, 0]])
+>>> Qp_fib = Theorem("Qp_fib", ForAll(Lambda(k, Eq(Qp(k + 1),
+...         Matrix([[F(k + 2), F(k + 1)], [F(k + 1), F(k)]])))),
+...     by_steps(by_induct(nat_induct, "k"),
+...              by_rewrite(Qp_step), by_rewrite(Qp_0),   # the base case
+...              by_rewrite(ax["F_step"]), by_rewrite(ax["F_0"]),
+...              by_rewrite(ax["F_1"]),
+...              by_rewrite(Qp_step), by_rewrite_asm(),   # the step
+...              by_rewrite(ax["F_step"]), by_rewrite(ax["F_step"]),
+...              by_rewrite(ax["F_step"])))
+>>> Qp_fib.verify()
+True
+>>> A, B = MatrixSymbol("A", 2, 2), MatrixSymbol("B", 2, 2)
+>>> det_mul = Theorem("det_mul", ForAll(Lambda((A, B),
+...     Eq(Determinant(A * B), Determinant(A) * Determinant(B)))), axiom=True)
+>>> det_Qp = Theorem("det_Qp",
+...     ForAll(Lambda(k, Eq(Determinant(Qp(k)), (-1)**k))),
+...     by_steps(by_induct(nat_induct, "k"), by_rewrite(Qp_0), by_cas("doit"),
+...              by_rewrite(Qp_step), by_rewrite(det_mul), by_rewrite_asm(),
+...              by_cas("doit"), by_cas("expand")))
+>>> cassini = Theorem("cassini",
+...     "∀k. F(k + 2)*F(k) - F(k + 1)**2 = (-1)**(k + 1)",
+...     by_steps(by_rewrite(det_Qp, reverse=True),   # (-1)**(k + 1) = det(Qp(k + 1))
+...              by_rewrite(Qp_fib), by_cas("doit")),
+...     symbols=T)
+>>> cassini.verify()
+True
+>>> print(cassini.explain())
+theorem cassini: ∀k. F(k + 2)*F(k) - F(k + 1)**2 = (-1)**(k + 1)
+  proof: rewrite_rev(det_Qp); rewrite(Qp_fib); cas(doit)
+  axioms: nat_induct, Qp_0, Qp_step, det_mul, F_step, F_0, F_1
+  theorems: det_Qp, Qp_fib
+  verified: yes
+
+```
+
 
 ## Proving or checking an argument: a workflow
 

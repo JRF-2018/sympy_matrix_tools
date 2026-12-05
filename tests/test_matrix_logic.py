@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -302,3 +302,144 @@ def test_scalars_and_matrices ():
     cor = Theorem("cor", "∀x. nonneg(x.T*(s2*C*C.T - s2*A*A.T)*x)",
                   by_auto(le, ax["le_def"], ax["psd_def"]), symbols=T)
     assert cor.verify()
+
+
+def _nat ():
+    k = Symbol("k", integer=True, nonnegative=True)
+    T = {"k": k, "F": Function("F"), "f": Function("f"), "g": Function("g")}
+    nat_induct = Theorem(
+        "nat_induct", "∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)",
+        axiom=True, symbols=T)
+    ax = {n: Theorem(n, s, axiom=True, symbols=T) for n, s in [
+        ("F_0", "F(0) = 0"), ("F_1", "F(1) = 1"),
+        ("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)"),
+        ("f_0", "f(0) = 0"), ("g_0", "g(0) = 1"),
+        ("f_step", "∀k. f(k + 1) = g(k)"),
+        ("g_step", "∀k. g(k + 1) = f(k) + g(k)")]}
+    return k, T, nat_induct, ax
+
+
+def test_explicit_matrices ():
+    from sympy import Matrix, eye, Determinant
+    from sympy_matrix_tools import MatrixFunction
+    from sympy_matrix_tools.fol import by_induct, by_rewrite_asm
+    k, T, nat_induct, ax = _nat()
+    F = T["F"]
+    # P(k) = U**k.
+    P = MatrixFunction("P", 2, 2)
+    U = Matrix([[1, 1], [0, 1]])
+    P_0 = Theorem("P_0", Eq(P(0), eye(2)), axiom=True)
+    P_step = Theorem("P_step", ForAll(Lambda(k, Eq(P(k + 1), P(k) * U))),
+                     axiom=True)
+    assert str(P_step) == "axiom P_step: ∀k. P(k + 1) = P(k)*Matrix([[1, 1], [0, 1]])"
+    th = Theorem("P_k", ForAll(Lambda(k, Eq(P(k), Matrix([[1, k], [0, 1]])))),
+                 by_steps(by_induct(nat_induct, "k"), by_rewrite(P_0),
+                          by_rewrite(P_step), by_rewrite_asm()))
+    assert th.verify()
+    # Fibonacci numbers by the powers of Q, and Cassini's identity by
+    # the determinant.
+    Qp = MatrixFunction("Qp", 2, 2)
+    Q = Matrix([[1, 1], [1, 0]])
+    Qp_0 = Theorem("Qp_0", Eq(Qp(0), eye(2)), axiom=True)
+    Qp_step = Theorem("Qp_step", ForAll(Lambda(k, Eq(Qp(k + 1), Qp(k) * Q))),
+                      axiom=True)
+    F_step = ax["F_step"]
+    Qp_fib = Theorem(
+        "Qp_fib",
+        ForAll(Lambda(k, Eq(Qp(k + 1), Matrix([[F(k + 2), F(k + 1)],
+                                               [F(k + 1), F(k)]])))),
+        by_steps(by_induct(nat_induct, "k"),
+                 by_rewrite(Qp_step), by_rewrite(Qp_0), by_rewrite(F_step),
+                 by_rewrite(ax["F_0"]), by_rewrite(ax["F_1"]),
+                 by_rewrite(Qp_step), by_rewrite_asm(),
+                 by_rewrite(F_step), by_rewrite(F_step), by_rewrite(F_step)))
+    assert Qp_fib.verify()
+    A, B = MatrixSymbol("A", 2, 2), MatrixSymbol("B", 2, 2)
+    det_mul = Theorem("det_mul", ForAll(Lambda((A, B), Eq(
+        Determinant(A * B), Determinant(A) * Determinant(B)))), axiom=True)
+    det_Qp = Theorem(
+        "det_Qp", ForAll(Lambda(k, Eq(Determinant(Qp(k)), (-1)**k))),
+        by_steps(by_induct(nat_induct, "k"), by_rewrite(Qp_0), by_cas("doit"),
+                 by_rewrite(Qp_step), by_rewrite(det_mul), by_rewrite_asm(),
+                 by_cas("doit"), by_cas("expand")))
+    cassini = Theorem(
+        "cassini", "∀k. F(k + 2)*F(k) - F(k + 1)**2 = (-1)**(k + 1)",
+        by_steps(by_rewrite(det_Qp, reverse=True), by_rewrite(Qp_fib),
+                 by_cas("doit")), symbols=T)
+    assert cassini.verify()
+    assert {t.name for t in cassini.dependencies() if t.axiom} == {
+        "nat_induct", "Qp_0", "Qp_step", "det_mul", "F_0", "F_1", "F_step"}
+    # A literal matrix as the value of a matrix variable.
+    X = MatrixSymbol("X", 2, 2)
+    assert Theorem("t", Eq(X, U), axiom=True).statement == Eq(X, U)
+
+
+def test_rewrite_with_offsets ():
+    from sympy import Integer, Wild
+    from sympy_matrix_tools.hounif import ho_unify
+    from sympy_matrix_tools.matrix_symbol import make_wild
+    k, T, nat_induct, ax = _nat()
+    F_step = ax["F_step"]
+    z = make_proofstate(parse_formula("∀k. F(k + 3) = F(k + 2) + F(k + 1)",
+                                      symbols=T))
+    r = rewrite_goal(z, F_step.statement)  # F(k + 3) by ?k := k + 1
+    assert not get_syms_prems_concl(r)[1]
+    z = make_proofstate(parse_formula("F(2) = 1", symbols=T))
+    r = rewrite_goal(z, F_step.statement)  # ?k := 0
+    assert formula_str(get_syms_prems_concl(r)[1][0]) == "F(0) + F(1) = 1"
+    # ?k := -1 breaks nonnegative=True of k.
+    z = make_proofstate(parse_formula("F(1) = 1", symbols=T))
+    assert rewrite_goal(z, F_step.statement) is None
+    a, b = make_wild(k, "a"), Wild("b")
+    j = Symbol("j")
+    assert list(ho_unify(a + 2, k + 3)) == [{a: k + 1}]
+    assert list(ho_unify(a + 1, k)) == []          # no offset in k
+    assert list(ho_unify(a, Integer(-1))) == []    # not nonnegative
+    assert list(ho_unify(a, j)) == []              # not known nonnegative
+    assert list(ho_unify(b + 1, j + 5)) == [{b: j + 4}]
+
+
+def test_induction_on_a_conjunction ():
+    from sympy_matrix_tools.fol import by_induct, by_rewrite_asm
+    k, T, nat_induct, ax = _nat()
+    st = "∀k. f(k) = F(k) ∧ g(k) = F(k + 1)"
+    ind = by_induct(nat_induct, "k", index=[0, 1])
+    assert ind.desc == "induct(nat_induct, k, index=[0, 1])"
+    z = ind(make_proofstate(parse_formula(st, symbols=T)))
+    assert [formula_str(p) for p in get_syms_prems_concl(z)[1]] == [
+        "f(0) = F(0)", "g(0) = F(1)",
+        "∀k. (f(k) = F(k) ∧ g(k) = F(k + 1)) → f(k + 1) = F(k + 1)",
+        "∀k1. (f(k1) = F(k1) ∧ g(k1) = F(k1 + 1)) → g(k1 + 1) = F(k1 + 2)"]
+    th = Theorem("fg", st, by_steps(
+        ind, by_rewrite(ax["f_0"]), by_rewrite(ax["F_0"]),
+        by_rewrite(ax["g_0"]), by_rewrite(ax["F_1"]),
+        by_rewrite(ax["f_step"]), by_rewrite_asm(1),
+        by_rewrite(ax["g_step"]), by_rewrite(ax["F_step"]),
+        by_rewrite_asm(0), by_rewrite_asm(1)), symbols=T)
+    assert th.verify()
+    # One subgoal alone does not go through.
+    with pytest.raises(ValueError):
+        Theorem("f_only", st, by_steps(
+            by_induct(nat_induct, "k"), by_rewrite(ax["f_0"]),
+            by_rewrite(ax["F_0"]), by_rewrite(ax["f_step"]),
+            by_rewrite_asm(0)), symbols=T).verify()
+
+
+def test_false_subgoal ():
+    from sympy_matrix_tools.fol import by_induct, by_rewrite_asm
+    k = Symbol("k", integer=True, nonnegative=True)
+    s = Function("s")
+    T = {"k": k, "s": s}
+    s_0 = Theorem("s_0", "s(0) = 0", axiom=True, symbols=T)
+    z = make_proofstate(parse_formula("s(0) = 1", symbols=T))
+    assert by_rewrite(s_0)(z) is None           # not True
+    with pytest.raises(ValueError, match=r"rewrite\(s_0\) made the subgoal"
+                       r" 0 \(s\(0\) = 1\) False"):
+        Theorem("bad", "s(0) = 1", by_rewrite(s_0), symbols=T).verify()
+    # The low-level step collapses the proofstate, which cannot be
+    # melted into a theorem.
+    from sympy_matrix_tools import melt_theorem
+    from sympy import true
+    assert rewrite_goal(z, s_0.statement) == true
+    with pytest.raises(ValueError, match="collapsed"):
+        melt_theorem(true)

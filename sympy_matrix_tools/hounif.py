@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -108,7 +108,41 @@ def _ok_value (w, v, local):
     if w.is_Matrix != getattr(v, 'is_Matrix', False) \
        and not isinstance(v, Lambda):
         return False
+    if not _keeps_assumptions(w, v):
+        return False
     return True
+
+
+def _keeps_assumptions (w, v):
+    # A metavariable made from a variable with assumptions, e.g. k
+    # with integer=True, nonnegative=True, takes only the values that
+    # SymPy knows to satisfy them: k + 1 but not -1 or j - 1.
+    if isinstance(v, Lambda) or w.is_Matrix or _is_boolean_wild(w):
+        return True
+    for key, val in w.assumptions0.items():
+        if key == 'commutative':
+            continue
+        if getattr(v, 'is_' + key, None) != val:
+            return False
+    return True
+
+
+def _offset (s, t):
+    # s = ?a + c with a number c and t = u + d with a number d (or t a
+    # number): the value t - c of ?a, e.g. k + 1 for ?a + 2 and k + 3,
+    # or 0 for ?a + 2 and 2.  Otherwise None.
+    if not isinstance(s, Add) or len(s.args) != 2:
+        return None
+    c, a = s.as_coeff_Add()
+    if not isinstance(a, Wild) or not c.is_Number or c == 0:
+        return None
+    if getattr(t, 'is_Matrix', False) or isinstance(t, Boolean) \
+       or not t.is_commutative:
+        return None
+    d, u = t.as_coeff_Add()
+    if not d.is_Number or (d == 0 and not t.is_Number):
+        return None
+    return a, t - c
 
 
 def _bind (w, v, sigma, local):
@@ -176,6 +210,22 @@ def _unify (s, t, sigma, local):
         yield from _unify(sb, tb, sigma, local | set(ds))
         return
 
+    # Offsets of indices, e.g. ?k + 2 and k + 3 (or 2), which are
+    # equal as numbers but not as terms.
+    off = _offset(s, t) or _offset(t, s)
+    if off is not None:
+        seen = []
+        for r in _unify_struct(s, t, sigma, local):
+            seen.append(r)
+            yield r
+        r = _bind(off[0], off[1], sigma, local)
+        if r is not None and r not in seen:
+            yield r
+        return
+    yield from _unify_struct(s, t, sigma, local)
+
+
+def _unify_struct (s, t, sigma, local):
     if s.is_Atom or t.is_Atom:
         return
     if type(s) != type(t):

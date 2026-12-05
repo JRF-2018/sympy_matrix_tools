@@ -313,7 +313,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_rewrite(eq, reverse=False)` | rewrite the conclusion of the first subgoal by an equation theorem |
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
-| `by_induct(rule, var)` | induction on `var` by an induction axiom `rule` |
+| `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `index=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
@@ -329,6 +329,14 @@ objects.  A bound variable whose name is in `symbols` is that object,
 so `∀M. ...` binds a `MatrixSymbol` `M`.  Put the dimensions (here
 `n`) in `symbols` too, for terms such as `ZeroMatrix(n, n)`.  `s = t`
 is the equation `Eq(s, t)`.
+
+An explicit matrix such as `Matrix([[1, 1], [0, 1]])` may appear in a
+formula built with SymPy (`Eq(P(k + 1), P(k) * U)`), though not in a
+string.  SymPy computes with it at once: after a rewrite,
+`Matrix([[1, k], [0, 1]]) * U` is `Matrix([[1, k + 1], [0, 1]])`, and
+an equation of two explicit matrices with the same entries is `True`.
+Recipe 6 of [ai_guide.md](ai_guide.md) proves `P(k) = U**k` and
+Cassini's identity by the determinant this way.
 
 Importing `sympy_matrix_tools.fol` applies
 `fix_Basic_MatrixSymbol_about_dummy()` (see [fixes.md](fixes.md)),
@@ -367,7 +375,10 @@ part of the trusted base.
 
 A tactic is a function from a proofstate to a proofstate (or `None` if
 it fails); the proof of a `Theorem` is a tactic.  A tactic records the
-theorems that it uses.
+theorems that it uses.  A step that turns a subgoal into `False` (e.g.
+rewriting `s(0) = 1` by `s(0) = 0`) fails, and `verify()` says so:
+SymPy would turn the whole proofstate into `True`, which is not a
+proof but the sign that the subgoal is false.
 
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
     backward, like `rule` of Isabelle.
@@ -379,6 +390,11 @@ theorems that it uses.
     replaced, or only the one numbered `occurrence` (from 0, in
     preorder).  The step is an instance of the substitution of
     equals, `s = t ∧ P(t) → P(s)`.  (`logic_tools.rewrite_goal`.)
+    Indices with offsets unify by their numeric constants: `F(?k + 2)`
+    matches `F(k + 3)` with `?k := k + 1` and `F(2)` with `?k := 0`.
+    A pattern variable keeps the assumptions of its variable: if `k`
+    is `nonnegative=True`, `F(1)` does not match (`?k := -1`), nor
+    does a symbol that SymPy does not know to be nonnegative.
   * `by_rewrite_asm(num=0, index=0, reverse=False, occurrence=None)`
     rewrites the same way by the `num`-th equation among the premises
     of the subgoal.  The premise may be quantified or conditional,
@@ -396,7 +412,11 @@ theorems that it uses.
     `rule` is an induction axiom with one predicate variable, e.g.
     `∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)`; the
     predicate is instantiated with `Lambda(var, goal)`, and the base
-    case and the step remain as subgoals.  See Recipe 6 of
+    case and the step remain as subgoals.  With a list `index=[0, 1]`,
+    the subgoals are proved by one induction on their conjunction:
+    the proofstate splits `∀k. A(k) ∧ B(k)` into two subgoals, and a
+    loop invariant such as `f(k) = F(k) ∧ g(k) = F(k + 1)` needs both
+    in the hypothesis of each step.  See Recipe 6 of
     [ai_guide.md](ai_guide.md).
   * `by_steps(*tactics)` applies the tactics in order; the last one
     must solve all the subgoals.
