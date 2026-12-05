@@ -473,7 +473,10 @@ the assumptions are named `h1`, `h2`, ... (or by `assume`), and
     `by`.  The step is a lemma `∀xs. (used facts) → formula`, proved at
     once, so a wrong step raises `ValueError` where it is written.
   * `show(by, using=None)` derives `C` and returns the proved
-    `Theorem`, whose proof combines the lemmas.
+    `Theorem`, whose proof combines the lemmas.  They are chained at
+    the fixed variables (which are constants there, so that a lemma
+    about `n > 1/e` is not used for `e > 1/n`), and the fixed
+    variables are bound again by `∀` (forall introduction).
   * `print(proof)` shows the proof as text.
 
 In formulas of a `Proof`, the names of `xs` are the fixed variables.
@@ -532,6 +535,11 @@ theorem le_congr: ∀A B P. mat_le(A, B) → mat_le(P.T*A*P, P.T*B*P)
     `by_cas`, `Theorem.cas` and ledger theorems.
   * `auto` is not complete; a long proof may need larger `depth` and
     `max_nodes`.  A proof step takes about 0.1 seconds.
+  * A candidate step whose instance SymPy refuses, e.g. `[1/x > 0]`
+    with `x := 0` (`zoo > 0` raises `TypeError`), is skipped.
+  * `by_auto(div)` with `div: ∀a b c. [a > b] ∧ [c > 0] → [a/c > b/c]`
+    does not find `a/c` in `e*n` (unification does not divide); give
+    the terms by `div.instance(a=..., b=..., c=...)`.
   * In 0.5.0, an unsound behavior of `remove_trivial_assumptions` was
     fixed: bound variables of a premise were dropped and could be
     unified with outer metavariables.

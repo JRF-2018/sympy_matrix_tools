@@ -5,6 +5,28 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.16.0] - 2026-12-05
+
+Found while proving the ε-N statement from transitivity and division
+in a lecture note.
+
+### Changed
+- `Proof.show` chains the lemmas at the fixed variables (constants
+  there) and binds them again by `∀`, instead of searching with the
+  lemmas over `∀`, where a lemma about `n > 1/e` was tried for
+  `e > 1/n` (with `e` and `n` swapped) and the search exploded.  The
+  old search remains as a fallback.  A structured proof with lemmas
+  used twice now takes a fraction of a second.
+
+### Fixed
+- `auto` (and `resolve_implications` etc.) raised
+  `TypeError: Invalid comparison of non-real zoo` when a unifier made
+  an instance that SymPy refuses, e.g. `[1/x > 0]` with `x := 0`.
+  Such a candidate is now skipped (`_subst`).
+- `iter_remove_trivial_assumptions` carried the substitution of one
+  candidate into the goal of the next ones.
+
+
 ## [0.15.0] - 2026-12-05
 
 Found while writing a lecture note on the ε-N definition of limits.

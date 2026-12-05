@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
+__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
 
 import re
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
@@ -444,6 +444,22 @@ def make_proofstate (z, split_prems=False):
                                        free_dummy=False)
 
 
+# SymPy may refuse an instance, e.g. zoo > 0 (TypeError) for [1/x > 0]
+# with x := 0.  Such a candidate of a proof step is skipped.
+_SUBST_ERRORS = (TypeError, ValueError, ZeroDivisionError)
+
+
+def _subst (d, *parts):
+    """Apply the unifier d to each part (an expression or a list of
+    them).  Return the list of the results, or None if SymPy refuses
+    one of them."""
+    try:
+        return [[y.xreplace(d) for y in p] if isinstance(p, list)
+                else p.xreplace(d) for p in parts]
+    except _SUBST_ERRORS:
+        return None
+
+
 def _unif_replace (d, inv):
     r = {}
     for k, v in d.items():
@@ -489,15 +505,26 @@ def _match_or_unify (z1, z2, exclude=()):
                 break
             z = z2
         return z
-    for r in candidates():
+    cands = candidates()
+    while True:
+        try:
+            r = next(cands)
+        except StopIteration:
+            return
+        except _SUBST_ERRORS:
+            # An instance refused by SymPy during the unification.
+            return
         if set(r.keys()) & binders:
             continue
         # The fallback methods may return a non-unifier, e.g. Or(A_, B_)
         # for Implies(A, B).
-        a, b = subst(z1, r), subst(z2, r)
-        if a != b and next(ho_unify(a, b), None) != {}:
+        try:
+            a, b = subst(z1, r), subst(z2, r)
+            if a != b and next(ho_unify(a, b), None) != {}:
+                continue
+            r = _unif_replace(r, inv)
+        except _SUBST_ERRORS:
             continue
-        r = _unif_replace(r, inv)
         if r not in seen:
             seen.append(r)
             yield r
@@ -518,8 +545,10 @@ def _resolve_implications (x, z, bounded=None, fw=(), gvs=()):
                 done = False
                 break
         if done:
-            nxprems = [y.xreplace(d) for y in xprems]
-            nzprems = [y.xreplace(d) for y in zprems]
+            u = _subst(d, xprems, zprems)
+            if u is None:
+                continue
+            nxprems, nzprems = u
             if nxprems:
                 nzprems = [Implies(And(*nxprems), y) for y in nzprems]
             if lvs:
@@ -637,8 +666,10 @@ def iter_resolve_implications (proofstate, z, index=None, num=0,
                     index -= 1
                     continue
         for r, d in resolver(x, z, bounded=bounded, fw=fw, gvs=gvs, **kwargs):
-            nprems = [y.xreplace(d) for y in prems]
-            nil = il.xreplace(d)
+            u = _subst(d, prems, il)
+            if u is None:
+                continue
+            nprems, nil = u
             nprems = nprems[0:i] + r + nprems[i+1:]
             if nprems:
                 r = Implies(And(*nprems), nil)
@@ -689,13 +720,15 @@ def _eresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
         if rigid and not _same_head(u, zprems[elim_index]):
             continue
         for d1 in _match_or_unify(u, zprems[elim_index], exclude=fw + gvs + lvs):
-            nxprems = [y.xreplace(d1) for y in xprems]
-            nzprems = [y.xreplace(d1) for y in zprems]
-            nxil = xil.xreplace(d1)
-            nzil = zil.xreplace(d1)
+            w = _subst(d1, xprems, zprems, xil, zil)
+            if w is None:
+                continue
+            nxprems, nzprems, nxil, nzil = w
             for d2 in _match_or_unify(nxil, nzil, exclude=fw + gvs + lvs):
-                mxprems = [y.xreplace(d2) for y in nxprems]
-                mzprems = [y.xreplace(d2) for y in nzprems]
+                w = _subst(d2, nxprems, nzprems)
+                if w is None:
+                    continue
+                mxprems, mzprems = w
                 mzprems.pop(elim_index)
                 if elim:
                     mxprems = mxprems[0:i] + mxprems[i+1:]
@@ -811,10 +844,10 @@ def _dresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
     for i, u in enumerate(xprems):
         for d1 in _match_or_unify(u, zprems[elim_index],
                                   exclude=fw + gvs + lvs):
-            nxprems = [y.xreplace(d1) for y in xprems]
-            nzprems = [y.xreplace(d1) for y in zprems]
-            nxil = xil.xreplace(d1)
-            nzil = zil.xreplace(d1)
+            w = _subst(d1, xprems, zprems, xil, zil)
+            if w is None:
+                continue
+            nxprems, nzprems, nxil, nzil = w
             nzprems.pop(elim_index)
             nx = nxil
             if elim:
@@ -930,8 +963,10 @@ def _remove_trivial_assumptions (x, bounded=None, fw=(), gvs=()):
                         break
                 if not done:
                     continue
-                nzprems = [y.xreplace(d) for y in zprems]
-                nxprems = [y.xreplace(d) for y in xprems]
+                w = _subst(d, zprems, xprems)
+                if w is None:
+                    continue
+                nzprems, nxprems = w
                 if nxprems:
                     nzprems = [Implies(And(*nxprems), y) for y in nzprems]
                 # Without this, the bound variables lvs become free and
@@ -967,14 +1002,16 @@ def iter_remove_trivial_assumptions (proofstate, index=None, num=None):
                     continue
         for r, d in _remove_trivial_assumptions(x, bounded=bounded,
                                                 fw=fw, gvs=gvs):
-            nprems = [y.xreplace(d) for y in prems]
-            il = il.xreplace(d)
+            w = _subst(d, prems, il)
+            if w is None:
+                continue
+            nprems, nil = w
             nprems = nprems[0:i] + r + nprems[i+1:]
             nprems = [y for y in nprems if not check_most_trivial(y)]
             if nprems:
-                r = Implies(And(*nprems), il)
+                r = Implies(And(*nprems), nil)
             else:
-                r = il
+                r = nil
             if gvs:
                 r = ForAll(Lambda(gvs, r))
             r = and_implication_normal_form(r, free_dummy=False)

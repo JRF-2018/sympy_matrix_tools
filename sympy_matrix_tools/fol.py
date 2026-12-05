@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
+__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
 
 import itertools
 import re
@@ -43,7 +43,7 @@ from .unif_tools import rename_bound_symbols_uniquely, renamed_symbol
 from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     melt_theorem, auto, and_implication_normal_form, formula_str, \
     get_forall_symbols, get_syms_prems_concl, resolve_implications, \
-    iter_resolve_implications, \
+    iter_resolve_implications, iter_remove_trivial_assumptions, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean
 from sympy.logic.boolalg import Boolean
@@ -596,6 +596,25 @@ def by_steps (*tactics):
                                     for t in tactics), uses)
 
 
+def _chain (z, rules, budget):
+    """Prove the subgoals in order, each by an assumption or by one of
+    rules (depth first, with backtracking), in at most budget steps."""
+    if not get_syms_prems_concl(z)[1]:
+        return z
+    if budget <= 0:
+        return None
+    for z1 in iter_remove_trivial_assumptions(z, index=0):
+        r = _chain(z1, rules, budget - 1)
+        if r is not None:
+            return r
+    for rule in rules:
+        for z1 in iter_resolve_implications(z, rule, index=0):
+            r = _chain(z1, rules, budget - 1)
+            if r is not None:
+                return r
+    return None
+
+
 def _peel (z):
     # Fixed variables, assumptions and the conclusion, as in the normal
     # form.
@@ -664,6 +683,7 @@ class Proof:
         st = ForAll(Lambda(vs, body)) if vs else body
         th = Theorem("%s.%s" % (self.name, name), st, by)
         th.lemma_of = self.name
+        th.body = body          # The lemma at the fixed variables.
         th.verify()
         self.lemmas.append(th)
         self.lines.append((name, formula, used,
@@ -677,16 +697,56 @@ class Proof:
             raise ValueError("%s is already a fact." % name)
         self.facts[name] = self._lemma(name, formula, by, using)
 
+    def _size (self, name, memo):
+        # The number of steps to derive the fact from the assumptions
+        # by the lemmas (a step per lemma and per assumption).
+        if name in memo:
+            return memo[name]
+        if name in self.assumptions:
+            r = 1
+        else:
+            used = [u for n, f, u, d in self.lines if n == name][0]
+            r = 1 + sum(self._size(u, memo) for u in used)
+        memo[name] = r
+        return r
+
     def show (self, by, using=None):
         """Derive the conclusion, and return the proved Theorem."""
         self._lemma("show", self.concl, by, using)
         lemmas = list(self.lemmas)
+        budget = self._size("show", {}) + len(lemmas)
+        # Chain the lemmas at the fixed variables, which are constants
+        # there, so that their variables are not unified otherwise
+        # (e.g. e and n swapped).  The lemmas at the fixed variables
+        # are their instances, and the fixed variables are bound again
+        # (forall introduction, as in Theorem.instance).
+        hyps = [self.facts[a] for a in self.assumptions]
+        body = Implies(And(*hyps), self.concl) if hyps else self.concl
+        bodies = [l.body for l in lemmas]
+        def chain (z):
+            return _chain(z, _rules(bodies), budget)
+        inner = Theorem("%s.body" % self.name, body,
+                        _tactic(chain, "chain", lemmas))
+        inner.lemma_of = self.name
+        vs = tuple(v for v in self.fixed if v in body.free_symbols)
+        closed = Theorem("%s.closed" % self.name,
+                         ForAll(Lambda(vs, body)) if vs else body,
+                         kind="instance", uses=[inner])
+        closed.lemma_of = self.name
         def proof (z):
+            try:
+                inner.verify()
+                r = _chain(z, [closed.statement], 2)
+            except ValueError:
+                r = None
+            if r is not None:
+                return r
+            # The fallback: auto with the lemmas.
             return auto(z, _rules(lemmas),
                         depth=len(lemmas) + 2,
                         max_nodes=200 * (len(lemmas) + 1))
         proof = _tactic(proof, "structured proof (%d steps)"
-                        % len(lemmas), lemmas)
+                        % len(lemmas), lemmas + [closed])
         th = Theorem(self.name, self.statement, proof)
         th.source = self.source
         th.verify()

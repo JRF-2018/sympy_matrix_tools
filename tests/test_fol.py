@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
+__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -216,3 +216,40 @@ def test_obtain ():
         Theorem("q3", "∀x. P(x) → Q(x)", by_auto(r1, r2)).verify()
     from sympy_matrix_tools.fol import _elim_rule
     assert _elim_rule(exI, SAFE) is None
+
+
+def test_epsilon_n_by_steps ():
+    # Substitutions that SymPy refuses (zoo > 0 for 1/x with x := 0)
+    # are skipped, and Proof.show chains the lemmas at the fixed
+    # variables (not e and n swapped).
+    from sympy import Symbol
+    from sympy_matrix_tools.logic_tools import _subst, auto, \
+        make_proofstate
+    from sympy_matrix_tools.fol import _rules
+    x = Symbol("x")
+    assert _subst({x: 0}, [1/x > 0]) is None
+    assert _subst({x: 2}, [1/x > 0], x > 1) == [[True], True]
+    arch = Theorem("arch", "∀e. [e > 0] → (∃N. [N > 1/e])", axiom=True)
+    trans = Theorem("trans", "∀a b c. [a > b] ∧ [b > c] → [a > c]",
+                    axiom=True)
+    inv_pos = Theorem("inv_pos", "∀a. [a > 0] → [1/a > 0]", axiom=True)
+    div = Theorem("div", "∀a b c. [a > b] ∧ [c > 0] → [a/c > b/c]",
+                  axiom=True)
+    e, n = symbols("e n")
+    ps = Proof("step", "∀e N n. [e > 0] ∧ [N > 1/e] ∧ [n > N] → [e > 1/n]")
+    ps.have("a", "[1/e > 0]", by_auto(inv_pos), using=["h1"])
+    ps.have("b", "[n > 1/e]", by_auto(trans), using=["h3", "h2"])
+    ps.have("c", "[n > 0]", by_auto(trans), using=["b", "a"])
+    ps.have("d", "[e*n > 1]", by_auto(div.instance(a=n, b=1/e, c=1/e)),
+            using=["b", "a"])
+    step = ps.show(by_auto(div.instance(a=e*n, b=1, c=n)), using=["d", "c"])
+    assert step.verified
+    # The search with the lemmas over ∀ does not raise.
+    auto(make_proofstate(step.statement), _rules(ps.lemmas), depth=3,
+         max_nodes=30)
+    pf = Proof("lim", "∀e. [e > 0] → (∃N. ∀n. [n > N] → [e > 1/n])")
+    pf.have("h2", "∃N. [N > 1/e]", by_auto(arch), using=["h1"])
+    lim = pf.show(by_auto(step, exI, safe=SAFE), using=["h1", "h2"])
+    x = lim.explain()
+    assert "axioms: arch, inv_pos, trans, div" in x
+    assert "lim.closed" not in x and "lim.body" not in x
