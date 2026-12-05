@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
+__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -1162,13 +1162,12 @@ def _at_pred (at, x):
     # parse_formula (e.g. "F(_ + 3)").
     if at is None or callable(at) and not isinstance(at, Basic):
         return at
-    from .logic_parser import term_pattern
+    from .logic_parser import term_matcher
     if isinstance(at, tuple):           # (a pattern, symbols)
-        pat = term_pattern(at[0], x, at[1])
-    elif isinstance(at, str):
-        pat = term_pattern(at, x)
-    else:
-        pat = at
+        return term_matcher(at[0], x, at[1])
+    if isinstance(at, str):
+        return term_matcher(at, x)
+    pat = at
     ws = pat.atoms(Wild)
     def pred (u):
         if u == pat:

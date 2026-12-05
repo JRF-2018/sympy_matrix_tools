@@ -488,8 +488,10 @@ Limits to tell the user about:
     subgoal by a pattern, `match="m(m(_, _), _) = _"` (or `index=-1`).
     The subgoals are in SymPy's order, so prefer `match=`,
     `by_each(tactic, match=...)` and `by_focus(tactic, match=...)` to
-    numbers.  In a pattern, write `_` or `?x` for bound variables:
-    the proofstate renames them (`b` becomes `b3`).
+    numbers.  The proofstate renames bound variables (`b` becomes
+    `b3`); in a pattern, `b` is any of `b`, `b1`, `b3`, ... (each
+    occurrence anew), `b3` is itself, and `?x` is the same term at
+    each occurrence.
   * To rewrite one subterm, give `at="F(k + 2)"` (the term itself; `_`
     unifies with offsets, so `F(_ + 2)` matches `F(k + 3)` too).  To
     rewrite a premise, give `asm="G(_)"` or, in a `Proof`, `asm="h1"`.

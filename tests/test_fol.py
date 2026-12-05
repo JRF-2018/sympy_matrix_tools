@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
+__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -627,7 +627,7 @@ def test_patterns ():
                      axiom=True, symbols=T)
     z = make_proofstate(parse_formula(
         "∀k. F(k + 3) = F(k + 2) + F(k + 1)", symbols=T))
-    assert term_pattern("F(k + 2)", z).has(k)
+    assert term_pattern("F(k + 3)", z).has(Wild)
     z3 = by_rewrite(F_step, at="F(k + 2)")(z)
     assert "F(k) + 2*F(k + 1)" in formula_str(get_syms_prems_concl(z3)[1][0])
     assert by_rewrite(F_step, at="F(k + 5)")(z) is None
@@ -655,3 +655,43 @@ def test_patterns ():
     assert th.verify() and "axioms: id_l0" in th.explain()
     with pytest.raises(ValueError):
         by_induct(F_step, "k", index=[0, 1], match="_")
+
+
+def test_pattern_names ():
+    # A name without a number at its end is any of its renamed
+    # variants (x, x1, x11, ...), each occurrence anew.
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, term_matcher
+    z = parse_formula("∀x1 x11. P(x1) ∧ Q(x11) → R(x1, x11)")
+    assert match_pattern("P(x) ∧ Q(x) → R(x, x)", z)
+    assert match_pattern("P(x1) → R(x1, _)", z)
+    assert not match_pattern("P(x11) → _", z)
+    assert not match_pattern("P(?u) ∧ Q(?u) → _", z)
+    assert not match_pattern("P(y) → _", z)
+    # A name of one symbol is that symbol.
+    z = parse_formula("∀a. G(a) → m(e, a) = a", symbols={"m": Function("m")})
+    assert match_pattern("G(a) → m(e, a) = a", z)
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = _rel_group(S)
+    side = by_auto(clos, e_in, inv_in)
+    t = Theorem("p", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b", by_steps(
+        by_rewrite(assoc, reverse=True), by_rewrite(inv_l, match="_ = b"),
+        by_each(side, match="G(_)"), by_rewrite(id_l, match="m(e, b) = b"),
+        by_auto(clos, e_in, inv_in, match="G(b)")), symbols=S)
+    assert t.verify()
+    # at= after the renaming of k.
+    k = Symbol("k", integer=True, nonnegative=True)
+    Fn = Function("F")
+    T = {"F": Fn, "k": k,
+         "k1": Symbol("k1", integer=True, nonnegative=True)}
+    F_step = Theorem("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)",
+                     axiom=True, symbols=T)
+    z = parse_formula("∀k1. F(k1 + 3) = F(k1 + 2) + F(k1 + 1)", symbols=T)
+    k1 = get_syms_prems_concl(z)[0][0]
+    f = term_matcher("F(k + 2)", z)
+    assert f(Fn(k1 + 2)) and not f(Fn(Symbol("j") + 2))
+    z = by_rewrite(F_step, at="F(k + 2)")(make_proofstate(z))
+    assert "2*F(k" in formula_str(get_syms_prems_concl(z)[1][0])

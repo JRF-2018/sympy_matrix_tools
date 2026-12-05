@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.21.1] - 2026-12-06
+
+### Changed
+- In a pattern (`match=`, `at=`, `asm=`), a name without a number at
+  its end, e.g. `b`, is any of the symbols `b`, `b1`, `b3`, ... of the
+  subgoal, each occurrence anew, as the proofstate renames bound
+  variables; `b3` is `b3` itself, and `?x` is the same term at each
+  occurrence.  This is how the strings of `formula_match` treat names.
+  `logic_parser.term_matcher` is added.
+
 ## [0.21.0] - 2026-12-06
 
 Patterns in the logical notation for the subgoal, the subterm and the

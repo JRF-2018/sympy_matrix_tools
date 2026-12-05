@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
+__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
 
 import re
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
@@ -252,7 +252,12 @@ def _props (node):
     return set()
 
 
-_ANON = re.compile(r'(?<![A-Za-z0-9_?])_(?![A-Za-z0-9_])')
+_NAME = re.compile(r'(?<![A-Za-z0-9_?.])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])')
+
+
+def _base_name (name):
+    # The name without the number at its end: x for x1 and x11.
+    return re.sub(r'(.*[^0-9])([0-9]+)$', r'\1', name)
 
 
 class _Builder:
@@ -265,6 +270,12 @@ class _Builder:
         # of a proofstate).
         self.pattern = pattern
         self.anon = 0
+        # In a pattern, a name x without a number at its end is any of
+        # the symbols x, x1, x11, ... of the formula (families), each
+        # occurrence anew: a Wild whose value must be one of them
+        # (restrict).
+        self.families = {}
+        self.restrict = {}
 
     def wild (self, name, boolean):
         key = (name, boolean)
@@ -280,6 +291,19 @@ class _Builder:
 
     def is_anon (self, name, meta):
         return self.pattern and not meta and name == "_"
+
+    def family (self, name, boolean):
+        # The Wild for an occurrence of the name in a pattern, or None
+        # if the name is that of one symbol (or of none).
+        if not self.pattern or _base_name(name) != name:
+            return None
+        cands = self.families.get(name)
+        if not cands or len(cands) == 1 and cands[0].name == name:
+            return None
+        self.anon += 1
+        w = self.wild("_%s%d" % (name, self.anon), boolean)
+        self.restrict[w] = set(cands)
+        return w
 
     def bound (self, name, prop):
         # A bound variable given in symbols, e.g. a MatrixSymbol, is
@@ -297,10 +321,20 @@ class _Builder:
         local.update(self.symbols)
         local.update(env)
         if self.pattern:
-            def anon (m):
-                self.anon += 1
-                return "?_%d" % self.anon
-            text = _ANON.sub(anon, text)
+            def name (m):
+                n = m.group(1)
+                if n == "_":
+                    self.anon += 1
+                    return "?_%d" % self.anon
+                # Not a function, nor a bound variable of the pattern.
+                if n in env or re.match(r'\s*\(', text[m.end():]):
+                    return n
+                w = self.family(n, False)
+                if w is None:
+                    return n
+                key = str(w.name)[len("_pat_"):]
+                return "?" + key
+            text = _NAME.sub(name, text)
 
         def meta (m):
             name = "__meta_" + m.group(1)
@@ -360,6 +394,10 @@ class _Builder:
                 return self.fresh(True)
             if meta:
                 return self.wild(name, True)
+            if name not in env:
+                w = self.family(name, True)
+                if w is not None:
+                    return w
             if name in env:
                 return env[name]
             if name in self.symbols:
@@ -448,6 +486,16 @@ def _pattern_symbols (z):
     return d
 
 
+def _pattern_builder (z, symbols):
+    names = _pattern_symbols(z)
+    names.update(symbols or {})
+    b = _Builder(names, None, pattern=True)
+    for a in z.atoms(Symbol, MatrixSymbol):
+        if not isinstance(a, Wild):
+            b.families.setdefault(_base_name(a.name), []).append(a)
+    return b
+
+
 def _imp_parts (node):
     # A pattern tree as (premises, conclusion): P1 ∧ P2 → Q → C has
     # the premises P1, P2, Q.
@@ -469,10 +517,12 @@ def _parse_pattern (text):
     return tree
 
 
-def _unifiers (p, t, sigma, ws):
+def _unifiers (p, t, sigma, ws, restrict=None):
     try:
         for d in ho_unify(p, t, sigma):
-            if set(d) <= ws:
+            if set(d) <= ws and all(
+                    d[w] in c for w, c in (restrict or {}).items()
+                    if w in d):
                 yield d
     except Exception:
         return
@@ -483,7 +533,10 @@ def match_pattern (text, z, symbols=None):
     the pattern text, in the notation of parse_formula, where _ is
     any formula or term (each _ anew) and ?x is a metavariable (the
     same at each occurrence).  The names in the pattern are those of
-    z (its symbols, functions and predicates; also symbols).
+    z (its symbols, functions and predicates; also symbols).  As the
+    proofstate renames bound variables, a name x without a number at
+    its end is any of the symbols x, x1, x11, ... of z (each
+    occurrence anew, as _ is); x1 is x1 itself.
 
     z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
     D matches if D matches C and Q1, ..., Qm match distinct premises
@@ -500,12 +553,15 @@ def match_pattern (text, z, symbols=None):
     True
     >>> match_pattern("m(?x, ?y) = _ ∧ G(?x) ∧ G(?x) → _", z)
     False
+    >>> z = parse_formula("∀x1 x11. P(x1) ∧ Q(x11) → R(x1, x11)")
+    >>> match_pattern("P(x) ∧ Q(x) → R(x, x)", z)
+    True
+    >>> match_pattern("P(x1) → R(x1, _)", z), match_pattern("P(x11) → _", z)
+    (True, False)
     """
     from .logic_tools import get_syms_prems_concl
     tree = _parse_pattern(text)
-    names = _pattern_symbols(z)
-    names.update(symbols or {})
-    b = _Builder(names, None, pattern=True)
+    b = _pattern_builder(z, symbols)
     vs, prems, concl = get_syms_prems_concl(z)
     env = {}
     if tree[0] == 'forall':
@@ -526,11 +582,11 @@ def match_pattern (text, z, symbols=None):
         for j, p in enumerate(prems):
             if j in used:
                 continue
-            for d in _unifiers(pps[k], p, sigma, ws):
+            for d in _unifiers(pps[k], p, sigma, ws, b.restrict):
                 if go(k + 1, d, used | {j}):
                     return True
         return False
-    for d in _unifiers(pc, concl, {}, ws):
+    for d in _unifiers(pc, concl, {}, ws, b.restrict):
         if go(0, d, frozenset()):
             return True
     return False
@@ -538,13 +594,34 @@ def match_pattern (text, z, symbols=None):
 
 def term_pattern (text, z, symbols=None):
     """The term pattern text (e.g. "F(_ + 3)") with the names of the
-    formula z, where _ is any term; a term with Wild's.
+    formula z, where _ is any term; a term with Wild's.  A name x
+    without a number at its end is a Wild if z has x1, x11, ...; see
+    term_matcher.
 
     >>> from sympy_matrix_tools import parse_formula
     >>> z = parse_formula("∀k. F(k + 3) = F(k + 2) + F(k + 1)")
     >>> term_pattern("F(_ + 3)", z)
     F(_pat__1_ + 3)
     """
-    names = _pattern_symbols(z)
-    names.update(symbols or {})
-    return _Builder(names, None, pattern=True).term(text, {})
+    return _pattern_builder(z, symbols).term(text, {})
+
+
+def term_matcher (text, z, symbols=None):
+    """The predicate "a term matches the term pattern text" (as in
+    match_pattern, with the names of the formula z).
+
+    >>> from sympy import Symbol, Function
+    >>> from sympy_matrix_tools import parse_formula
+    >>> z = parse_formula("∀k1. F(k1 + 3) = F(k1 + 2) + F(k1 + 1)")
+    >>> k1, F = Symbol("k1"), Function("F")
+    >>> f = term_matcher("F(k + 2)", z)
+    >>> f(F(k1 + 2)), f(F(Symbol("j") + 2))
+    (True, False)
+    """
+    b = _pattern_builder(z, symbols)
+    pat = b.term(text, {})
+    ws = pat.atoms(Wild)
+    def pred (u):
+        return u == pat or next(_unifiers(pat, u, {}, ws, b.restrict),
+                                None) is not None
+    return pred

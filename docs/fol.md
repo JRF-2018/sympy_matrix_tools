@@ -762,7 +762,10 @@ in the notation of `parse_formula`, where
   * `_` is any formula or term (each `_` anew), and `?x` is a
     metavariable, the same at each occurrence;
   * the names are those of the subgoal (its symbols, functions and
-    predicates; the bound variables as printed, e.g. `a1`);
+    predicates).  The proofstate renames bound variables (`b` may be
+    `b3` after a rewrite), so a name `b` without a number at its end
+    is any of `b`, `b1`, `b3`, ... in the subgoal, each occurrence
+    anew (like a `_` for those symbols); `b3` is `b3` itself;
   * `P1 ∧ P2 → C` matches a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C`
     matches `D` and `P1`, `P2` match distinct premises among the `H`s
     in any order (the others are ignored); `C` alone is about the
@@ -775,13 +778,13 @@ from the end), and `by_each` and `by_enum` take all of them.
 >>> side = by_auto(clos, e_in, inv_in)
 >>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_rewrite(inv_l, match="m(m(_, _), _) = _"),
-...              by_rewrite(id_l, match="m(e, _) = _"),
+...              by_rewrite(inv_l, match="_ = b"),
+...              by_rewrite(id_l, match="m(e, b) = b"),
 ...              by_each(side, match="G(_)")), symbols=SG)
 >>> p2.verify()
 True
 >>> print(p2.explain().splitlines()[1])
-  proof: rewrite_rev(assoc); rewrite(inv_l, match='m(m(_, _), _) = _'); rewrite(id_l, match='m(e, _) = _'); each(auto(clos, e_in, inv_in), match='G(_)')
+  proof: rewrite_rev(assoc); rewrite(inv_l, match='_ = b'); rewrite(id_l, match='m(e, b) = b'); each(auto(clos, e_in, inv_in), match='G(_)')
 >>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
 ...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
@@ -792,11 +795,12 @@ True
 
 ```
 
-The proofstate renames the bound variables of the subgoals (`b` may be
-`b3` after a rewrite), so write `_` or `?x` for them rather than their
-names: `"G(?x) → _ = ?x"` above is the subgoal whose conclusion
-has a bound variable on the right that one of its premises says is in
-`G`.
+After the first rewrite, the main subgoal is `∀a3 b3. ... →
+m(m(inv(a3), a3), b3) = b3`, and `"_ = b"` finds it.  As each `b` is
+anew, `"m(e, b) = b"` would also match `m(e, b1) = b2`; to say "the
+same", use a metavariable: `"G(?x) → _ = ?x"` above is the subgoal
+whose conclusion has on the right a term that one of its premises
+says is in `G`.
 
 The conditions of the older interface remain, and are combined with
 `match` when both are given: an `index` may be
