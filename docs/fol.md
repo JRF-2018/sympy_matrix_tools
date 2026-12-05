@@ -133,6 +133,10 @@ the tactic `auto` (see [logic.md](logic.md)):
     applied to assumptions without backtracking.  `SAFE` contains the
     eliminations of `Exists` and `Or` (`exE` and `disjE`); pass
     `safe=SAFE` in most proofs.
+  * With `safe`, an assumption `∀x. B` whose `B` a safe rule
+    eliminates (e.g. `∀x. ∃y. L(x, y)`) may also be instantiated with
+    a new metavariable, keeping the assumption (`allE` of Isabelle),
+    and `B` is then eliminated.
   * `depth` limits the length of a proof, and `max_nodes` the number
     of proofstates explored.  A proof search that fails may take time
     until it reaches the limits.
@@ -177,7 +181,9 @@ gl*: ∀y. (∃x. ∀y1. P(x, y1)) → (∃x1. P(x1, y))
 ### The written form and the normal form
 
 A theorem keeps its statement in two forms.  It is printed as written
-(`th.given`), and proved and used by the tactics in a normal form
+(`th.given`; a string is kept in `th.source` and printed as it is,
+with the spaces normalized, because SymPy sorts the arguments of
+`∧` and `∨`), and proved and used by the tactics in a normal form
 (`th.statement`, by `and_implication_normal_form`), where the
 premises are collected and the inner `∀` are moved out.  `explain()`
 adds a line with the normal form when it is printed differently, so
@@ -215,6 +221,38 @@ theorem t: ∀x. P(x) → (∀y. Q(y) → P(x))
 instance t[y := c]: ∀c x. (P(x) ∧ Q(c)) → P(x)
 
 ```
+
+
+## Finite models
+
+`auto` failing does not mean that a statement is false.
+`find_countermodel(formula, max_size=3)` tries every finite world of
+1, 2, ..., `max_size` individuals, giving the free predicates,
+propositional letters and constants all their values, and returns the
+first `(size, world)` where the formula is false, or `None`.  A
+countermodel shows that no proof can be found; `None` shows nothing
+(a countermodel may need more individuals).  `holds(formula, world)`
+evaluates a formula in a world, where a predicate is given as nested
+sequences of 0/1 (a matrix for a binary predicate), a set of tuples
+or a function, and `∀` and `∃` become `all` and `any`.
+
+```python
+>>> find_countermodel("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))")
+(2, {'L': ((0, 1), (1, 0))})
+>>> L = [[0, 1], [1, 0]]          # 0 likes 1, and 1 likes 0.
+>>> holds("∀x. ∃y. L(x, y)", {"L": L}), holds("∃y. ∀x. L(x, y)", {"L": L})
+(True, False)
+>>> find_countermodel("(∃x. ∀y. ¬L(x, y)) → ¬(∀x. ∃y. L(x, y))") is None
+True
+>>> Theorem("neg2", "(∃x. ∀y. ¬L(x, y)) → ¬(∀x. ∃y. L(x, y))",
+...         by_auto(botE, safe=SAFE)).verify()
+True
+
+```
+
+Function symbols and predicate variables are not supported, and the
+number of worlds grows fast (a binary predicate has 2**9 tables on 3
+individuals); `max_worlds` (10**6) limits it.
 
 
 ## A classical theorem

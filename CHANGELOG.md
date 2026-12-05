@@ -5,6 +5,36 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.14.0] - 2026-12-05
+
+Found while writing a lecture note on predicate logic.
+
+### Added
+- `holds(formula, world)` evaluates a formula in a finite world, and
+  `find_countermodel(formula, max_size=3)` searches every world of up
+  to `max_size` individuals for one where the formula is false: a way
+  to tell "auto could not find a proof" from "it is not a theorem".
+- `eresolve_implications(..., rigid=True)` eliminates only an
+  assumption of the same form as the major premise of the rule.
+
+### Changed
+- `auto` with `safe` rules may instantiate an assumption `∀x. B`
+  whose `B` a safe rule eliminates (e.g. `∀x. ∃y. L(x, y)`), keeping
+  the assumption (`allE`).  So
+  `(∃x. ∀y. ¬L(x, y)) → ¬(∀x. ∃y. L(x, y))` is proved by
+  `by_auto(botE, safe=SAFE)`.
+- A `Theorem` (and a `Proof`) given as a string is printed as the
+  string (`Theorem.source`, with the spaces normalized), because
+  SymPy sorts the arguments of `∧` and `∨`.  The parentheses added by
+  `formula_str` are no longer printed, e.g.
+  `theorem syll: (A → B) ∧ (B → C) → (A → C)`.
+
+### Fixed
+- `auto` with `exE` both as a rule and in `safe` recursed without end:
+  the safe elimination unified a premise `?P(x)` (a metavariable) with
+  `∃`.  Safe eliminations are now rigid.
+
+
 ## [0.13.0] - 2026-12-04
 
 Found while writing a lecture note on propositional logic.

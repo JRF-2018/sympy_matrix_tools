@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.10.0' # Time-stamp: <2026-11-03T03:41:31Z>
+__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
 
 import re
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
@@ -664,8 +664,17 @@ def resolve_implications (proofstate, z, index=None, num=0,
     return None
 
 
+def _same_head (u, major):
+    # u has the logical form of major (e.g. both are Exists), not a
+    # metavariable that may be unified with it.
+    if isinstance(major, AppliedPredicate):
+        return isinstance(u, AppliedPredicate) \
+            and u.function == major.function
+    return type(u) == type(major)
+
+
 def _eresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
-                            elim=True):
+                            elim=True, rigid=False):
     if bounded is None:
         bounded = {}
     lvs, xprems, xil = get_syms_prems_concl(x)
@@ -677,6 +686,8 @@ def _eresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
         return
 
     for i, u in enumerate(xprems):
+        if rigid and not _same_head(u, zprems[elim_index]):
+            continue
         for d1 in _match_or_unify(u, zprems[elim_index], exclude=fw + gvs + lvs):
             nxprems = [y.xreplace(d1) for y in xprems]
             nzprems = [y.xreplace(d1) for y in zprems]
@@ -704,20 +715,24 @@ def _eresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
 
 
 def iter_eresolve_implications (proofstate, z, index=None, num=0,
-                                elim_index=0, elim=True):
+                                elim_index=0, elim=True, rigid=False):
     for z1 in iter_resolve_implications(proofstate, z, index=index, num=num,
                                         resolver=_eresolve_implications,
                                         elim_index=elim_index,
-                                        elim=elim):
+                                        elim=elim, rigid=rigid):
         yield z1
 
 
 def eresolve_implications (proofstate, z, index=None, num=0,
-                           elim_index=0, elim=True):
+                           elim_index=0, elim=True, rigid=False):
+    """Eliminate an assumption by the elimination rule z (erule of
+    Isabelle).  With rigid=True, only an assumption of the same
+    logical form as the major premise of z (e.g. an Exists) is
+    eliminated, not one whose head is a metavariable."""
     return resolve_implications(proofstate, z, index=index, num=num,
                                 resolver=_eresolve_implications,
                                 elim_index=elim_index,
-                                elim=elim)
+                                elim=elim, rigid=rigid)
 
 
 def _forall_eresolve_implications (x, z, bounded=None, fw=(), gvs=(),
@@ -1272,10 +1287,36 @@ def _safe_step (proofstate, safe):
     if r is not None:
         return r
     for rule, elim_index in safe:
-        r = eresolve_implications(proofstate, rule, elim_index=elim_index)
+        # Rigid: eliminating ?P(x) as an Exists would not end.
+        r = eresolve_implications(proofstate, rule, elim_index=elim_index,
+                                  rigid=True)
         if r is not None:
             return r
     return None
+
+
+def _forall_instances (proofstate, safe):
+    # Instantiate (allE, keeping the premise) a premise ForAll xs. B of
+    # the first subgoal, where B can be eliminated by a safe rule, e.g.
+    # ForAll x. Exists y. L(x, y) to Exists y. L(?x, y).
+    if not safe:
+        return
+    subgoals = _subgoals(proofstate)
+    if not subgoals:
+        return
+    lvs, xprems, xil = get_syms_prems_concl(subgoals[0])
+    k = 0
+    for u in xprems:
+        if not is_ForAll(u):
+            continue
+        b = u
+        while is_ForAll(b) and isinstance(b.arguments[0], Lambda):
+            b = b.arguments[0].expr
+        if any(get_prems_index([b], kind) is not None
+               for rule, kind in safe):
+            yield from iter_forall_eresolve_implications(
+                proofstate, index=0, forall_index=k, elim=False)
+        k += 1
 
 
 def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
@@ -1297,6 +1338,8 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
     for rule in rules:
         for r in iter_resolve_implications(proofstate, rule):
             cands.append(r)
+    for r in _forall_instances(proofstate, safe):
+        cands.append(r)
     l = []
     for r in cands:
         if r is not None and r not in seen and r not in l:
@@ -1318,7 +1361,11 @@ def iter_auto (proofstate, rules=(), depth=6, max_nodes=2000,
 
     safe is a list of (rule, elim_index) of elimination rules that are
     applied by eresolve_implications without backtracking, e.g. the
-    elimination of Exists or Or in assumptions.
+    elimination of Exists or Or in assumptions.  An assumption
+    ForAll xs. B, where B can be eliminated by a safe rule (e.g.
+    ForAll x. Exists y. L(x, y)), may also be instantiated with new
+    metavariables (allE of Isabelle, keeping the assumption) as a
+    step.
     """
     budget = _Budget(max_nodes)
     for d in range(1, depth + 1):

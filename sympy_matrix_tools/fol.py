@@ -29,11 +29,13 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
+__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
 
+import itertools
 import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
-    MatrixSymbol, Wild, Dummy, sympify
+    MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S
+from sympy.assumptions.assume import AppliedPredicate
 from sympy import preorder_traversal
 from .apply import PredApply, Apply
 from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy
@@ -163,7 +165,8 @@ class Theorem:
     tactic.  dependencies() and explain() show what a theorem rests
     on.
 
-    The statement is kept as written (given), which is printed, and in
+    The statement is kept as written (given, and source if it is a
+    string), which is printed, and in
     a normal form (statement, by and_implication_normal_form), which
     is proved and used by the tactics.  display is the normal form
     with the names of the outer variables given by the user; it is
@@ -184,9 +187,13 @@ class Theorem:
 
     def __init__ (self, name, statement, proof=None, axiom=False,
                   symbols=None, kind=None, uses=()):
+        # The string as written (with the spaces normalized), which is
+        # printed: SymPy sorts the arguments of And and Or.
+        self.source = None
         if isinstance(statement, str):
             # e.g. "∀x. P(x) → (∃y. P(y))"; see parse_formula.
             from .logic_parser import parse_formula
+            self.source = " ".join(statement.split())
             statement = parse_formula(statement, symbols=symbols)
         self.name = name
         # The statement as written, for printing.
@@ -372,7 +379,7 @@ class Theorem:
 
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
-                              formula_str(self.given))
+                              self.source or formula_str(self.given))
 
 
 def _st (r):
@@ -557,7 +564,9 @@ class Proof:
     def __init__ (self, name, statement, symbols=None, assume=None):
         from .logic_parser import parse_formula
         self.symbols = dict(symbols or {})
+        self.source = None
         if isinstance(statement, str):
+            self.source = " ".join(statement.split())
             statement = parse_formula(statement, symbols=self.symbols)
         self.name = name
         self.statement = statement
@@ -613,12 +622,14 @@ class Proof:
         proof = _tactic(proof, "structured proof (%d steps)"
                         % len(lemmas), lemmas)
         th = Theorem(self.name, self.statement, proof)
+        th.source = self.source
         th.verify()
         self.theorem = th
         return th
 
     def __str__ (self):
-        l = ["proof %s: %s" % (self.name, formula_str(self.statement))]
+        l = ["proof %s: %s" % (self.name, self.source
+                               or formula_str(self.statement))]
         if self.fixed:
             l.append("  fix " + " ".join(str(v.name) for v in self.fixed))
         for a in self.assumptions:
@@ -699,3 +710,193 @@ SAFE.extend([(exE, Exists), (disjE, Or)])
 
 AXIOMS = [ex_fold, ex_unfold, or_fold, or_unfold, bot_unfold, ccontr]
 THEOREMS = [exI, exE, disjI1, disjI2, disjE, botE, excluded_middle]
+
+
+# Finite models.
+
+def _formula (f, symbols=None):
+    if isinstance(f, Theorem):
+        return f.given
+    if isinstance(f, str):
+        from .logic_parser import parse_formula
+        return parse_formula(f, symbols=symbols)
+    return sympify(f)
+
+
+def _lookup (v, args):
+    # A predicate (or function) given as nested sequences (e.g. a 0/1
+    # matrix), a set of tuples or a callable.
+    if isinstance(v, (set, frozenset)):
+        return tuple(args) in v or (len(args) == 1 and args[0] in v)
+    if callable(v) and not hasattr(v, '__getitem__'):
+        return v(*args)
+    for a in args:
+        v = v[a]
+    return v
+
+
+def _value (world, name):
+    if name not in world:
+        raise ValueError("The world gives no value of %s." % name)
+    return world[name]
+
+
+def _term (t, world, env):
+    if t in env:
+        return env[t]
+    if t.is_Integer:
+        return int(t)
+    if isinstance(t, Symbol):
+        return _value(world, t.name)
+    if isinstance(t, Apply) and isinstance(t.function, Symbol):
+        return _lookup(_value(world, t.function.name),
+                       [_term(a, world, env) for a in t.args[1:]])
+    raise ValueError("Cannot evaluate the term %s." % t)
+
+
+def _holds (f, world, n, env):
+    if f == Bot or f is S.false:
+        return False
+    if f is S.true:
+        return True
+    if isinstance(f, AppliedPredicate) and f.function in (ForAll, Exists) \
+       and isinstance(f.arguments[0], Lambda):
+        lam = f.arguments[0]
+        doms = [(False, True) if is_symbol_boolean(v) else range(n)
+                for v in lam.variables]
+        vals = (_holds(lam.expr, world, n,
+                       {**env, **dict(zip(lam.variables, c))})
+                for c in itertools.product(*doms))
+        return all(vals) if f.function == ForAll else any(vals)
+    if isinstance(f, PredApply):
+        if f.function in env or not isinstance(f.function, Symbol):
+            raise ValueError("Cannot evaluate %s (a predicate variable "
+                             "is not supported)." % formula_str(f))
+        return bool(_lookup(_value(world, f.function.name),
+                            [_term(a, world, env) for a in f.args[1:]]))
+    if isinstance(f, Symbol):
+        if f in env:
+            return bool(env[f])
+        return bool(_value(world, f.name))
+    h = lambda g: _holds(g, world, n, env)
+    if isinstance(f, Not):
+        return not h(f.args[0])
+    if isinstance(f, Implies):
+        return (not h(f.args[0])) or h(f.args[1])
+    if isinstance(f, And):
+        return all(h(g) for g in f.args)
+    if isinstance(f, Or):
+        return any(h(g) for g in f.args)
+    if isinstance(f, Equivalent):
+        v = [h(g) for g in f.args]
+        return all(v) or not any(v)
+    if isinstance(f, Eq):
+        return _term(f.lhs, world, env) == _term(f.rhs, world, env)
+    raise ValueError("Cannot evaluate %s." % formula_str(f))
+
+
+def holds (formula, world, size=None, symbols=None):
+    """Whether formula is true in a finite world (a model).
+
+    formula is a formula, a string (see parse_formula) or a Theorem
+    (its statement as written).  The individuals are 0, 1, ...,
+    size - 1, and world maps the names of the free symbols to their
+    values: a predicate to nested sequences of 0/1 (e.g. a list of
+    lists or a numpy array for a binary predicate), a set of tuples
+    or a function; a propositional letter to a bool; a constant to an
+    individual.  size is taken from the first predicate given as a
+    sequence unless it is given.  ForAll and Exists of individuals
+    become all and any (of a bool variable, over False and True).
+
+    >>> L = [[0, 1], [1, 0]]          # L(0, 1) and L(1, 0)
+    >>> holds("∀x. ∃y. L(x, y)", {"L": L})
+    True
+    >>> holds("∃y. ∀x. L(x, y)", {"L": L})
+    False
+    """
+    f = _formula(formula, symbols)
+    if size is None:
+        for v in world.values():
+            if hasattr(v, '__len__') and not isinstance(v, (str, set,
+                                                              frozenset)):
+                size = len(v)
+                break
+        else:
+            raise ValueError("Give the size of the world.")
+    return _holds(f, world, size, {})
+
+
+def _signature (f):
+    # The free predicates (with their arities), propositional letters
+    # and constants of f.
+    preds, letters, consts = {}, set(), set()
+    for a in preorder_traversal(f):
+        if isinstance(a, PredApply) and isinstance(a.function, Symbol):
+            preds[a.function] = len(a.args) - 1
+    for v in f.free_symbols:
+        if v in preds or v == Bot:
+            continue
+        if is_symbol_boolean(v):
+            letters.add(v)
+        else:
+            consts.add(v)
+    for a in preorder_traversal(f):
+        if isinstance(a, Apply) and not isinstance(a, PredApply):
+            raise ValueError("Function symbols are not supported: %s."
+                             % a.function)
+    key = lambda v: str(v)
+    return (sorted(preds.items(), key=lambda x: str(x[0])),
+            sorted(letters, key=key), sorted(consts, key=key))
+
+
+def _tables (n, k):
+    # All the 0/1 tables of a k-ary predicate on n individuals, as
+    # nested tuples.
+    cells = n ** k
+    for bits in itertools.product((0, 1), repeat=cells):
+        def nest (bits, k):
+            if k == 0:
+                return bits[0]
+            m = len(bits) // n
+            return tuple(nest(bits[i * m:(i + 1) * m], k - 1)
+                         for i in range(n))
+        yield bool(bits[0]) if k == 0 else nest(bits, k)
+
+
+def find_countermodel (formula, max_size=3, symbols=None,
+                       max_worlds=10 ** 6):
+    """Search a finite world where formula is false, trying every
+    world of size 1, 2, ..., max_size.  Return (size, world) of the
+    first one found (see holds), or None.
+
+    None does not mean that formula is valid: a countermodel may need
+    more individuals (or infinitely many).  A countermodel means that
+    formula is not valid, so no proof of it can be found.  The free
+    predicates, propositional letters and constants are given all
+    their values; function symbols and predicate variables are not
+    supported.  ValueError is raised if a size has more than
+    max_worlds worlds.
+
+    >>> find_countermodel("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))")
+    (2, {'L': ((0, 1), (1, 0))})
+    >>> find_countermodel("(∃y. ∀x. L(x, y)) → (∀x. ∃y. L(x, y))") is None
+    True
+    """
+    f = _formula(formula, symbols)
+    preds, letters, consts = _signature(f)
+    for n in range(1, max_size + 1):
+        count = 2 ** len(letters) * n ** len(consts)
+        for p, k in preds:
+            count *= 2 ** (n ** k)
+        if count > max_worlds:
+            raise ValueError("%d worlds of size %d (more than max_worlds)."
+                             % (count, n))
+        choices = [list(_tables(n, k)) for p, k in preds] \
+            + [(False, True)] * len(letters) + [range(n)] * len(consts)
+        names = [str(p) for p, k in preds] + [str(v) for v in letters] \
+            + [str(v) for v in consts]
+        for c in itertools.product(*choices):
+            world = dict(zip(names, c))
+            if not _holds(f, world, n, {}):
+                return n, world
+    return None

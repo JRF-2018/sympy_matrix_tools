@@ -200,7 +200,7 @@ theorem.  Give `symbols` for every name, including the dimension.
 >>> psd_add.verify()
 True
 >>> print(psd_add.explain())
-theorem psd_add: ∀M N. (psd(M) ∧ psd(N)) → psd(M + N)
+theorem psd_add: ∀M N. psd(M) ∧ psd(N) → psd(M + N)
   proof: rule(psd_def); rewrite(quad_add); auto(nonneg_add, psd_unfold)
   axioms: psd_def, nonneg_add
   ledger facts: quad_add
@@ -218,7 +218,7 @@ is checked where it is written:
 >>> pf.have("ab", "psd(A + B)", by_auto(psd_add), using=["h1", "h2"])
 >>> th = pf.show(by_auto(psd_add), using=["ab", "h3"])
 >>> print(pf)
-proof psd_add3: ∀A B M. (psd(A) ∧ psd(B) ∧ psd(M)) → psd(A + B + M)
+proof psd_add3: ∀A B M. psd(A) ∧ psd(B) ∧ psd(M) → psd(A + B + M)
   fix A B M
   assume h1: psd(A)
   assume h2: psd(B)
@@ -336,7 +336,9 @@ sympy_matrix_tools", work as follows.
        * split the step into smaller `have`s, pass fewer facts in
          `using`, or raise `depth` and `max_nodes` of `by_auto`.
      If the step is still not proved, it may be false: check it
-     numerically (e.g. with a `Derivation`) before trying harder.
+     numerically (e.g. with a `Derivation`), or for pure logic search
+     a small countermodel by `find_countermodel` (docs/fol.md), before
+     trying harder.
   5. **Report honestly.**  Print each `Proof` and the `explain()` of the
      main theorem, and say what the result rests on: the axioms (which
      are assumed, not proved), the ledger facts (trusted to SymPy's

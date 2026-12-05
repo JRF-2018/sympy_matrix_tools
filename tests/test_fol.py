@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
+__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -96,7 +96,7 @@ def test_printed_as_written ():
     # Printed as written, proved and used in the normal form.
     syll = Theorem("syll", "(A → B) ∧ (B → C) → (A → C)", by_auto())
     contra = Theorem("contra", "(A → B) → (¬B → ¬A)", by_auto())
-    assert str(syll) == "theorem syll: ((A → B) ∧ (B → C)) → (A → C)"
+    assert str(syll) == "theorem syll: (A → B) ∧ (B → C) → (A → C)"
     assert str(contra) == "theorem contra: (A → B) → (¬B → ¬A)"
     assert syll.verify() and contra.verify()
     assert formula_str(contra.statement) == "¬(A ∧ (A → B) ∧ ¬B)"
@@ -123,3 +123,59 @@ def test_printed_as_written ():
     c = Symbol("c")
     assert str(t.instance(y=c)) \
         == "instance t[y := c]: ∀c x. (P(x) ∧ Q(c)) → P(x)"
+
+
+def test_order_as_written ():
+    # SymPy sorts the arguments of And; the string is printed.
+    s2 = Theorem("s2", "(∀x. P(x) → Q(x))  ∧ (∃x. P(x)) → (∃x. Q(x))",
+                 by_auto(exI, safe=SAFE))
+    assert str(s2) \
+        == "theorem s2: (∀x. P(x) → Q(x)) ∧ (∃x. P(x)) → (∃x. Q(x))"
+    assert s2.verify()
+    # Not a string: printed by formula_str.
+    A, B = symbols("A B")
+    assert str(Theorem("t", And(B, A), axiom=True)) == "axiom t: A ∧ B"
+    p = Proof("p", "B ∧ A → A ∧ B")
+    p.show(by_auto())
+    assert str(p.theorem) == "theorem p: B ∧ A → A ∧ B"
+    assert str(p).splitlines()[0] == "proof p: B ∧ A → A ∧ B"
+
+
+def test_forall_exists_assumption ():
+    # ∀x. ∃y. L(x, y) must be instantiated and then eliminated.
+    s = "(∃x. ∀y. ¬L(x, y)) → ¬(∀x. ∃y. L(x, y))"
+    assert Theorem("neg2", s, by_auto(botE, safe=SAFE)).verify()
+    assert Theorem("neg2e", s, by_auto(exE, safe=SAFE)).verify()
+    s = "(∀x. ∃y. L(x, y)) ∧ (∀x y. L(x, y) → M(y)) → (∀x. ∃y. M(y))"
+    assert Theorem("lm", s, by_auto(exI, safe=SAFE)).verify()
+    # Still not a theorem.
+    bad = Theorem("bad", "(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))",
+                  by_auto(exI, botE, safe=SAFE))
+    with pytest.raises(ValueError):
+        bad.verify()
+
+
+def test_finite_models ():
+    L = [[0, 1], [1, 0]]
+    assert holds("∀x. ∃y. L(x, y)", {"L": L})
+    assert not holds("∃y. ∀x. L(x, y)", {"L": tuple(map(tuple, L))})
+    assert holds("∀x. ¬L(x, x)", {"L": {(0, 1), (1, 0)}}, size=2)
+    assert holds("∃x. P(x) ∧ x = c", {"P": lambda i: i == 2, "c": 2},
+                 size=3)
+    assert holds("∀A. A ∨ ¬A", {}, size=1)
+    assert holds(Theorem("t", "A → A ∨ B", axiom=True),
+                 {"A": True, "B": False}, size=1)
+    with pytest.raises(ValueError):
+        holds("P(c)", {"P": [1]})     # no value of c
+    # Countermodels.
+    n, w = find_countermodel("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))")
+    assert n == 2 and not holds("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))", w)
+    assert find_countermodel("(A → B) → (B → A)") == (1, {"A": False,
+                                                          "B": True})
+    assert find_countermodel("(∃x. ∀y. ¬L(x, y)) → ¬(∀x. ∃y. L(x, y))") \
+        is None
+    assert find_countermodel("P(c) → (∀x. P(x))") \
+        == (2, {"P": (0, 1), "c": 1})
+    with pytest.raises(ValueError):
+        find_countermodel("∀x y z. R(x, y, z) ∨ ¬R(x, y, z)", max_size=3,
+                          max_worlds=1000)       # 2**27 worlds of size 3
