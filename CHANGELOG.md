@@ -5,6 +5,45 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.17.0] - 2026-12-05
+
+Found while writing a lecture note on the group axioms, where the
+theorems were to be applied to clock arithmetic and matrices.
+
+### Added
+- `by_rewrite_asm` (`rewrite_goal_by_assumption`) rewrites by a
+  quantified or conditional premise `∀ws. C → l = r` (e.g. an axiom
+  assumed in the statement), as `by_rewrite` does by a theorem; the
+  conditions become subgoals.  The premise may be given as itself (a
+  formula) or, in a `Proof`, by the name of a fact (`"h6"`), since
+  the premises are numbered in the order of the normal form.
+- `Theorem.discharge(axioms, over)`: `∀over. (axioms) → th`, where
+  function symbols such as `m` of `m(a, b)` become bound variables
+  (`Apply`), to be instantiated with `Lambda`s (the deduction theorem
+  and forall introduction).  It checks that `th` rests on no other
+  axiom that mentions the symbols.  `dependencies()` and `explain()`
+  do not count the discharged axioms.
+- `holds` and `find_countermodel` evaluate function symbols (SymPy
+  `Function`s and `Apply`), given as Python functions or tables, and
+  operations of SymPy such as `Mod(a + b, 12)`; `holds(...,
+  domain=...)` takes any individuals, e.g. matrices.
+- `parse_formula` reads a bound variable applied in a term,
+  `∀m. ... m(a, b) ...`, as `Apply(m, a, b)`.
+- docs/fol.md: "Theories and their models" (models, discharge,
+  function variables, and relativizing the axioms to a predicate for
+  the domain).
+
+### Changed
+- `Proof.show` and `by_auto` close a goal that is the statement of a
+  lemma or a rule itself without resolution, which lifted function
+  variables into non-patterns.  A structured proof with bound
+  function variables took 11.6 seconds (94 seconds without `using`)
+  and now takes 0.3 seconds.
+- `by_rewrite_asm(num)` counts the quantified and conditional
+  equations among the premises too, so `num` may differ from 0.16.0
+  when such a premise comes before the equation.
+
+
 ## [0.16.0] - 2026-12-05
 
 Found while proving the ε-N statement from transitivity and division

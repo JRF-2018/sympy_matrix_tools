@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
+__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -253,3 +253,154 @@ def test_epsilon_n_by_steps ():
     x = lim.explain()
     assert "axioms: arch, inv_pos, trans, div" in x
     assert "lim.closed" not in x and "lim.body" not in x
+
+
+def _group ():
+    from sympy import Function
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    G = [Theorem("assoc", "∀a b c. m(m(a, b), c) = m(a, m(b, c))",
+                 axiom=True, symbols=S),
+         Theorem("id_l", "∀a. m(e, a) = a", axiom=True, symbols=S),
+         Theorem("id_r", "∀a. m(a, e) = a", axiom=True, symbols=S),
+         Theorem("inv_l", "∀a. m(inv(a), a) = e", axiom=True, symbols=S),
+         Theorem("inv_r", "∀a. m(a, inv(a)) = e", axiom=True, symbols=S)]
+    return S, G
+
+
+SAME = Theorem("same", "∀x y z. x = y ∧ x = z → y = z", axiom=True)
+
+
+def test_rewrite_by_quantified_assumption ():
+    # The group axioms as assumptions, with the operation bound.
+    import time
+    from sympy import Eq
+    from sympy_matrix_tools import Apply
+    from sympy_matrix_tools.logic_tools import make_proofstate, \
+        rewrite_goal_by_assumption, get_syms_prems_concl
+    M, E, I, a, b, c = symbols("M E I a b c")
+    ax = And(ForAll(Lambda((x, y, c), Eq(Apply(M, Apply(M, x, y), c),
+                                         Apply(M, x, Apply(M, y, c))))),
+             ForAll(Lambda(x, Eq(Apply(M, E, x), x))),
+             ForAll(Lambda(x, Eq(Apply(M, x, E), x))),
+             ForAll(Lambda(x, Eq(Apply(M, Apply(I, x), x), E))),
+             ForAll(Lambda(x, Eq(Apply(M, x, Apply(I, x)), E))))
+    st = ForAll(Lambda((M, E, I, a, b),
+                       Implies(And(ax, Eq(Apply(M, a, b), E)),
+                               Eq(b, Apply(I, a)))))
+    t0 = time.time()
+    pf = Proof("inv_uniq_ho", st)
+    pf.have("q", Eq(Apply(M, Apply(I, a), Apply(M, a, b)), Apply(I, a)),
+            by_steps(by_rewrite_asm("h1"), by_rewrite_asm("h3"),
+                     by_auto()), using=["h1", "h3"])
+    pf.have("p", Eq(Apply(M, Apply(I, a), Apply(M, a, b)), b),
+            by_steps(by_rewrite_asm("h6", reverse=True),
+                     by_rewrite_asm(pf.facts["h5"]),
+                     by_rewrite_asm("h2"), by_auto()),
+            using=["h6", "h5", "h2"])
+    th = pf.show(by_auto(SAME), using=["p", "q"])
+    assert th.verified and time.time() - t0 < 10
+    assert "rewrite_rev_asm(h6); rewrite_asm(∀x. M(I(x), x) = E)" in str(pf)
+    th2 = th.instance(M=Lambda((x, y), x + y), E=0, I=Lambda(x, -x))
+    assert str(th2).endswith("∀a b. a + b = 0 → b = -a")
+    # A conditional equation: its condition becomes a subgoal.
+    f = Symbol("f")
+    z = make_proofstate(ForAll(Lambda(a, Implies(
+        And(ForAll(Lambda(x, Implies(p(P, x), Eq(Apply(f, x), x)))),
+            p(P, a)), p(Q, Apply(f, a))))))
+    r = rewrite_goal_by_assumption(z)
+    from sympy_matrix_tools.logic_tools import formula_str
+    gs = sorted(formula_str(g) for g in get_syms_prems_concl(r)[1])
+    assert len(gs) == 2 and gs[0].endswith("→ P(a)") \
+        and gs[1].endswith("→ Q(a1)")      # Q(f(a)) is now Q(a).
+    # A bare variable on the left rewrites a term, not a formula or
+    # the predicate.
+    z = make_proofstate(ForAll(Lambda(a, Implies(
+        ForAll(Lambda(x, Eq(Apply(f, x), x))), p(Q, a)))))
+    r = rewrite_goal_by_assumption(z, reverse=True)
+    assert formula_str(get_syms_prems_concl(r)[1][0]).endswith("→ Q(f(a))")
+
+
+def test_show_with_function_variables ():
+    import time
+    from sympy import Eq
+    from sympy_matrix_tools import Apply
+    M, E, f, a = symbols("M E f a")
+    st = ForAll(Lambda((M, E, f), Implies(
+        And(ForAll(Lambda(a, Eq(Apply(M, a, E), a))),
+            ForAll(Lambda(a, Eq(Apply(M, f, a), a)))), Eq(f, E))))
+    t0 = time.time()
+    pf = Proof("id_uniq_ho", st)
+    pf.have("p", Eq(Apply(M, f, E), f), by_auto(), using=["h1"])
+    pf.have("q", Eq(Apply(M, f, E), E), by_auto(), using=["h2"])
+    th = pf.show(by_auto(SAME), using=["p", "q"])
+    assert th.verified and time.time() - t0 < 5        # 11.6 s in 0.16.0
+    # by_auto closes a goal that is one of its rules.
+    assert Theorem("again", st, by_auto(th)).verify()
+
+
+def test_discharge ():
+    from sympy import Function
+    S, G = _group()
+    assoc, id_l, id_r, inv_l, inv_r = G
+    pf = Proof("inv_uniq", "∀a b. m(a, b) = e → b = inv(a)", symbols=S)
+    pf.have("p", "m(inv(a), m(a, b)) = b",
+            by_steps(by_rewrite(assoc, reverse=True), by_rewrite(inv_l),
+                     by_rewrite(id_l), by_auto()), using=[])
+    pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
+            by_steps(by_rewrite_asm(0), by_rewrite(id_r), by_auto()),
+            using=["h1"])
+    inv_uniq = pf.show(by_auto(SAME), using=["p", "q"])
+    g = inv_uniq.discharge(G, over=["m", "e", "inv"])
+    assert g.verify()
+    assert str(g).startswith("instance inv_uniq.discharged: ∀m e inv. ")
+    x_ = g.explain()
+    assert "axioms: same" in x_ and "assoc" not in x_
+    # Integers with + are a group.
+    g2 = g.instance(m=Lambda((x, y), x + y), e=0, inv=Lambda(x, -x))
+    assert str(g2).endswith("∀a b. a + b = 0 → b = -a")
+    # Every axiom that mentions m must be given.
+    with pytest.raises(ValueError, match="rests on id_r"):
+        inv_uniq.discharge([assoc, id_l, inv_l], over=["m", "e", "inv"])
+    # Symbols with assumptions are not generalized.
+    c = Symbol("c", positive=True)
+    t = Theorem("t", ForAll(Lambda(x, Implies(p(P, x), p(P, x)))),
+                by_auto())
+    t2 = Theorem("t2", Implies(p(P, c), Or(p(P, c), p(Q, c))), by_auto())
+    with pytest.raises(ValueError, match="assumptions"):
+        t2.discharge([], over=[c])
+    with pytest.raises(ValueError, match="not in"):
+        t.discharge([], over=["m"])
+
+
+def test_models_with_functions ():
+    from sympy import ImmutableMatrix, Mod, Lambda as L
+    S, G = _group()
+    clock = {"m": lambda a, b: (a + b) % 12, "e": 0,
+             "inv": lambda a: (-a) % 12}
+    assert all(holds(t, clock, size=12) for t in G)
+    # The symmetries of a square, as matrices.
+    r = ImmutableMatrix([[0, -1], [1, 0]])
+    f = ImmutableMatrix([[1, 0], [0, -1]])
+    rots = [r ** k for k in range(4)]
+    sq = {"m": lambda A, B: A * B, "e": ImmutableMatrix.eye(2),
+          "inv": lambda A: A.inv()}
+    D4 = rots + [q * f for q in rots]
+    assert all(holds(t, sq, domain=D4) for t in G)
+    assert not holds("∀a b. m(a, b) = m(b, a)", sq, domain=D4, symbols=S)
+    # Operations of SymPy are computed on the values.
+    assert holds("∀a. ∃b. Mod(a + b, 4) = 0", {}, size=4)
+    # A countermodel with a function symbol.
+    n, w = find_countermodel("∀a b. m(a, b) = m(b, a)", symbols=S)
+    assert n == 2 and not holds("∀a b. m(a, b) = m(b, a)", w, size=2,
+                                symbols=S)
+    n, w = find_countermodel("∀a. f(f(a)) = a")
+    assert n == 1 and w == {"f": (0,)} or n == 2
+
+
+def test_parse_function_variable ():
+    from sympy_matrix_tools import Apply
+    from sympy_matrix_tools.logic_parser import parse_formula
+    f = parse_formula("∀m a. m(m(a, a), a) = a")
+    m, a = f.arguments[0].signature
+    assert f.arguments[0].expr.lhs == Apply(m, Apply(m, a, a), a)

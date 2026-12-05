@@ -329,8 +329,9 @@ sympy_matrix_tools", work as follows.
        * rewrite by a ledger equation (`by_rewrite(eq)`, or
          `reverse=True`, or only one `occurrence`) when SymPy does not
          apply the algebra by itself, by an equation among the
-         premises (`by_rewrite_asm()`), or compute by
-         `by_cas("expand")`;
+         premises (`by_rewrite_asm()`; in a `Proof`, name it, e.g.
+         `by_rewrite_asm("h2")`, also for an assumed `∀x. l = r`), or
+         compute by `by_cas("expand")`;
        * for a statement about all natural numbers, use induction
          (Recipe 6);
        * split the step into smaller `have`s, pass fewer facts in
@@ -352,6 +353,11 @@ Limits to tell the user about:
     in; state what you need (such as `nat_induct` and `nonneg_add`)
     as axioms, and say so.
   * `auto` is incomplete and takes about 0.1 seconds per proofstate.
+  * To apply theorems of a theory (e.g. the group axioms about a
+    `Function` `m`) to a concrete structure, check the axioms in a
+    model by `holds` (docs/fol.md, "Theories and their models"), or
+    make `th.discharge(axioms, over=["m", ...])` and instantiate it
+    with `Lambda`s.
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

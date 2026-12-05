@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
+__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
 
 import re
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
@@ -1216,13 +1216,42 @@ def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
     return None
 
 
+def _equation_premise (p):
+    # p as (ws, conditions, equation) if p is an equation, possibly
+    # with ForAll ws and conditions (ForAll ws. C1 & ... -> l = r);
+    # otherwise None.
+    if isinstance(p, Equality):
+        return (), [], p
+    ws, conds, e = get_syms_prems_concl(p)
+    if (ws or conds) and isinstance(e, Equality):
+        return ws, conds, e
+    return None
+
+
+def _is_formula (z):
+    # A Symbol is a Boolean in SymPy, but it is a term unless it is
+    # boolean.
+    if isinstance(z, Symbol):
+        return bool(is_symbol_boolean(z))
+    return isinstance(z, Boolean)
+
+
 def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
                                 occurrence=None):
     """Rewrite the conclusion of the subgoal of the index by its own
     premise l = r, the num-th equation among its premises (from 0),
-    e.g. an induction hypothesis.  All occurrences of l are replaced by
+    e.g. an induction hypothesis.  num may also be the premise itself
+    (a formula, compared up to the names of its bound variables), as
+    the order of the premises is that of the normal form.  All occurrences of l are replaced by
     r (r by l if reverse), or only the occurrence of the number
     occurrence.  Return None if nothing changes.
+
+    The premise may also be a quantified or conditional equation
+    ForAll ws. C1 & ... -> l = r (e.g. an axiom assumed as a premise);
+    then it is used as rewrite_goal uses a theorem: ws are pattern
+    variables, the first subterm (in preorder) that is an instance of
+    l is rewritten, and the instances of C1, ... become new subgoals
+    under the same premises.
 
     >>> from sympy import Symbol, Function, Lambda, Eq, Implies
     >>> from sympy_matrix_tools import PredApply
@@ -1234,30 +1263,91 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     >>> print_proofstate(rewrite_goal_by_assumption(z), pretty=True)
     prem 0: ∀x. f(x) = x**2 → P(x**2 + 1)
     gl*: ∀x1. f(x1) = x1**2 → P(f(x1) + 1)
+    >>> y, a = Symbol("y"), Symbol("a")
+    >>> z = make_proofstate(ForAll(Lambda(a, Implies(
+    ...     ForAll(Lambda(y, Eq(f(y), 2 * y))), PredApply(P, f(a + 1))))))
+    >>> print_proofstate(rewrite_goal_by_assumption(z), pretty=True)
+    prem 0: ∀a. (∀y. f(y) = 2*y) → P(2*a + 2)
+    gl*: ∀a1. (∀y1. f(y1) = 2*y1) → P(f(a1 + 1))
     """
     gvs, prems, il = get_syms_prems_concl(proofstate)
     if index >= len(prems):
         return None
     lvs, xprems, xil = get_syms_prems_concl(prems[index])
-    eqs = [p for p in xprems if isinstance(p, Equality)]
-    if num >= len(eqs):
-        return None
-    l, r = (eqs[num].rhs, eqs[num].lhs) if reverse \
-        else (eqs[num].lhs, eqs[num].rhs)
-    if occurrence is None:
-        nil = xil.xreplace({l: r})
+    if isinstance(num, Boolean):
+        f = and_implication_normal_form(num, free_dummy=False)
+        eqs = [_equation_premise(p) for p in xprems
+               if p == f or any(d == {} for d in ho_unify(p, f))]
+        eqs = [q for q in eqs if q is not None]
+        if not eqs:
+            return None
+        ws, conds, e = eqs[0]
     else:
-        nil = _replace_occurrence(xil, l, r, occurrence)
-    if nil == xil:
-        return None
-    x = Implies(And(*xprems), nil)
-    if lvs:
-        x = ForAll(Lambda(lvs, x))
-    nprems = prems[0:index] + [x] + prems[index + 1:]
-    rs = Implies(And(*nprems), il)
-    if gvs:
-        rs = ForAll(Lambda(gvs, rs))
-    return and_implication_normal_form(rs, free_dummy=False)
+        eqs = [q for q in (_equation_premise(p) for p in xprems)
+               if q is not None]
+        if num >= len(eqs):
+            return None
+        ws, conds, e = eqs[num]
+    l, r = (e.rhs, e.lhs) if reverse else (e.lhs, e.rhs)
+
+    def rebuild (new):
+        if xprems:
+            new = [Implies(And(*xprems), y) for y in new]
+        if lvs:
+            new = [ForAll(Lambda(lvs, y)) for y in new]
+        nprems = prems[0:index] + new + prems[index + 1:]
+        rs = Implies(And(*nprems), il) if nprems else il
+        if gvs:
+            rs = ForAll(Lambda(gvs, rs))
+        return and_implication_normal_form(rs, free_dummy=False)
+
+    if not ws:
+        if occurrence is None:
+            nil = xil.xreplace({l: r})
+        else:
+            nil = _replace_occurrence(xil, l, r, occurrence)
+        if nil == xil:
+            return None
+        return rebuild([nil] + list(conds))
+
+    # ws become pattern variables, with names new in the proofstate.
+    fw = set(proofstate.atoms(Wild))
+    names = set(str(w.name) for w in fw)
+    d0 = {}
+    for w in ws:
+        n, k = str(w.name), 0
+        while "%s_%d" % (n, k) in names:
+            k += 1
+        names.add("%s_%d" % (n, k))
+        d0[w] = make_wild(w, "%s_%d" % (n, k))
+    l, r = l.subs(d0), r.subs(d0)
+    conds = [c.subs(d0) for c in conds]
+    pws = set(d0.values())
+    heads = {a.args[0] for a in xil.atoms(Apply)}
+    for u in _subterms(xil):
+        # A term (e.g. a pattern variable) rewrites no formula and no
+        # function symbol of an application.
+        if _is_formula(u) != _is_formula(l) or u in heads:
+            continue
+        for d in ho_unify(l, u):
+            if not set(d.keys()) <= pws:
+                continue
+            try:
+                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                      for c in conds]
+            except _SUBST_ERRORS:
+                continue
+            if t == u:
+                continue
+            if occurrence is None:
+                nil = xil.xreplace({u: t})
+            else:
+                nil = _replace_occurrence(xil, u, t, occurrence)
+            if nil == xil:
+                continue
+            return rebuild([nil] + cs)
+    return None
 
 
 def _map_terms (z, func):

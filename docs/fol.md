@@ -257,9 +257,12 @@ True
 
 ```
 
-Function symbols and predicate variables are not supported, and the
-number of worlds grows fast (a binary predicate has 2**9 tables on 3
-individuals); `max_worlds` (10**6) limits it.
+Function symbols (e.g. `m` of `m(a, b)`) are given as functions or
+tables too, and `holds(..., domain=...)` takes any individuals, e.g.
+matrices; see "Theories and their models".  Predicate variables are
+not supported, and the number of worlds grows fast (a binary
+predicate has 2**9 tables on 3 individuals, a binary function 3**9);
+`max_worlds` (10**6) limits it.
 
 
 ## A classical theorem
@@ -308,7 +311,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_auto(*rules, ...)` | search a proof backward with the rules (see above) |
 | `by_rule(th)` | one backward step with `th` (`rule` of Isabelle); it may leave subgoals |
 | `by_rewrite(eq, reverse=False)` | rewrite the conclusion of the first subgoal by an equation theorem |
-| `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis) |
+| `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_induct(rule, var)` | induction on `var` by an induction axiom `rule` |
 | `by_steps(*tactics)` | apply tactics in order |
@@ -317,6 +320,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
 | `Proof(name, statement)` | a structured proof in forward style: `have(...)`, then `show(...)` |
 | `th.dependencies()`, `th.explain()` | what `th` rests on |
+| `th.discharge(axioms, over)` | `∀over. axioms → th`, to be instantiated with `Lambda` (see "Theories and their models") |
 
 ### Formulas about matrices
 
@@ -377,7 +381,13 @@ theorems that it uses.
     equals, `s = t ∧ P(t) → P(s)`.  (`logic_tools.rewrite_goal`.)
   * `by_rewrite_asm(num=0, index=0, reverse=False, occurrence=None)`
     rewrites the same way by the `num`-th equation among the premises
-    of the subgoal.  (`logic_tools.rewrite_goal_by_assumption`.)
+    of the subgoal.  The premise may be quantified or conditional,
+    `∀ws. C → l = r` (e.g. an axiom assumed in the statement); then
+    it rewrites as `by_rewrite` does, and the conditions become
+    subgoals.  The premises are numbered in the order of the normal
+    form, so `num` may also be the premise itself: a formula, or in a
+    `Proof` the name of a fact such as `"h6"`.
+    (`logic_tools.rewrite_goal_by_assumption`.)
   * `by_cas(func="doit", index=0)` applies a computation of SymPy (a
     function or a method name such as `"expand"`) to the terms in the
     conclusion of the subgoal.  (`logic_tools.cas_goal`.)
@@ -526,6 +536,130 @@ theorem le_congr: ∀A B P. mat_le(A, B) → mat_le(P.T*A*P, P.T*B*P)
   verified: yes
 
 ```
+
+
+## Theories and their models
+
+A theory is a list of axioms about symbols whose meaning is not
+fixed, e.g. the group axioms about an operation `m`, an identity `e`
+and an inverse `inv`.  Use SymPy `Function`s for the operations, so
+that SymPy uses no fact about them (with `*`, it would assume
+`a*b = b*a`).
+
+```python
+>>> from sympy import Function
+>>> m, inv = Function("m"), Function("inv")
+>>> G = {"m": m, "inv": inv, "e": Symbol("e")}
+>>> assoc = Theorem("assoc", "∀a b c. m(m(a, b), c) = m(a, m(b, c))",
+...                 axiom=True, symbols=G)
+>>> id_l = Theorem("id_l", "∀a. m(e, a) = a", axiom=True, symbols=G)
+>>> id_r = Theorem("id_r", "∀a. m(a, e) = a", axiom=True, symbols=G)
+>>> inv_l = Theorem("inv_l", "∀a. m(inv(a), a) = e", axiom=True, symbols=G)
+>>> inv_r = Theorem("inv_r", "∀a. m(a, inv(a)) = e", axiom=True, symbols=G)
+>>> GROUP = [assoc, id_l, id_r, inv_l, inv_r]
+>>> same = Theorem("same", "∀x y z. x = y ∧ x = z → y = z", axiom=True)
+>>> pf = Proof("inv_uniq", "∀a b. m(a, b) = e → b = inv(a)", symbols=G)
+>>> pf.have("p", "m(inv(a), m(a, b)) = b",
+...         by_steps(by_rewrite(assoc, reverse=True), by_rewrite(inv_l),
+...                  by_rewrite(id_l), by_auto()), using=[])
+>>> pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
+...         by_steps(by_rewrite_asm("h1"), by_rewrite(id_r), by_auto()),
+...         using=["h1"])
+>>> inv_uniq = pf.show(by_auto(same), using=["p", "q"])
+
+```
+
+**Models.**  A model gives the symbols values in which the axioms
+are true.  `holds` evaluates a formula in a model; a function symbol
+is given as a Python function, and `domain` gives the individuals
+(any objects that `==` compares, e.g. matrices).  The clock (addition
+modulo 12) is a model of the group axioms, and so the theorems are
+true there too (soundness).  `find_countermodel` also gives function
+symbols all their tables: commutativity is not true by logic alone.
+(A countermodel of it under the group axioms, a non-commutative
+group, needs 6 elements, too many to search; the symmetries of a
+square, 8 matrices given as `domain`, are one.)
+
+```python
+>>> clock = {"m": lambda a, b: (a + b) % 12, "e": 0,
+...          "inv": lambda a: -a % 12}
+>>> [holds(t, clock, size=12) for t in GROUP + [inv_uniq]]
+[True, True, True, True, True, True]
+>>> find_countermodel("∀a b. m(a, b) = m(b, a)", symbols=G)
+(2, {'m': ((0, 0), (1, 0))})
+
+```
+
+**Discharging the axioms.**  A theorem proved from the axioms holds
+for any values of the symbols that satisfy them.
+`th.discharge(axioms, over)` states this in the logic: it returns
+`∀over. (axioms) → th`, where the function symbols become bound
+variables applied by `Apply` (a function variable, beyond first-order
+logic), and `instance` puts `Lambda`s in them.  It is the deduction
+theorem and forall introduction (like interpreting a locale of
+Isabelle); it checks that `th` rests on no other axiom that mentions
+the symbols, and that the symbols have no assumptions (such as
+`positive=True`) that SymPy may use.
+
+```python
+>>> gen = inv_uniq.discharge(GROUP, over=["m", "e", "inv"])
+>>> print(gen.explain())  # doctest: +NORMALIZE_WHITESPACE
+instance inv_uniq.discharged: ∀m e inv. ((∀a. m(a, e) = a) ∧ (∀a. m(e, a) = a) ∧
+  (∀a. m(a, inv(a)) = e) ∧ (∀a. m(inv(a), a) = e) ∧
+  (∀a b c. m(m(a, b), c) = m(a, m(b, c)))) → (∀a b. m(a, b) = e → b = inv(a))
+  normal form: ∀a b e inv m. (m(a, b) = e ∧ (∀a1. m(e, a1) = a1) ∧
+  (∀a2. m(a2, e) = a2) ∧ (∀a3. m(a3, inv(a3)) = e) ∧ (∀a4. m(inv(a4), a4) = e) ∧
+  (∀a5 b1 c. m(m(a5, b1), c) = m(a5, m(b1, c)))) → b = inv(a)
+  axioms: same
+  theorems: inv_uniq
+  verified: no
+>>> x, y = symbols("x y")
+>>> gen.instance(m=Lambda((x, y), x + y), e=0, inv=Lambda(x, -x))
+instance inv_uniq.discharged[m := Lambda((x, y), x + y), e := 0, inv := Lambda(x, -x)]: ∀a b. a + b = 0 → b = -a
+
+```
+
+The group axioms with `+` on all the numbers are true, so SymPy
+evaluates them to `True` and they vanish.
+
+**Function variables directly.**  A statement can also bind the
+operation itself and assume the axioms; the parser reads `m(a, b)`
+with a bound `m` as `Apply(m, a, b)`.  `by_rewrite_asm` rewrites by
+the assumed axioms, named `h1`, `h2`, ... as `print(pf)` shows (in
+the order of SymPy, not as written).
+
+```python
+>>> pf = Proof("inv_uniq2", "∀m e inv a b. (∀x y z. m(m(x, y), z) = "
+...            "m(x, m(y, z))) ∧ (∀x. m(e, x) = x) ∧ (∀x. m(x, e) = x) ∧ "
+...            "(∀x. m(inv(x), x) = e) ∧ m(a, b) = e → b = inv(a)")
+>>> print(pf)
+proof inv_uniq2: ∀m e inv a b. (∀x y z. m(m(x, y), z) = m(x, m(y, z))) ∧ (∀x. m(e, x) = x) ∧ (∀x. m(x, e) = x) ∧ (∀x. m(inv(x), x) = e) ∧ m(a, b) = e → b = inv(a)
+  fix m e inv a b
+  assume h1: m(a, b) = e
+  assume h2: ∀x. m(e, x) = x
+  assume h3: ∀x. m(x, e) = x
+  assume h4: ∀x. m(inv(x), x) = e
+  assume h5: ∀x y z. m(m(x, y), z) = m(x, m(y, z))
+>>> pf.have("p", "m(inv(a), m(a, b)) = b",
+...         by_steps(by_rewrite_asm("h5", reverse=True), by_rewrite_asm("h4"),
+...                  by_rewrite_asm("h2"), by_auto()), using=["h5", "h4", "h2"])
+>>> pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
+...         by_steps(by_rewrite_asm("h1"), by_rewrite_asm("h3"), by_auto()),
+...         using=["h1", "h3"])
+>>> pf.show(by_auto(same), using=["p", "q"]).verify()
+True
+
+```
+
+**The domain.**  `∀` of this logic ranges over everything, so the
+clock as `m := Lambda((x, y), Mod(x + y, 12))` makes the axiom
+`∀a. m(a, 0) = a` false (`Mod(13, 12) ≠ 13`), and the instance of a
+discharged theorem has a false assumption, which makes it useless.
+Give the elements of the structure as a predicate, say `G`, and
+relativize the axioms: `∀a. G(a) → m(a, e) = a`, `∀a b. G(a) ∧ G(b)
+→ G(m(a, b))` (closure), `G(e)`, ...; then the theorems carry `G(a)`
+too, and `G := Lambda(x, ...)` says which numbers are the elements.
+(Lean has types for this.)
 
 
 ## Remarks

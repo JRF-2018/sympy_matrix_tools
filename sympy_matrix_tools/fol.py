@@ -29,13 +29,14 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.16.0' # Time-stamp: <2026-12-05T03:45:21Z>
+__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
 
 import itertools
 import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
     MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S
 from sympy.assumptions.assume import AppliedPredicate
+from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy import preorder_traversal
 from .apply import PredApply, Apply
 from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy
@@ -338,15 +339,116 @@ class Theorem:
         th.given = th.display
         return th
 
+    def discharge (self, axioms, over, name=None):
+        """The theorem ForAll over. (A1 & ... & An) -> self, where
+        A1, ..., An are the statements of the theorems axioms (usually
+        axioms) that self rests on, and over are symbols (or their
+        names) that they mention: constants and function symbols
+        (SymPy Functions such as m of m(a, b), which become bound
+        variables applied by Apply).  The deduction theorem and forall
+        introduction: the proof of self treats the symbols of over as
+        uninterpreted, so it proves the theorem for any values of
+        them that satisfy the axioms.  Then instance() puts values
+        (e.g. Lambda((x, y), x + y)) in it.
+
+        ValueError is raised if self rests on another axiom (or ledger
+        fact) that mentions a symbol of over, or if a symbol of over
+        has assumptions (e.g. positive=True), which SymPy may use.
+
+        >>> from sympy import Function
+        >>> f = Function("f")
+        >>> fix = Theorem("fix", "∀x. f(x) = x", axiom=True,
+        ...               symbols={"f": f})
+        >>> ff = Theorem("ff", "∀a. f(f(a)) = a", by_steps(by_rewrite(fix),
+        ...              by_rewrite(fix), by_auto()), symbols={"f": f})
+        >>> g = ff.discharge([fix], over=["f"])
+        >>> g
+        instance ff.discharged: ∀f. (∀x. f(x) = x) → (∀a. f(f(a)) = a)
+        >>> x = Symbol("x")
+        >>> g.instance(f=Lambda(x, 2 * x))
+        instance ff.discharged[f := Lambda(x, 2*x)]: ∀a. (∀x. 2*x = x) → 4*a = a
+        """
+        axioms = list(axioms)
+        names = [o if isinstance(o, str)
+                 else getattr(o, '__name__', None) or str(o) for o in over]
+        if len(set(names)) != len(names):
+            raise ValueError("over has the same name twice.")
+        parts = [self.given] + [a.given for a in axioms]
+
+        def mentions (t):
+            g = t.given
+            fs = {str(v) for v in g.free_symbols} \
+                | {a.func.__name__ for a in g.atoms(AppliedUndef)}
+            return [n for n in names if n in fs]
+
+        # The axioms that self rests on, not through those of axioms.
+        for u in self._dependencies(axioms):
+            if u.kind in ("axiom", "ledger") and mentions(u):
+                raise ValueError(
+                    "%s rests on %s, which mentions %s; give it in "
+                    "axioms." % (self.name, u.name, ", ".join(mentions(u))))
+        # The symbols of over become bound variables.
+        d, funcs, vs = {}, {}, []
+        for n in names:
+            syms = [v for p in parts for v in p.free_symbols
+                    if str(v) == n]
+            fns = [a.func for p in parts for a in p.atoms(AppliedUndef)
+                   if a.func.__name__ == n]
+            if not syms and not fns:
+                raise ValueError("%s is not in %s or axioms."
+                                 % (n, self.name))
+            for v in set(syms):
+                if v.assumptions0 not in ({}, {'commutative': True}) \
+                   and not is_symbol_boolean(v):
+                    raise ValueError("%s has assumptions %s." % (n,
+                                     v.assumptions0))
+            v = syms[0] if syms else Symbol(n)
+            if any(w != v for w in syms):
+                raise ValueError("%s is two different symbols." % n)
+            for fn in set(fns):
+                if getattr(fn, '_kwargs', None):
+                    raise ValueError("%s has assumptions %s." % (n,
+                                     fn._kwargs))
+                funcs[fn] = v
+            vs.append(v)
+
+        def conv (e):
+            if funcs:
+                e = e.replace(lambda a: isinstance(a, AppliedUndef)
+                              and a.func in funcs,
+                              lambda a: Apply(funcs[a.func], *a.args))
+            return e
+        hyps = [conv(a.given) for a in axioms]
+        body = Implies(And(*hyps), conv(self.given)) if hyps \
+            else conv(self.given)
+        th = Theorem(name or "%s.discharged" % self.name,
+                     ForAll(Lambda(tuple(vs), body)), kind="instance",
+                     uses=[self])
+        th.discharged = axioms
+        return th
+
     def dependencies (self):
         """All the theorems that this theorem rests on, the used ones
-        first."""
+        first.  The axioms that a theorem made by discharge() has
+        made assumptions are not counted under it."""
+        return self._dependencies(())
+
+    def _dependencies (self, stop):
         seen = []
         def visit (t):
+            st = list(stop) + list(getattr(t, 'discharged', ()))
             for u in t.uses:
                 if u not in seen:
-                    visit(u)
-                    seen.append(u)
+                    visit_under(u, st)
+        def visit_under (u, stop):
+            if u in stop:
+                return
+            stop = list(stop) + list(getattr(u, 'discharged', ()))
+            for w in u.uses:
+                if w not in seen:
+                    visit_under(w, stop)
+            if u not in seen:
+                seen.append(u)
         visit(self)
         return seen
 
@@ -486,6 +588,12 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=()):
     elims = [e for e in (_elim_rule(r, safe) for r in rules)
              if e is not None]
     def proof (z):
+        # A rule that is the subgoal itself (e.g. one with function
+        # variables, which resolution lifts badly).
+        for r in rules:
+            y = _close_by(z, _st(r))
+            if y is not None and not get_syms_prems_concl(y)[1]:
+                return y
         return auto(z, _rules(list(rules) + elims), depth=depth,
                     max_nodes=max_nodes,
                     safe=[(_st(r), i) for r, i in safe])
@@ -521,17 +629,35 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None):
                                                _name(eq), opt), [eq])
 
 
-def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None):
+def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
+                    symbols=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by its own premise, the num-th equation among its premises, e.g.
     an induction hypothesis (see
-    logic_tools.rewrite_goal_by_assumption)."""
+    logic_tools.rewrite_goal_by_assumption).  The premise may be
+    quantified or conditional (ForAll ws. C -> l = r, e.g. an axiom
+    assumed in a Proof); then it rewrites as by_rewrite does.  num may
+    also be the premise itself (the premises are numbered in the
+    order of the normal form): a formula, or a string, which is the
+    name of a fact in a Proof (e.g. "h6") or else a formula parsed
+    with symbols."""
+    cell = [num]
+    def resolve (facts):
+        if isinstance(num, str) and num in facts:
+            cell[0] = facts[num]
     def proof (z):
-        return rewrite_goal_by_assumption(z, index=index, num=num,
+        n = cell[0]
+        if isinstance(n, str):
+            from .logic_parser import parse_formula
+            n = cell[0] = parse_formula(n, symbols=symbols)
+        return rewrite_goal_by_assumption(z, index=index, num=n,
                                           reverse=reverse,
                                           occurrence=occurrence)
-    return _tactic(proof, "rewrite%s_asm(%d)" % ("_rev" if reverse else "",
-                                                 num), [])
+    arg = num if isinstance(num, (int, str)) else formula_str(num)
+    t = _tactic(proof, "rewrite%s_asm(%s)" % ("_rev" if reverse else "",
+                                              arg), [])
+    t.resolve = resolve
+    return t
 
 
 def by_induct (rule, var, index=0):
@@ -592,8 +718,14 @@ def by_steps (*tactics):
             z = t(z)
         return z
     uses = sum([list(getattr(t, 'uses', ())) for t in tactics], [])
-    return _tactic(proof, "; ".join(getattr(t, 'desc', '?')
-                                    for t in tactics), uses)
+    r = _tactic(proof, "; ".join(getattr(t, 'desc', '?')
+                                 for t in tactics), uses)
+    def resolve (facts):
+        for t in tactics:
+            if hasattr(t, 'resolve'):
+                t.resolve(facts)
+    r.resolve = resolve
+    return r
 
 
 def _chain (z, rules, budget):
@@ -613,6 +745,28 @@ def _chain (z, rules, budget):
             if r is not None:
                 return r
     return None
+
+
+def _close_by (z, statement):
+    """Remove the subgoal 0 of z if it is the statement itself, up to
+    the names of the bound variables (with no unifier).  Unlike
+    resolution, this does not lift the variables of the statement
+    over those of the subgoal, which makes function variables (e.g.
+    ForAll M. ... Apply(M, a, b) ...) hard to unify."""
+    from .hounif import ho_unify
+    gvs, prems, il = get_syms_prems_concl(z)
+    if not prems:
+        return None
+    st = and_implication_normal_form(statement, free_dummy=False)
+    if prems[0] != st and \
+       not any(d == {} for d in itertools.islice(ho_unify(prems[0], st),
+                                                 10)):
+        return None
+    rest = prems[1:]
+    rs = Implies(And(*rest), il) if rest else il
+    if gvs:
+        rs = ForAll(Lambda(gvs, rs))
+    return rs
 
 
 def _peel (z):
@@ -681,6 +835,8 @@ class Proof:
         body = Implies(And(*hyps), formula) if hyps else formula
         vs = tuple(v for v in self.fixed if v in body.free_symbols)
         st = ForAll(Lambda(vs, body)) if vs else body
+        if hasattr(by, 'resolve'):
+            by.resolve(self.facts)      # Names of facts in by_rewrite_asm.
         th = Theorem("%s.%s" % (self.name, name), st, by)
         th.lemma_of = self.name
         th.body = body          # The lemma at the fixed variables.
@@ -736,7 +892,9 @@ class Proof:
         def proof (z):
             try:
                 inner.verify()
-                r = _chain(z, [closed.statement], 2)
+                r = _close_by(z, closed.statement)
+                if r is None:
+                    r = _chain(z, [closed.statement], 1 + len(hyps))
             except ValueError:
                 r = None
             if r is not None:
@@ -875,8 +1033,25 @@ def _term (t, world, env):
     if isinstance(t, Symbol):
         return _value(world, t.name)
     if isinstance(t, Apply) and isinstance(t.function, Symbol):
+        if t.function in env:
+            raise ValueError("Cannot evaluate %s (a function variable "
+                             "is not supported)." % t)
         return _lookup(_value(world, t.function.name),
                        [_term(a, world, env) for a in t.args[1:]])
+    if isinstance(t, AppliedUndef):
+        return _lookup(_value(world, t.func.__name__),
+                       [_term(a, world, env) for a in t.args])
+    if t.args and not isinstance(t, (Apply, Lambda)) \
+       and not t.is_Boolean:
+        # An operation of SymPy (e.g. Mod(a + b, 12)) on the values.
+        try:
+            r = t.func(*[sympify(_term(a, world, env)) for a in t.args])
+        except (TypeError, ValueError, AttributeError) as ex:
+            raise ValueError("Cannot evaluate the term %s (%s)."
+                             % (t, ex))
+        return int(r) if getattr(r, 'is_Integer', False) else r
+    if t.is_number:
+        return t
     raise ValueError("Cannot evaluate the term %s." % t)
 
 
@@ -888,7 +1063,7 @@ def _holds (f, world, n, env):
     if isinstance(f, AppliedPredicate) and f.function in (ForAll, Exists) \
        and isinstance(f.arguments[0], Lambda):
         lam = f.arguments[0]
-        doms = [(False, True) if is_symbol_boolean(v) else range(n)
+        doms = [(False, True) if is_symbol_boolean(v) else n
                 for v in lam.variables]
         vals = (_holds(lam.expr, world, n,
                        {**env, **dict(zip(lam.variables, c))})
@@ -921,26 +1096,36 @@ def _holds (f, world, n, env):
     raise ValueError("Cannot evaluate %s." % formula_str(f))
 
 
-def holds (formula, world, size=None, symbols=None):
+def holds (formula, world, size=None, symbols=None, domain=None):
     """Whether formula is true in a finite world (a model).
 
     formula is a formula, a string (see parse_formula) or a Theorem
     (its statement as written).  The individuals are 0, 1, ...,
-    size - 1, and world maps the names of the free symbols to their
-    values: a predicate to nested sequences of 0/1 (e.g. a list of
-    lists or a numpy array for a binary predicate), a set of tuples
-    or a function; a propositional letter to a bool; a constant to an
-    individual.  size is taken from the first predicate given as a
-    sequence unless it is given.  ForAll and Exists of individuals
-    become all and any (of a bool variable, over False and True).
+    size - 1, or the elements of domain (any objects that == compares,
+    e.g. matrices), and world maps the names of the free symbols to
+    their values: a predicate to nested sequences of 0/1 (e.g. a list
+    of lists or a numpy array for a binary predicate), a set of tuples
+    or a function; a function symbol (e.g. m of m(a, b), a SymPy
+    Function or an Apply) to nested sequences of individuals or a
+    function; a propositional letter to a bool; a constant to an
+    individual.  An operation of SymPy in a term (e.g. Mod(a + b, 12))
+    is computed on the values.  size is taken from the first
+    predicate given as a sequence unless it or domain is given.
+    ForAll and Exists of individuals become all and any (of a bool
+    variable, over False and True).
 
     >>> L = [[0, 1], [1, 0]]          # L(0, 1) and L(1, 0)
     >>> holds("∀x. ∃y. L(x, y)", {"L": L})
     True
     >>> holds("∃y. ∀x. L(x, y)", {"L": L})
     False
+    >>> clock = {"m": lambda a, b: (a + b) % 12, "e": 0}
+    >>> holds("∀a. m(a, e) = a", clock, size=12)
+    True
     """
     f = _formula(formula, symbols)
+    if domain is not None:
+        return _holds(f, world, list(domain), {})
     if size is None:
         for v in world.values():
             if hasattr(v, '__len__') and not isinstance(v, (str, set,
@@ -949,37 +1134,40 @@ def holds (formula, world, size=None, symbols=None):
                 break
         else:
             raise ValueError("Give the size of the world.")
-    return _holds(f, world, size, {})
+    return _holds(f, world, range(size), {})
 
 
 def _signature (f):
-    # The free predicates (with their arities), propositional letters
-    # and constants of f.
-    preds, letters, consts = {}, set(), set()
+    # The free predicates and function symbols (with their arities),
+    # propositional letters and constants of f.
+    preds, funcs, letters, consts = {}, {}, set(), set()
     for a in preorder_traversal(f):
-        if isinstance(a, PredApply) and isinstance(a.function, Symbol):
-            preds[a.function] = len(a.args) - 1
+        if isinstance(a, PredApply):
+            if isinstance(a.function, Symbol):
+                preds[str(a.function)] = len(a.args) - 1
+        elif isinstance(a, Apply):
+            if not isinstance(a.function, Symbol):
+                raise ValueError("Cannot evaluate %s." % a)
+            funcs[str(a.function)] = len(a.args) - 1
+        elif isinstance(a, AppliedUndef):
+            funcs[a.func.__name__] = len(a.args)
     for v in f.free_symbols:
-        if v in preds or v == Bot:
+        if str(v) in preds or str(v) in funcs or v == Bot:
             continue
         if is_symbol_boolean(v):
             letters.add(v)
         else:
             consts.add(v)
-    for a in preorder_traversal(f):
-        if isinstance(a, Apply) and not isinstance(a, PredApply):
-            raise ValueError("Function symbols are not supported: %s."
-                             % a.function)
     key = lambda v: str(v)
-    return (sorted(preds.items(), key=lambda x: str(x[0])),
+    return (sorted(preds.items()), sorted(funcs.items()),
             sorted(letters, key=key), sorted(consts, key=key))
 
 
-def _tables (n, k):
-    # All the 0/1 tables of a k-ary predicate on n individuals, as
-    # nested tuples.
+def _tables (n, k, values=(0, 1)):
+    # All the tables of a k-ary predicate (values 0/1) or function
+    # (values range(n)) on n individuals, as nested tuples.
     cells = n ** k
-    for bits in itertools.product((0, 1), repeat=cells):
+    for bits in itertools.product(values, repeat=cells):
         def nest (bits, k):
             if k == 0:
                 return bits[0]
@@ -998,31 +1186,36 @@ def find_countermodel (formula, max_size=3, symbols=None,
     None does not mean that formula is valid: a countermodel may need
     more individuals (or infinitely many).  A countermodel means that
     formula is not valid, so no proof of it can be found.  The free
-    predicates, propositional letters and constants are given all
-    their values; function symbols and predicate variables are not
-    supported.  ValueError is raised if a size has more than
-    max_worlds worlds.
+    predicates, function symbols, propositional letters and constants
+    are given all their values (a k-ary function has n**(n**k) tables
+    on n individuals); predicate variables are not supported.
+    ValueError is raised if a size has more than max_worlds worlds.
 
     >>> find_countermodel("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))")
     (2, {'L': ((0, 1), (1, 0))})
     >>> find_countermodel("(∃y. ∀x. L(x, y)) → (∀x. ∃y. L(x, y))") is None
     True
+    >>> find_countermodel("∀a b. m(a, b) = m(b, a)")
+    (2, {'m': ((0, 0), (1, 0))})
     """
     f = _formula(formula, symbols)
-    preds, letters, consts = _signature(f)
+    preds, funcs, letters, consts = _signature(f)
     for n in range(1, max_size + 1):
         count = 2 ** len(letters) * n ** len(consts)
         for p, k in preds:
             count *= 2 ** (n ** k)
+        for p, k in funcs:
+            count *= n ** (n ** k)
         if count > max_worlds:
             raise ValueError("%d worlds of size %d (more than max_worlds)."
                              % (count, n))
         choices = [list(_tables(n, k)) for p, k in preds] \
+            + [list(_tables(n, k, range(n))) for p, k in funcs] \
             + [(False, True)] * len(letters) + [range(n)] * len(consts)
-        names = [str(p) for p, k in preds] + [str(v) for v in letters] \
-            + [str(v) for v in consts]
+        names = [p for p, k in preds] + [p for p, k in funcs] \
+            + [str(v) for v in letters] + [str(v) for v in consts]
         for c in itertools.product(*choices):
             world = dict(zip(names, c))
-            if not _holds(f, world, n, {}):
+            if not _holds(f, world, range(n), {}):
                 return n, world
     return None

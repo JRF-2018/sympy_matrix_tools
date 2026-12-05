@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.9.0' # Time-stamp: <2026-11-03T01:08:23Z>
+__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
 
 import re
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
@@ -282,6 +282,14 @@ class _Builder:
                 return "__apply(%s, " % name
             return name
         text = re.sub(r'\?([A-Za-z_][A-Za-z0-9_]*)(\()?', meta, text)
+        # A Symbol applied, e.g. m(a, b) in ∀m. ..., is Apply(m, a, b)
+        # (a function variable).
+        fvs = [n for n, v in local.items()
+               if isinstance(v, Symbol) and not isinstance(v, Wild)]
+        if fvs:
+            text = re.sub(r'(?<![A-Za-z0-9_.])(%s)\s*\('
+                          % "|".join(re.escape(n) for n in fvs),
+                          lambda m: "__apply(%s, " % m.group(1), text)
         local['__apply'] = lambda f, *a: Apply(f, *a)
         return parse_expr(text, local_dict=local)
 
