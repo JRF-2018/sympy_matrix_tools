@@ -5,6 +5,14 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.24.1] - 2026-12-06
+
+### Fixed
+- In a term of `parse_formula` (and of a pattern), `Q(t)` is a function
+  named `Q`; it was SymPy's `Q` (of `Q.positive(x)`), which cannot be
+  applied (TypeError).  `[Q.positive(x)]` is still SymPy's.  Other
+  names of SymPy (`I`, `E`, `S`, `N`) keep their meanings.
+
 ## [0.24.0] - 2026-12-06
 
 ### Changed

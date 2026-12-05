@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.8.0' # Time-stamp: <2026-10-22T18:27:21Z>
+__version__ = '0.24.1' # Time-stamp: <2026-12-05T19:57:37Z>
 
 import pytest
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
@@ -85,3 +85,20 @@ def test_errors ():
     for s in ["A →", "∀. A", "(A", "P(x", "A B"]:
         with pytest.raises(FormulaSyntaxError):
             parse_formula(s)
+
+
+def test_Q_as_a_function ():
+    # Q(...) in a term is a function named Q (SymPy's Q cannot be
+    # applied); [Q.positive(x)] is still SymPy's.
+    from sympy import Function, Symbol, Eq
+    from sympy_matrix_tools.logic_parser import match_pattern
+    x = Symbol("x")
+    Qf = Function("Q")
+    f = parse_formula("∀x. Q(x) = R(x) → P(Q(x))")
+    assert f.has(Qf(x))
+    assert parse_formula("Q(x) = 1") == Eq(Qf(x), 1)
+    from sympy import Q
+    assert parse_formula("[Q.positive(x)]") == Q.positive(x)
+    assert match_pattern("…(Q(_))", f)
+    q = Function("q")
+    assert parse_formula("Q(x) = 1", symbols={"Q": q}) == Eq(q(x), 1)

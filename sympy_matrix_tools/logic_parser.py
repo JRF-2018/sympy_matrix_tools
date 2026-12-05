@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.22.0' # Time-stamp: <2026-12-05T18:14:13Z>
+__version__ = '0.24.1' # Time-stamp: <2026-12-05T19:57:37Z>
 
 import re
 import itertools
@@ -281,6 +281,7 @@ class SomewhereFormula (Boolean):
         return Basic.__new__(cls, p)
 
 
+_Q_CALL = re.compile(r'(?<![A-Za-z0-9_.])Q\s*\(')
 _SOME = re.compile(r'(…|\.\.\.)\s*\(')
 
 
@@ -412,6 +413,11 @@ class _Builder:
                           % "|".join(re.escape(n) for n in fvs),
                           lambda m: "__apply(%s, " % m.group(1), text)
         local['__apply'] = lambda f, *a: Apply(f, *a)
+        # Q(...) is a function named Q, unless symbols say otherwise:
+        # SymPy's Q (of Q.positive(x)) cannot be applied.
+        if 'Q' not in local and _Q_CALL.search(text):
+            text = _Q_CALL.sub("__Q(", text)
+            local['__Q'] = Function("Q")
         return parse_expr(text, local_dict=local)
 
     def build (self, node, env):
@@ -515,6 +521,10 @@ def parse_formula (text, symbols=None, predicates=None):
     SymPy Predicate's) to apply instead of PredApply; so does symbols
     for a SymPy Boolean class such as Contains or Ne.  Otherwise
     Contains(a, Range(12)) is a predicate variable named Contains.
+    In a term, Q(t) is a function named Q (not SymPy's Q, which
+    cannot be applied; [Q.positive(x)] is SymPy's).  Other names of
+    SymPy, such as I, E, S and N, keep their meanings; give symbols,
+    e.g. {"N": Function("N")}, for a function of yours.
 
     >>> from sympy_matrix_tools import formula_str
     >>> f = parse_formula("ALL x. P(x) -> (EX y. Q(f(x), y))")

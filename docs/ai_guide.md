@@ -482,6 +482,9 @@ Limits to tell the user about:
   * In `parse_formula`, `Contains(a, S)` and `Ne(a, 0)` are predicate
     variables unless `Contains`/`Ne` are given in `symbols` (or the
     formula is in brackets, `[Contains(a, S)]`).
+  * In the terms of `parse_formula`, `I`, `E`, `S` and `N` are SymPy's
+    (the imaginary unit, e, ...); give `symbols={"N": Function("N")}`
+    for a function of yours.  `Q(t)` is a function named `Q`.
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
     `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
