@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
+__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -404,3 +404,130 @@ def test_parse_function_variable ():
     f = parse_formula("∀m a. m(m(a, a), a) = a")
     m, a = f.arguments[0].signature
     assert f.arguments[0].expr.lhs == Apply(m, Apply(m, a, a), a)
+
+
+def _rel_group (S):
+    # The group axioms relativized to the predicate G (the elements).
+    def ax (name, s):
+        return Theorem(name, s, axiom=True, symbols=S)
+    return [ax("clos", "∀a b. G(a) ∧ G(b) → G(m(a, b))"),
+            ax("e_in", "G(e)"),
+            ax("inv_in", "∀a. G(a) → G(inv(a))"),
+            ax("assoc", "∀a b c. G(a) ∧ G(b) ∧ G(c) → "
+               "m(m(a, b), c) = m(a, m(b, c))"),
+            ax("id_l", "∀a. G(a) → m(e, a) = a"),
+            ax("id_r", "∀a. G(a) → m(a, e) = a"),
+            ax("inv_l", "∀a. G(a) → m(inv(a), a) = e"),
+            ax("inv_r", "∀a. G(a) → m(a, inv(a)) = e")]
+
+
+def _rel_inv_uniq (S, same):
+    clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = GR = _rel_group(S)
+    side = by_auto(clos, e_in, inv_in)
+    p_lem = Theorem("p_lem", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+                    by_steps(by_rewrite(assoc, reverse=True, side=side),
+                             by_rewrite(inv_l, side=side),
+                             by_rewrite(id_l, side=side)), symbols=S)
+    pf = Proof("inv_uniq", "∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)",
+               symbols=S)
+    pf.have("p", "m(inv(a), m(a, b)) = b", by_auto(p_lem),
+            using=["h1", "h2"])
+    pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
+            by_steps(by_rewrite_asm("h3"), by_rewrite(id_r), by_auto(inv_in)),
+            using=["h1", "h3"])
+    return GR, p_lem, pf.show(by_auto(same), using=["p", "q"])
+
+
+def test_side_conditions ():
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    GR, p_lem, inv_uniq = _rel_inv_uniq(S, SAME)
+    clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = GR
+    assert p_lem.verify() and inv_uniq.verify()
+    assert "rewrite_rev(assoc, side=auto(clos, e_in, inv_in))" \
+        in p_lem.explain()
+    goal = "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b"
+    z = by_rewrite(assoc, reverse=True)(
+        make_proofstate(parse_formula(goal, symbols=S)))
+    assert len(get_syms_prems_concl(z)[1]) == 4   # 3 conditions, the main
+    # A negative index counts from the end (the main subgoal is last).
+    z2 = by_rewrite(inv_l, index=-1)(z)
+    prems = get_syms_prems_concl(z2)[1]
+    assert len(prems) == 4 and "m(e, b" in formula_str(prems[-1])
+    # by_auto on one subgoal; the others remain.
+    z3 = by_auto(clos, e_in, inv_in, index=0)(z)
+    assert len(get_syms_prems_concl(z3)[1]) == 3
+    assert by_auto(clos, e_in, inv_in, index=-1)(z) is None
+    t = Theorem("p2", goal, by_steps(
+        by_rewrite(assoc, reverse=True), by_rewrite(inv_l, index=-1),
+        by_rewrite(id_l, index=-1), by_auto(clos, e_in, inv_in)), symbols=S)
+    assert t.verify()
+
+
+def test_relativized_models ():
+    from sympy import Function, Contains, Range, FiniteSet, Mod, Ne, \
+        ImmutableMatrix, MatrixSymbol, Identity, Eq, And
+    from sympy_matrix_tools import MatrixFunction, formula_str
+    x, y = symbols("x y")
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    GR, p_lem, inv_uniq = _rel_inv_uniq(S, SAME)
+    gu = inv_uniq.discharge(GR, over=["m", "e", "inv", "G"])
+    # The clock: the instance keeps the form (axioms) → (∀a b. ...).
+    clock = gu.instance(m=Lambda((x, y), Mod(x + y, 12)), e=0,
+                        inv=Lambda(x, Mod(-x, 12)),
+                        G=Lambda(x, Contains(x, Range(12))))
+    assert formula_str(clock.given).startswith(
+        "((∀a. Contains(a, Range(0, 12, 1)) → Mod(a, 12) = a) ∧ ")
+    assert formula_str(clock.given).endswith(
+        ") → (∀a b. (Contains(a, Range(0, 12, 1)) ∧ Contains(b, Range(0, 12, 1))"
+        " ∧ Mod(a + b, 12) = 0) → b = Mod(-a, 12))")
+    st = ("∀a b. Contains(a, Range(12)) ∧ Contains(b, Range(12)) ∧ "
+          "Mod(a + b, 12) = 0 → b = Mod(-a, 12)")
+    C = {"Contains": Contains}
+    th = Theorem("inv_uniq_clock", st,
+                 by_steps(by_rule(clock), by_enum()), symbols=C)
+    assert th.verify()
+    assert "axioms: same\n" in th.explain()     # the group axioms: by enum
+    # by_enum computes; a false claim fails.
+    for bad in ["∀a. Contains(a, Range(12)) → Mod(5*a, 12) = a",
+                "∀a b. Contains(a, Range(3)) ∧ Contains(b, Range(3)) → "
+                "Mod(a - b, 3) = Mod(b - a, 3)",
+                "∀a. [a > 3] → [a > 2]"]:              # not finite
+        with pytest.raises(ValueError):
+            Theorem("bad", bad, by_enum(), symbols=C).verify()
+    # Nonzero numbers: the closures remain, as facts about numbers.
+    nz = gu.instance(m=Lambda((x, y), x * y), e=1, inv=Lambda(x, 1 / x),
+                     G=Lambda(x, Ne(x, 0)))
+    assert "(∀a b. (Ne(a, 0) ∧ Ne(b, 0)) → Ne(a*b, 0))" in str(nz)
+    # Matrix-sorted: the eight symmetries of a square.
+    a, b, c, f = [MatrixSymbol(n, 2, 2) for n in "abcf"]
+    E = MatrixSymbol("E", 2, 2)
+    mm, mi = MatrixFunction("m", 2, 2), MatrixFunction("inv", 2, 2)
+    T = {"a": a, "b": b, "c": c, "e": E, "m": mm, "inv": mi}
+    same2 = Theorem("same2", "∀a b c. a = b ∧ a = c → b = c", axiom=True,
+                    symbols=T)
+    GR2, _, inv_uniq2 = _rel_inv_uniq(T, same2)
+    gu2 = inv_uniq2.discharge(GR2, over=["m", "E", "inv", "G"])
+    assert "(∀a. G(a) → m(E, a) = a)" in str(gu2)     # not ∀a. ¬G(a)
+    assert str(gu2).endswith("→ (∀a b. (G(a) ∧ G(b) ∧ m(a, b) = E) → "
+                             "b = inv(a))")
+    r = ImmutableMatrix([[0, -1], [1, 0]])
+    fl = ImmutableMatrix([[1, 0], [0, -1]])
+    D4 = FiniteSet(*[r**k * fl**j for k in range(4) for j in range(2)])
+    assert len(D4) == 8
+    P, Q = MatrixSymbol("P", 2, 2), MatrixSymbol("Q", 2, 2)
+    sq = gu2.instance(m=Lambda((P, Q), P * Q), E=Identity(2),
+                      inv=Lambda(P, P.I), G=Lambda(P, Contains(P, D4)))
+    th2 = Theorem("inv_uniq_D4", ForAll(Lambda((a, b), Implies(
+        And(Contains(a, D4), Contains(b, D4), Eq(a * b, Identity(2))),
+        Eq(b, a.I)))), by_steps(by_rule(sq), by_enum(), by_auto()))
+    assert th2.verify()
+    comm = ForAll(Lambda((a, b), Implies(And(Contains(a, D4),
+                                             Contains(b, D4)),
+                                         Eq(a * b, b * a))))
+    with pytest.raises(ValueError):
+        Theorem("comm_D4", comm, by_enum()).verify()

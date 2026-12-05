@@ -5,6 +5,44 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.19.0] - 2026-12-06
+
+Found while relativizing the group axioms of a lecture note to a
+predicate `G` (the elements), and putting numbers, the clock and the
+eight symmetries of a square in the discharged theorems.
+
+### Added
+- `by_enum(index=None)`: proves a subgoal `∀vs. Contains(v, S) ∧ ... →
+  C` over finite sets (`FiniteSet`, `Range`) by computing every case
+  with SymPy (with explicit matrices for closed matrix expressions).
+  With it, the axioms that an instance of a discharged theorem leaves
+  for a finite model are proved in the logic.
+- `side=` of `by_rewrite` and `by_rewrite_asm`: a tactic that proves
+  the conditions of a conditional rewrite on the spot; the ones that
+  it does not prove remain as subgoals.
+- `by_auto(..., index=i)` proves the subgoal `i` alone.
+- `parse_formula` applies a SymPy Boolean class given in `symbols`
+  (e.g. `Contains`), instead of making a predicate variable of it.
+
+### Changed
+- A negative `index` of the tactics counts from the end, as in Python.
+  Before, `by_rewrite(..., index=-1)` kept the old subgoal beside the
+  rewritten one, and resolution ignored it.
+- An instance of a discharged theorem is printed in its written form,
+  `(axioms) → (∀a b. theorem)`, with the axioms that SymPy computes to
+  be true removed (if it has the same normal form).
+- `formula_str` prints a `MatApply` as `m(a, b)`, and explicit
+  matrices in one line everywhere in a term.  An instance's name
+  prints its terms the same way.
+
+### Fixed
+- `discharge` turned a matrix function (`MatrixFunction("m", 2, 2)`)
+  into a scalar `Apply`, so that `m(a, E) = a` became an equation of
+  a scalar and a matrix, which SymPy made `False`: the axioms became
+  `∀a. ¬G(a)` and the theorem `True` ("verified").  It now keeps the
+  shape (`MatApply`), and raises `ValueError` if SymPy computes away
+  an equation of a converted formula.
+
 ## [0.18.0] - 2026-12-05
 
 Found while writing a lecture note on mathematical induction (loop

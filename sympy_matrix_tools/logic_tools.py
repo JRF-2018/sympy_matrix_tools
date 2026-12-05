@@ -10,9 +10,10 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
+__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
 
 import re
+from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
     MatMul, MatAdd, Transpose
@@ -652,7 +653,9 @@ def iter_resolve_implications (proofstate, z, index=None, num=0,
     gvs, prems, il = get_syms_prems_concl(proofstate)
 
     icond, index = separate_cond_num(index)
-    if index is not None and index >= len(prems):
+    if index is not None and index < 0:
+        index += len(prems)     # from the end, as in Python
+    if index is not None and not 0 <= index < len(prems):
         # raise ValueError("No premise of the index.")
         return
     econd, num = separate_cond_num(num)
@@ -990,7 +993,9 @@ def iter_remove_trivial_assumptions (proofstate, index=None, num=None):
         yield il
         return
     icond, index = separate_cond_num(index)
-    if index is not None and index >= len(prems):
+    if index is not None and index < 0:
+        index += len(prems)     # from the end, as in Python
+    if index is not None and not 0 <= index < len(prems):
         # raise ValueError("No premise of the index.")
         return
     econd, num = separate_cond_num(num)
@@ -1118,8 +1123,16 @@ def _replace_occurrence (z, u, new, n):
     return rec(z)
 
 
+def _unproved (conds, side):
+    # The conditions that side does not prove.  A condition with
+    # metavariables (shared with other subgoals) is kept.
+    if side is None:
+        return list(conds)
+    return [c for c in conds if c.has(Wild) or not side(c)]
+
+
 def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
-                       occurrence=None):
+                       occurrence=None, side=None):
     """Yield the proofstates where the conclusion of the subgoal of
     the index is rewritten by the equation eq.
 
@@ -1128,8 +1141,9 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     preorder) of the conclusion that is an instance of l is replaced
     by the instance of r; all of its occurrences are replaced, or only
     the occurrence of the number occurrence (from 0, in preorder).
-    The conditions C1, ... become new subgoals.  With reverse=True, r
-    is rewritten to l.
+    The conditions C1, ... become new subgoals, except those for
+    which side (a function from a formula to bool, if given) says
+    that they are proved.  With reverse=True, r is rewritten to l.
 
     The step is an instance of the substitution of equals
     s = t & P(t) -> P(s), with P made by abstracting the occurrences
@@ -1148,7 +1162,9 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     fw = set(proofstate.atoms(Wild))
 
     gvs, prems, il = get_syms_prems_concl(proofstate)
-    if index >= len(prems):
+    if index < 0:
+        index += len(prems)     # from the end, as in Python
+    if not 0 <= index < len(prems):
         return
     x = prems[index]
     lvs, xprems, xil = get_syms_prems_concl(x)
@@ -1177,6 +1193,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
                 new = [Implies(And(*xprems), y) for y in new]
             if lvs:
                 new = [ForAll(Lambda(lvs, y)) for y in new]
+            new = new[:1] + _unproved(new[1:], side)
             nprems = prems[0:index] + new + prems[index + 1:]
             rs = Implies(And(*nprems), il) if nprems else il
             if gvs:
@@ -1188,7 +1205,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
 
 
 def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
-                  occurrence=None):
+                  occurrence=None, side=None):
     """Rewrite the conclusion of a subgoal by an equation; see
     iter_rewrite_goal.  num selects the result.  Return None if eq
     does not match.
@@ -1210,7 +1227,8 @@ def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
     """
     for i, z in enumerate(iter_rewrite_goal(proofstate, eq, index=index,
                                             reverse=reverse,
-                                            occurrence=occurrence)):
+                                            occurrence=occurrence,
+                                            side=side)):
         if i == num:
             return z
     return None
@@ -1237,7 +1255,7 @@ def _is_formula (z):
 
 
 def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
-                                occurrence=None):
+                                occurrence=None, side=None):
     """Rewrite the conclusion of the subgoal of the index by its own
     premise l = r, the num-th equation among its premises (from 0),
     e.g. an induction hypothesis.  num may also be the premise itself
@@ -1251,7 +1269,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     then it is used as rewrite_goal uses a theorem: ws are pattern
     variables, the first subterm (in preorder) that is an instance of
     l is rewritten, and the instances of C1, ... become new subgoals
-    under the same premises.
+    under the same premises (except those that side proves; see
+    iter_rewrite_goal).
 
     >>> from sympy import Symbol, Function, Lambda, Eq, Implies
     >>> from sympy_matrix_tools import PredApply
@@ -1271,7 +1290,9 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     gl*: ∀a1. (∀y1. f(y1) = 2*y1) → P(f(a1 + 1))
     """
     gvs, prems, il = get_syms_prems_concl(proofstate)
-    if index >= len(prems):
+    if index < 0:
+        index += len(prems)     # from the end, as in Python
+    if not 0 <= index < len(prems):
         return None
     lvs, xprems, xil = get_syms_prems_concl(prems[index])
     if isinstance(num, Boolean):
@@ -1295,6 +1316,7 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             new = [Implies(And(*xprems), y) for y in new]
         if lvs:
             new = [ForAll(Lambda(lvs, y)) for y in new]
+        new = new[:1] + _unproved(new[1:], side)
         nprems = prems[0:index] + new + prems[index + 1:]
         rs = Implies(And(*nprems), il) if nprems else il
         if gvs:
@@ -1383,7 +1405,9 @@ def cas_goal (proofstate, func="doit", index=0):
     """
     f = (lambda e: getattr(e, func)()) if isinstance(func, str) else func
     gvs, prems, il = get_syms_prems_concl(proofstate)
-    if index >= len(prems):
+    if index < 0:
+        index += len(prems)     # from the end, as in Python
+    if not 0 <= index < len(prems):
         return None
     lvs, xprems, xil = get_syms_prems_concl(prems[index])
     nil = _map_terms(xil, f)
@@ -1551,21 +1575,32 @@ def _binder_str (sym, lam):
     return "%s%s. %s" % (sym, vs, formula_str(lam.expr))
 
 
+class _TermPrinter (StrPrinter):
+    # Terms in the logical notation: ?x for a Wild, f(a, b) for an
+    # applied function variable (Apply, MatApply), and an explicit
+    # matrix in one line.
+    def _print_Wild (self, expr):
+        return "?" + expr.name
+
+    def _print_Apply (self, expr):
+        f = expr.function
+        fs = self._print(f) if isinstance(f, (Wild, Symbol)) \
+            else "(%s)" % self._print(f)
+        return "%s(%s)" % (fs, ", ".join(self._print(a)
+                                          for a in expr.arguments))
+
+    _print_MatApply = _print_Apply
+    _print_PredApply = _print_Apply
+
+    def _print_MatrixBase (self, expr):
+        return "Matrix(%s)" % self._print(expr.tolist())
+
+    _print_ImmutableDenseMatrix = _print_MatrixBase
+    _print_MutableDenseMatrix = _print_MatrixBase
+
+
 def _term_str (z):
-    if isinstance(z, Wild):
-        return "?" + z.name
-    if isinstance(z, Apply) and not isinstance(z, MatApply):
-        f = z.function
-        fs = _term_str(f) if isinstance(f, (Wild, Symbol)) else \
-            "(%s)" % f
-        return "%s(%s)" % (fs, ", ".join(_term_str(a)
-                                          for a in z.arguments))
-    s = str(z)
-    if "\n" in s:
-        # An explicit matrix in a product is printed in rows by SymPy,
-        # with its columns aligned.
-        s = re.sub(r",\s+", ", ", s).replace("\n", "")
-    return s
+    return _TermPrinter().doprint(z)
 
 
 def _paren (z):

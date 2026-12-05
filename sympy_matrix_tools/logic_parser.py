@@ -8,13 +8,14 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.17.0' # Time-stamp: <2026-12-05T10:26:24Z>
+__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
 
 import re
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
     sympify, Eq, MatrixSymbol
 from sympy.parsing.sympy_parser import parse_expr
 from .apply import Apply, PredApply
+from sympy.logic.boolalg import Boolean
 from .logic_tools import ForAll, FrozenGoal, is_symbol_boolean
 from .fol import Exists, Bot, neg
 
@@ -343,6 +344,11 @@ class _Builder:
                 return PredApply(self.wild(name, False), *args)
             if name not in env and name in self.predicates:
                 return self.predicates[name](*args)
+            # A SymPy Boolean class in symbols, e.g. Contains or Ne.
+            h = self.symbols.get(name)
+            if name not in env and isinstance(h, type) \
+               and issubclass(h, Boolean):
+                return h(*args)
             head = env.get(name) or self.symbols.get(name) or Symbol(name)
             return PredApply(head, *args)
         raise ValueError(node)
@@ -371,7 +377,9 @@ def parse_formula (text, symbols=None, predicates=None):
     proposition.  symbols maps names to the objects to use for the
     names; a bound variable whose name is in symbols is that object,
     e.g. a MatrixSymbol.  predicates maps names to functions (e.g.
-    SymPy Predicate's) to apply instead of PredApply.
+    SymPy Predicate's) to apply instead of PredApply; so does symbols
+    for a SymPy Boolean class such as Contains or Ne.  Otherwise
+    Contains(a, Range(12)) is a predicate variable named Contains.
 
     >>> from sympy_matrix_tools import formula_str
     >>> f = parse_formula("ALL x. P(x) -> (EX y. Q(f(x), y))")

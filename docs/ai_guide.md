@@ -479,6 +479,13 @@ Limits to tell the user about:
   * `Q` is SymPy's assumption namespace (`Q.invertible(K)`); do not
     shadow it by a matrix named `Q`.
   * `Predicate` takes one argument; use `PredApply(P, x, y)`.
+  * In `parse_formula`, `Contains(a, S)` and `Ne(a, 0)` are predicate
+    variables unless `Contains`/`Ne` are given in `symbols` (or the
+    formula is in brackets, `[Contains(a, S)]`).
+  * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
+    before the rewritten subgoal; prove them with `side=` (e.g.
+    `by_rewrite(assoc, side=by_auto(clos))`) or address the rewritten
+    subgoal by `index=-1`.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.
   * `MatMul.expand()` leaves scalar coefficients, and `MatPow.expand()`

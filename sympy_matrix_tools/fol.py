@@ -29,16 +29,16 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
+__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
 
 import itertools
 import re
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
-    MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S
+    MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S, Equality
 from sympy.assumptions.assume import AppliedPredicate
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy import preorder_traversal
-from .apply import PredApply, Apply
+from .apply import PredApply, Apply, MatApply
 from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy
 from .unif_tools import rename_bound_symbols_uniquely, renamed_symbol
 from .logic_tools import ForAll, is_ForAll, make_proofstate, \
@@ -46,8 +46,13 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     get_forall_symbols, get_syms_prems_concl, resolve_implications, \
     iter_resolve_implications, iter_remove_trivial_assumptions, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
-    _split_concl, _map_terms, is_symbol_boolean, collapsed
-from sympy.logic.boolalg import Boolean
+    _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
+    _SUBST_ERRORS, FrozenGoal
+from .hounif import eval_matrix_ops
+from .unif_tools import construct_term
+from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
+    ImmutableMatrix, Integer
+from sympy.logic.boolalg import Boolean, true, false
 
 
 # Formulas that bind matrices (e.g. ForAll M. psd(M)) need MatrixDummy
@@ -313,11 +318,55 @@ class Theorem:
         st = ForAll(Lambda(bound, body)) if bound else body
         if name is None:
             name = "%s[%s]" % (self.name, ", ".join(
-                "%s := %s" % (str(v.name), t) for v, t in d.items()))
+                "%s := %s" % (str(v.name), _term_str(t))
+                for v, t in d.items()))
         th = Theorem(name, st, kind="instance", uses=[self])
-        # Made from the normal form; print it in the normal form.
+        # Made from the normal form; print it in the normal form.  An
+        # instance of a discharged theorem keeps its written form
+        # (axioms) → (∀a b. ...), if it has the same normal form.
         th.given = th.display
+        if getattr(self, 'discharged', None) is not None \
+           or getattr(self, '_written', False):
+            g = self._given_instance(subs, [str(v.name) for v in vs
+                                            if v not in d], over, ren)
+            if g is not None and and_implication_normal_form(g) \
+               == th.statement:
+                th.given = g
+                th._written = True
         return th
+
+    def _given_instance (self, subs, rest, over, ren):
+        # The instance of the written form, or None.  rest are the
+        # names of the remaining variables, renamed by ren.
+        # The normal form may have more outer variables (it takes
+        # them out of the conclusion), but the substituted ones must
+        # be outer variables of the written form.
+        gvs, gbody = get_forall_symbols(self.given)
+        gby = {str(v.name): v for v in gvs}
+        if len(gby) != len(gvs) or not set(subs) <= set(gby):
+            return None
+        d = {gby[k]: sympify(t) for k, t in subs.items()}
+        gren = {gby[str(v.name)]: w for v, w in ren.items()
+                if str(v.name) in gby}
+        grest = tuple(gren.get(gby[n], gby[n]) for n in rest if n in gby)
+        gbody = gbody.xreplace(gren)
+        fv = {v.name for t in d.values() for v in t.free_symbols}
+        bv = {v.name for lam in gbody.atoms(Lambda)
+              for v in lam.signature}
+        if fv & bv:
+            gbody = rename_bound_symbols_uniquely(
+                [[gbody] + list(d.values())], free_wild=False,
+                free_dummy=False)[0][0]
+        try:
+            gbody = eval_matrix_ops(gbody.xreplace(d))
+            # ∀a. True, e.g. an axiom that SymPy computes to be true.
+            gbody = gbody.replace(
+                lambda a: is_ForAll(a) and isinstance(a.arguments[0], Lambda)
+                and a.arguments[0].expr == True, lambda a: true)
+        except _SUBST_ERRORS:
+            return None
+        bound = grest + tuple(over)
+        return ForAll(Lambda(bound, gbody)) if bound else gbody
 
     def cas (self, func="doit", name=None):
         """The theorem whose terms are computed by SymPy (a function or
@@ -368,7 +417,7 @@ class Theorem:
         instance ff.discharged: ∀f. (∀x. f(x) = x) → (∀a. f(f(a)) = a)
         >>> x = Symbol("x")
         >>> g.instance(f=Lambda(x, 2 * x))
-        instance ff.discharged[f := Lambda(x, 2*x)]: ∀a. (∀x. 2*x = x) → 4*a = a
+        instance ff.discharged[f := Lambda(x, 2*x)]: (∀x. 2*x = x) → (∀a. 4*a = a)
         """
         axioms = list(axioms)
         names = [o if isinstance(o, str)
@@ -414,12 +463,32 @@ class Theorem:
                 funcs[fn] = v
             vs.append(v)
 
+        def app (a):
+            # A matrix function (MatrixFunction("m", 2, 2)) keeps its
+            # shape; otherwise m(a, E) = a would be an equation of a
+            # scalar and a matrix, which SymPy makes False.
+            if getattr(a, 'is_Matrix', False):
+                return MatApply(a.shape[0], a.shape[1], funcs[a.func],
+                                *a.args)
+            return Apply(funcs[a.func], *a.args)
+
         def conv (e):
             if funcs:
                 e = e.replace(lambda a: isinstance(a, AppliedUndef)
-                              and a.func in funcs,
-                              lambda a: Apply(funcs[a.func], *a.args))
+                              and a.func in funcs, app)
             return e
+
+        # SymPy must not evaluate a part away (e.g. an equation to
+        # False), which would leave a theorem without content.
+        for t in [self] + axioms:
+            g = t.given
+            c = conv(g)
+            if c in (true, false) and g not in (true, false) \
+               or len(c.atoms(Equality)) < len(g.atoms(Equality)):
+                raise ValueError(
+                    "%s becomes %s with %s as variables; SymPy evaluated "
+                    "a part of it." % (t.name, formula_str(c),
+                                       ", ".join(names)))
         hyps = [conv(a.given) for a in axioms]
         body = Implies(And(*hyps), conv(self.given)) if hyps \
             else conv(self.given)
@@ -523,7 +592,7 @@ def _tactic (f, desc, uses, index=None):
         y = f(z)
         if collapsed(z, y):
             prems = get_syms_prems_concl(z)[1]
-            if index is not None and index < len(prems):
+            if isinstance(index, int) and -len(prems) <= index < len(prems):
                 which = "the subgoal %d (%s)" % (index,
                                                 formula_str(prems[index]))
             else:
@@ -596,7 +665,46 @@ def _elim_rule (th, safe):
     return r
 
 
-def by_auto (*rules, depth=6, max_nodes=2000, safe=()):
+def _solves (tactic, x):
+    """Whether the tactic proves the formula x by itself (from the
+    proofstate of x to one with no subgoals)."""
+    y = tactic(make_proofstate(x))
+    if y is None:
+        return False
+    gvs, prems, il = get_syms_prems_concl(y)
+    return not prems and isinstance(il, FrozenGoal)
+
+
+def _on_subgoal (tactic, index):
+    # The tactic applied to the subgoal of the index alone: the
+    # subgoal is removed if the tactic proves it.  A subgoal with
+    # metavariables (shared with other subgoals) is not tried.
+    def proof (z):
+        gvs, prems, il = get_syms_prems_concl(z)
+        i = index + len(prems) if index < 0 else index
+        if not 0 <= i < len(prems) or prems[i].has(Wild) \
+           or not _solves(tactic, prems[i]):
+            return None
+        rest = prems[:i] + prems[i + 1:]
+        rs = Implies(And(*rest), il) if rest else il
+        if gvs:
+            rs = ForAll(Lambda(gvs, rs))
+        return and_implication_normal_form(rs, free_dummy=False)
+    return proof
+
+
+def _side (side):
+    # The predicate "side proves the condition" for the rewrites.
+    if side is None:
+        return None
+    return lambda c: _solves(side, c)
+
+
+def _side_desc (side):
+    return "" if side is None else ", side=%s" % getattr(side, 'desc', '?')
+
+
+def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
     """A proof by the auto tactic with rules (Theorem's or formulas).
 
     A rule whose conclusion is an And or an Equivalent (a definition
@@ -607,6 +715,10 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=()):
     elimination form (see _elim_rule), which is proved from it, so
     that its conclusion can be used forward (obtain of Isabelle).  A
     proof must use only theorems proved before (no circularity).
+
+    With index, only the subgoal of the index is proved (and removed);
+    the others remain, e.g. the main subgoal after the conditions of
+    a rewrite.  Otherwise all the subgoals must be proved.
     """
     elims = [e for e in (_elim_rule(r, safe) for r in rules)
              if e is not None]
@@ -620,8 +732,13 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=()):
         return auto(z, _rules(list(rules) + elims), depth=depth,
                     max_nodes=max_nodes,
                     safe=[(_st(r), i) for r, i in safe])
-    return _tactic(proof, "auto(%s)" % ", ".join(_name(r) for r in rules),
-                   list(rules) + [r for r, i in safe] + elims)
+    desc = "auto(%s)" % ", ".join(_name(r) for r in rules)
+    if index is not None:
+        proof = _on_subgoal(proof, index)
+        desc = "auto(%s)" % ", ".join([_name(r) for r in rules]
+                                      + ["index=%d" % index])
+    return _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
+                   index)
 
 
 def by_rule (th, index=0, num=0):
@@ -638,22 +755,31 @@ def by_rule (th, index=0, num=0):
     return _tactic(proof, "rule(%s)" % _name(th), [th], index)
 
 
-def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None):
+def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
+                side=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by the equation theorem eq (see logic_tools.rewrite_goal).  All
     occurrences of the matched subterm are rewritten, or only the one
     of the number occurrence (from 0).  It may leave subgoals, so use
-    it in by_steps."""
+    it in by_steps.
+
+    The conditions of a conditional eq (∀ws. C → l = r) become
+    subgoals before the rewritten one.  side is a tactic (e.g.
+    by_auto(clos)) that tries to prove each of them on the spot; the
+    ones that it does not prove remain.  A negative index counts from
+    the end."""
     def proof (z):
         return rewrite_goal(z, _st(eq), index=index, reverse=reverse,
-                            num=num, occurrence=occurrence)
+                            num=num, occurrence=occurrence,
+                            side=_side(side))
     opt = "" if occurrence is None else ", occurrence=%d" % occurrence
-    return _tactic(proof, "rewrite%s(%s%s)" % ("_rev" if reverse else "",
-                                               _name(eq), opt), [eq], index)
+    return _tactic(proof, "rewrite%s(%s%s%s)" % (
+        "_rev" if reverse else "", _name(eq), opt, _side_desc(side)),
+        [eq] + list(getattr(side, 'uses', ())), index)
 
 
 def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
-                    symbols=None):
+                    symbols=None, side=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by its own premise, the num-th equation among its premises, e.g.
     an induction hypothesis (see
@@ -663,7 +789,7 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
     also be the premise itself (the premises are numbered in the
     order of the normal form): a formula, or a string, which is the
     name of a fact in a Proof (e.g. "h6") or else a formula parsed
-    with symbols."""
+    with symbols.  side is as in by_rewrite."""
     cell = [num]
     def resolve (facts):
         if isinstance(num, str) and num in facts:
@@ -675,10 +801,12 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
             n = cell[0] = parse_formula(n, symbols=symbols)
         return rewrite_goal_by_assumption(z, index=index, num=n,
                                           reverse=reverse,
-                                          occurrence=occurrence)
+                                          occurrence=occurrence,
+                                          side=_side(side))
     arg = num if isinstance(num, (int, str)) else formula_str(num)
-    t = _tactic(proof, "rewrite%s_asm(%s)" % ("_rev" if reverse else "",
-                                              arg), [], index)
+    t = _tactic(proof, "rewrite%s_asm(%s%s)" % (
+        "_rev" if reverse else "", arg, _side_desc(side)),
+        list(getattr(side, 'uses', ())), index)
     t.resolve = resolve
     return t
 
@@ -733,11 +861,13 @@ def by_induct (rule, var, index=0):
         return ks[0] if len(ks) == 1 else None
     def proof (z):
         gvs, prems, il = get_syms_prems_concl(z)
-        if any(i >= len(prems) for i in idxs):
+        ii = [i + len(prems) if i < 0 else i for i in idxs]
+        if any(not 0 <= i < len(prems) for i in ii) \
+           or len(set(ii)) < len(ii):
             return None
         bodies = []
         k = None
-        for n, i in enumerate(idxs):
+        for n, i in enumerate(ii):
             lvs, xprems, xil = get_syms_prems_concl(prems[i])
             ki = variable(lvs, n == 0)
             if ki is None:
@@ -753,13 +883,13 @@ def by_induct (rule, var, index=0):
             bodies.append(Implies(And(*dep), xil) if dep else xil)
         inst = rule.instance(**{str(pvs[0].name): Lambda(k, And(*bodies))})
         if not joined:
-            return resolve_implications(z, inst.statement, index=idxs[0])
+            return resolve_implications(z, inst.statement, index=ii[0])
         # The instance is used as its parts, one for each subgoal; the
         # base case and the step of the parts are the same subgoals.
         # Resolution may move and rename the subgoals, so they are
         # found again (up to the names of the bound variables).
         parts = _rules([inst])
-        for x in [prems[i] for i in idxs]:
+        for x in [prems[i] for i in ii]:
             i = _find_subgoal(z, x)
             if i is None:
                 return None
@@ -774,6 +904,158 @@ def by_induct (rule, var, index=0):
     return _tactic(proof, "induct(%s, %s%s)"
                    % (rule.name, var,
                       ", index=%s" % list(idxs) if joined else ""), [rule])
+
+
+def _finite_domain (v, prems):
+    # The elements of a finite set S of a premise Contains(v, S), or
+    # None.
+    for p in prems:
+        if isinstance(p, Contains) and p.args[0] == v:
+            S = p.args[1]
+            if not S.free_symbols and isinstance(S, (FiniteSet, Range)) \
+               and S.is_finite_set:
+                return list(S)
+    return None
+
+
+def _evaluate (e, sub=None):
+    """e with the values sub of its symbols, computed by SymPy bottom
+    up: constructors evaluate, and a closed matrix expression (e.g.
+    Identity(2), P*Q or P**-1 of explicit matrices) becomes an
+    explicit matrix before it is compared with others."""
+    if sub and e in sub:
+        return sub[e]
+    if e.is_Atom or isinstance(e, MatrixBase):
+        return e
+    if sub and not (e.free_symbols & set(sub)) \
+       and not any(isinstance(k, MatrixSymbol) and e.has(k) for k in sub):
+        sub = None
+    args = [_evaluate(a, sub) for a in e.args]
+    try:
+        r = e.func(*args)
+    except _SUBST_ERRORS:
+        raise
+    except Exception:
+        r = construct_term(e.func, *args)
+    if isinstance(r, MatrixExpr) and not r.free_symbols \
+       and all(isinstance(n, (int, Integer)) for n in r.shape):
+        r = ImmutableMatrix(r.doit().as_explicit())
+    return r
+
+
+def _enum_proves (x, max_cases):
+    # Whether x (∀vs. H1 ∧ ... → C), where each variable v has a
+    # premise Contains(v, S) with a finite set S, is true for every
+    # element, as SymPy computes it.  None if x is not of the form.
+    lvs, prems, concl = get_syms_prems_concl(x)
+    # The variables in an order that completes the premises that
+    # relate them (e.g. a*b = I) early, so that they cut early.
+    rel = [p.free_symbols & set(lvs) for p in prems
+           if not isinstance(p, Contains)]
+    order = []
+    while len(order) < len(lvs):
+        done = set(order)
+        order.append(max([v for v in lvs if v not in done], key=lambda v: (
+            sum(1 for r in rel if v in r and r <= done | {v}),
+            sum(1 for r in rel if v in r))))
+    lvs = order
+    doms = []
+    for v in lvs:
+        d = _finite_domain(v, prems)
+        if d is None:
+            return None
+        doms.append(d)
+    n = 1
+    for d in doms:
+        n *= len(d)
+    if n > max_cases:
+        raise ValueError("%d cases (more than max_cases)." % n)
+    # Backtracking: a premise is computed as soon as its variables
+    # have values, and a false one cuts the cases off.  The premises
+    # Contains(v, S) of the domains are true by construction.
+    doms_p = [p for p in prems if isinstance(p, Contains)
+              and p.args[0] in lvs and _finite_domain(p.args[0], [p])
+              is not None]
+    others = [p for p in prems if p not in doms_p]
+    when = [[p for p in others if p.free_symbols & set(lvs)
+             and max(lvs.index(w) for w in p.free_symbols & set(lvs)) == k]
+            for k in range(len(lvs))]
+    closed = [p for p in others if not p.free_symbols & set(lvs)]
+
+    cache = {}
+
+    def ev (f, sub):
+        # The same instance comes again with other values of the
+        # variables that it does not have.
+        key = (f, tuple(sorted(((str(k), v) for k, v in sub.items()
+                                if f.has(k)), key=lambda kv: kv[0])))
+        if key not in cache:
+            cache[key] = _evaluate(f, sub)
+        return cache[key]
+
+    def holds (fs, sub):
+        # True if all are true, False if one is false, else None.
+        r = True
+        for f in fs:
+            v = ev(f, sub)
+            if v == False:
+                return False
+            if v != True:
+                r = None
+        return r
+
+    def go (k, sub, sure):
+        if k == len(lvs):
+            return ev(concl, sub) == True
+        for val in doms[k]:
+            sub2 = dict(sub)
+            sub2[lvs[k]] = val
+            h = holds(when[k], sub2)
+            if h == False:
+                continue
+            if not go(k + 1, sub2, sure and h):
+                return False
+        return True
+
+    try:
+        h = holds(closed, {})
+        return h == False or go(0, {}, h)
+    except _SUBST_ERRORS:
+        return False
+
+
+def by_enum (index=None, max_cases=100000):
+    """A step that proves a subgoal ∀vs. (Contains(v, S) ∧ ... ∧ H) → C
+    over finite sets S (FiniteSet, Range) by computing it with SymPy
+    for every element of the sets (a finite conjunction).  A subgoal
+    with no variables is computed as it is.  With index None, every
+    subgoal that it proves is removed, and it fails if there is none;
+    otherwise only the subgoal of the index.
+
+    It proves the axioms of a finite model, e.g. those left by an
+    instance of a discharged theorem (see discharge).  SymPy's
+    computation (Mod, products of explicit matrices, Contains) is in
+    the trusted base, as with by_cas."""
+    def proof (z):
+        gvs, prems, il = get_syms_prems_concl(z)
+        if index is None:
+            idx = range(len(prems))
+        else:
+            i = index + len(prems) if index < 0 else index
+            if not 0 <= i < len(prems):
+                return None
+            idx = [i]
+        done = [i for i in idx if not prems[i].has(Wild)
+                and _enum_proves(prems[i], max_cases)]
+        if not done:
+            return None
+        rest = [p for i, p in enumerate(prems) if i not in done]
+        rs = Implies(And(*rest), il) if rest else il
+        if gvs:
+            rs = ForAll(Lambda(gvs, rs))
+        return and_implication_normal_form(rs, free_dummy=False)
+    opt = "" if index is None else "index=%d" % index
+    return _tactic(proof, "enum(%s)" % opt, [], index)
 
 
 def by_cas (func="doit", index=0):

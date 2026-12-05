@@ -308,11 +308,12 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 
 | Name | Purpose |
 |---|---|
-| `by_auto(*rules, ...)` | search a proof backward with the rules (see above) |
+| `by_auto(*rules, ..., index=None)` | search a proof backward with the rules (see above); with `index`, of one subgoal |
 | `by_rule(th)` | one backward step with `th` (`rule` of Isabelle); it may leave subgoals |
-| `by_rewrite(eq, reverse=False)` | rewrite the conclusion of the first subgoal by an equation theorem |
+| `by_rewrite(eq, reverse=False, side=None)` | rewrite the conclusion of the first subgoal by an equation theorem; `side` proves its conditions |
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
+| `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `index=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
@@ -380,6 +381,8 @@ rewriting `s(0) = 1` by `s(0) = 0`) fails, and `verify()` says so:
 SymPy would turn the whole proofstate into `True`, which is not a
 proof but the sign that the subgoal is false.
 
+  * The subgoal is chosen by `index` (from 0); a negative index
+    counts from the end, as in Python.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
     backward, like `rule` of Isabelle.
   * `by_rewrite(eq, index=0, reverse=False, num=0, occurrence=None)`
@@ -404,6 +407,15 @@ proof but the sign that the subgoal is false.
     form, so `num` may also be the premise itself: a formula, or in a
     `Proof` the name of a fact such as `"h6"`.
     (`logic_tools.rewrite_goal_by_assumption`.)
+  * `side=` of `by_rewrite` and `by_rewrite_asm` is a tactic (e.g.
+    `by_auto(clos)`) that tries to prove each condition `C` on the
+    spot; the conditions come before the rewritten subgoal, so it
+    would otherwise be the last one.  `by_auto(..., index=i)` proves
+    the subgoal `i` alone and leaves the others.
+  * `by_enum(index=None)` proves a subgoal `∀vs. Contains(v, S) ∧ ...
+    → C`, where each variable has a premise `Contains(v, S)` with a
+    finite `S` (`FiniteSet`, `Range`), by computing it for every
+    element (see "Finite models" below).
   * `by_cas(func="doit", index=0)` applies a computation of SymPy (a
     function or a method name such as `"expand"`) to the terms in the
     conclusion of the subgoal.  (`logic_tools.cas_goal`.)
@@ -680,6 +692,92 @@ relativize the axioms: `∀a. G(a) → m(a, e) = a`, `∀a b. G(a) ∧ G(b)
 → G(m(a, b))` (closure), `G(e)`, ...; then the theorems carry `G(a)`
 too, and `G := Lambda(x, ...)` says which numbers are the elements.
 (Lean has types for this.)
+
+**Relativized axioms.**  The conditions `G(a)` of the axioms become
+subgoals of each rewrite.  `side=` proves them on the spot with a
+tactic (the ones that it cannot prove remain), so that the proof reads
+as before.  (Without it, the rewritten subgoal comes last:
+`index=-1`, and `by_auto(..., index=0)` proves one subgoal alone.)
+
+```python
+>>> m, inv = Function("m"), Function("inv")
+>>> SG = {"m": m, "inv": inv, "e": Symbol("e")}
+>>> def ax(name, s):
+...     return Theorem(name, s, axiom=True, symbols=SG)
+>>> RGROUP = [ax("clos", "∀a b. G(a) ∧ G(b) → G(m(a, b))"), ax("e_in", "G(e)"),
+...     ax("inv_in", "∀a. G(a) → G(inv(a))"),
+...     ax("assoc", "∀a b c. G(a) ∧ G(b) ∧ G(c) → m(m(a, b), c) = m(a, m(b, c))"),
+...     ax("id_l", "∀a. G(a) → m(e, a) = a"), ax("id_r", "∀a. G(a) → m(a, e) = a"),
+...     ax("inv_l", "∀a. G(a) → m(inv(a), a) = e"),
+...     ax("inv_r", "∀a. G(a) → m(a, inv(a)) = e")]
+>>> clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = RGROUP
+>>> side = by_auto(clos, e_in, inv_in)
+>>> p_lem = Theorem("p_lem", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+...     by_steps(by_rewrite(assoc, reverse=True, side=side),
+...              by_rewrite(inv_l, side=side), by_rewrite(id_l, side=side)),
+...     symbols=SG)
+>>> pf = Proof("inv_uniq_G", "∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)",
+...            symbols=SG)
+>>> pf.have("p", "m(inv(a), m(a, b)) = b", by_auto(p_lem), using=["h1", "h2"])
+>>> pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
+...         by_steps(by_rewrite_asm("h3"), by_rewrite(id_r), by_auto(inv_in)),
+...         using=["h1", "h3"])
+>>> inv_uniq_G = pf.show(by_auto(same), using=["p", "q"])
+>>> gen_G = inv_uniq_G.discharge(RGROUP, over=["m", "e", "inv", "G"])
+
+```
+
+**Finite models.**  The instance of a discharged theorem is printed as
+written: the axioms of the model that remain, then the theorem.  On a
+finite domain, `by_enum()` proves a subgoal `∀a b. Contains(a, S) ∧
+Contains(b, S) ∧ ... → C` by computing it for every element (a finite
+conjunction; SymPy's computation is trusted, as with `by_cas`).  So
+"the axioms hold in the model, hence the theorem does" is a proof in
+the logic: `explain()` no longer lists the group axioms.
+
+```python
+>>> clock = gen_G.instance(m=Lambda((x, y), Mod(x + y, 12)), e=0,
+...     inv=Lambda(x, Mod(-x, 12)), G=Lambda(x, Contains(x, Range(12))))
+>>> print(formula_str(clock.given))  # doctest: +NORMALIZE_WHITESPACE
+((∀a. Contains(a, Range(0, 12, 1)) → Mod(a, 12) = a) ∧
+ (∀a. Contains(a, Range(0, 12, 1)) → Contains(Mod(-a, 12), Range(0, 12, 1))) ∧
+ (∀a b. (Contains(a, Range(0, 12, 1)) ∧ Contains(b, Range(0, 12, 1))) →
+   Contains(Mod(a + b, 12), Range(0, 12, 1)))) →
+ (∀a b. (Contains(a, Range(0, 12, 1)) ∧ Contains(b, Range(0, 12, 1)) ∧
+   Mod(a + b, 12) = 0) → b = Mod(-a, 12))
+>>> th = Theorem("inv_uniq_clock", "∀a b. Contains(a, Range(12)) ∧ "
+...     "Contains(b, Range(12)) ∧ Mod(a + b, 12) = 0 → b = Mod(-a, 12)",
+...     by_steps(by_rule(clock), by_enum()), symbols={"Contains": Contains})
+>>> th.verify()
+True
+>>> print(th.explain())  # doctest: +ELLIPSIS
+theorem inv_uniq_clock: ...
+  proof: rule(inv_uniq_G.discharged[m := Lambda((x, y), Mod(x + y, 12)), ...]); enum()
+  axioms: same
+  theorems: p_lem, inv_uniq_G
+  verified: yes
+
+```
+
+`Contains` must be given in `symbols` (or written in brackets,
+`[Contains(a, Range(12))]`); otherwise the parser reads it as a
+predicate variable.  For the nonzero numbers, `G := Lambda(x, Ne(x,
+0))` leaves the closures `Ne(a, 0) ∧ Ne(b, 0) → Ne(a*b, 0)` and
+`Ne(a, 0) → Ne(1/a, 0)`, which are facts about numbers: state them as
+axioms.
+
+**Matrices.**  For a group of matrices, write the same axioms with
+2×2 `MatrixSymbol`s for the variables, `MatrixFunction("m", 2, 2)`
+and `MatrixFunction("inv", 2, 2)` for the operations and a
+`MatrixSymbol` `E` for the identity; the proofs are the same.
+`discharge` keeps the shapes (a matrix function becomes a `MatApply`),
+and an instance can put `m := Lambda((P, Q), P*Q)`, `E := Identity(2)`,
+`inv := Lambda(P, P.I)` and `G := Lambda(P, Contains(P, D4))` for the
+eight symmetries `D4` of a square (a `FiniteSet` of explicit
+matrices).  Then `by_steps(by_rule(instance), by_enum(), by_auto())`
+proves the theorem about `D4` in about two seconds (tests/test_fol.py,
+`test_relativized_models`).  `discharge` raises `ValueError` if SymPy
+would compute an axiom or the theorem away after the conversion.
 
 
 ## Remarks
