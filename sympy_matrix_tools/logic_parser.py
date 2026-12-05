@@ -8,15 +8,20 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.19.0' # Time-stamp: <2026-12-05T15:06:30Z>
+__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
 
 import re
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
-    sympify, Eq, MatrixSymbol
+    sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal
+from sympy.core.function import AppliedUndef
+from sympy.core.relational import Equality
+from sympy.assumptions import AppliedPredicate
+from sympy.logic.boolalg import BooleanAtom
 from sympy.parsing.sympy_parser import parse_expr
 from .apply import Apply, PredApply
 from sympy.logic.boolalg import Boolean
 from .logic_tools import ForAll, FrozenGoal, is_symbol_boolean
+from .hounif import ho_unify
 from .fol import Exists, Bot, neg
 
 
@@ -247,18 +252,34 @@ def _props (node):
     return set()
 
 
+_ANON = re.compile(r'(?<![A-Za-z0-9_?])_(?![A-Za-z0-9_])')
+
+
 class _Builder:
-    def __init__ (self, symbols, predicates):
+    def __init__ (self, symbols, predicates, pattern=False):
         self.symbols = dict(symbols or {})
         self.predicates = dict(predicates or {})
         self.wilds = {}
+        # In a pattern, _ is a new Wild at each occurrence, and the
+        # names of the Wild's are new (not those of the metavariables
+        # of a proofstate).
+        self.pattern = pattern
+        self.anon = 0
 
     def wild (self, name, boolean):
         key = (name, boolean)
         if key not in self.wilds:
-            self.wilds[key] = Wild(name, boolean=True) if boolean \
-                else Wild(name)
+            n = "_pat_" + name if self.pattern else name
+            self.wilds[key] = Wild(n, boolean=True) if boolean \
+                else Wild(n)
         return self.wilds[key]
+
+    def fresh (self, boolean):
+        self.anon += 1
+        return self.wild("_%d" % self.anon, boolean)
+
+    def is_anon (self, name, meta):
+        return self.pattern and not meta and name == "_"
 
     def bound (self, name, prop):
         # A bound variable given in symbols, e.g. a MatrixSymbol, is
@@ -275,6 +296,11 @@ class _Builder:
         local = {}
         local.update(self.symbols)
         local.update(env)
+        if self.pattern:
+            def anon (m):
+                self.anon += 1
+                return "?_%d" % self.anon
+            text = _ANON.sub(anon, text)
 
         def meta (m):
             name = "__meta_" + m.group(1)
@@ -330,6 +356,8 @@ class _Builder:
             return sympify(parse_expr(node[1], local_dict=local))
         if t == 'prop':
             name, meta = node[1], node[2]
+            if self.is_anon(name, meta):
+                return self.fresh(True)
             if meta:
                 return self.wild(name, True)
             if name in env:
@@ -340,6 +368,8 @@ class _Builder:
         if t == 'pred':
             name, meta, args = node[1], node[2], node[3]
             args = [self.term(a, env) for a in args if a.strip()]
+            if self.is_anon(name, meta):
+                return PredApply(self.fresh(False), *args)
             if meta:
                 return PredApply(self.wild(name, False), *args)
             if name not in env and name in self.predicates:
@@ -394,3 +424,127 @@ def parse_formula (text, symbols=None, predicates=None):
     """
     tree = _Parser(text).parse()
     return _Builder(symbols, predicates).build(tree, {})
+
+
+# Patterns: match=, at= and asm= of the tactics of fol.
+
+def _pattern_symbols (z):
+    # The names in z for a pattern: symbols, functions (including
+    # MatrixFunction's) and SymPy Boolean classes such as Contains.
+    d = {}
+    syms = sorted(z.atoms(Symbol, MatrixSymbol),
+                  key=lambda a: (isinstance(a, Dummy), str(a)))
+    for a in syms:
+        if not isinstance(a, Wild):
+            d.setdefault(a.name, a)
+    for a in z.atoms(AppliedUndef):
+        d.setdefault(a.func.__name__, a.func)
+    for a in preorder_traversal(z):
+        if isinstance(a, Boolean) and not isinstance(
+                a, (And, Or, Implies, Not, Equivalent, Equality,
+                    AppliedPredicate, Symbol, BooleanAtom)) \
+           and not isinstance(a, PredApply):
+            d.setdefault(type(a).__name__, type(a))
+    return d
+
+
+def _imp_parts (node):
+    # A pattern tree as (premises, conclusion): P1 ∧ P2 → Q → C has
+    # the premises P1, P2, Q.
+    prems = []
+    while node[0] == 'imp':
+        l = node[1]
+        prems.extend(l[1] if l[0] == 'and' else [l])
+        node = node[2]
+    return prems, node
+
+
+_pattern_cache = {}
+
+
+def _parse_pattern (text):
+    tree = _pattern_cache.get(text)
+    if tree is None:
+        tree = _pattern_cache[text] = _Parser(text).parse()
+    return tree
+
+
+def _unifiers (p, t, sigma, ws):
+    try:
+        for d in ho_unify(p, t, sigma):
+            if set(d) <= ws:
+                yield d
+    except Exception:
+        return
+
+
+def match_pattern (text, z, symbols=None):
+    """Whether the formula z (a subgoal, or a premise of one) matches
+    the pattern text, in the notation of parse_formula, where _ is
+    any formula or term (each _ anew) and ?x is a metavariable (the
+    same at each occurrence).  The names in the pattern are those of
+    z (its symbols, functions and predicates; also symbols).
+
+    z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
+    D matches if D matches C and Q1, ..., Qm match distinct premises
+    among P1, ..., Pn (in any order; the others are ignored), with the
+    same values for the metavariables.  A pattern with no → is about
+    C alone.  A pattern that begins with ∀x y. names the bound
+    variables vs of z (all of them, in order) x and y.
+
+    >>> from sympy_matrix_tools import parse_formula
+    >>> z = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)")
+    >>> match_pattern("_ = inv(_)", z), match_pattern("_ = e", z)
+    (True, False)
+    >>> match_pattern("m(?x, ?y) = _ ∧ G(?y) → _", z)
+    True
+    >>> match_pattern("m(?x, ?y) = _ ∧ G(?x) ∧ G(?x) → _", z)
+    False
+    """
+    from .logic_tools import get_syms_prems_concl
+    tree = _parse_pattern(text)
+    names = _pattern_symbols(z)
+    names.update(symbols or {})
+    b = _Builder(names, None, pattern=True)
+    vs, prems, concl = get_syms_prems_concl(z)
+    env = {}
+    if tree[0] == 'forall':
+        if len(tree[1]) != len(vs):
+            return False
+        env = dict(zip(tree[1], vs))
+        tree = tree[2]
+    pnodes, cnode = _imp_parts(tree)
+    pps = [b.build(n, env) for n in pnodes]
+    pc = b.build(cnode, env)
+    ws = set(pc.atoms(Wild)).union(*[p.atoms(Wild) for p in pps])
+    if len(pps) > len(prems):
+        return False
+
+    def go (k, sigma, used):
+        if k == len(pps):
+            return True
+        for j, p in enumerate(prems):
+            if j in used:
+                continue
+            for d in _unifiers(pps[k], p, sigma, ws):
+                if go(k + 1, d, used | {j}):
+                    return True
+        return False
+    for d in _unifiers(pc, concl, {}, ws):
+        if go(0, d, frozenset()):
+            return True
+    return False
+
+
+def term_pattern (text, z, symbols=None):
+    """The term pattern text (e.g. "F(_ + 3)") with the names of the
+    formula z, where _ is any term; a term with Wild's.
+
+    >>> from sympy_matrix_tools import parse_formula
+    >>> z = parse_formula("∀k. F(k + 3) = F(k + 2) + F(k + 1)")
+    >>> term_pattern("F(_ + 3)", z)
+    F(_pat__1_ + 3)
+    """
+    names = _pattern_symbols(z)
+    names.update(symbols or {})
+    return _Builder(names, None, pattern=True).term(text, {})

@@ -5,6 +5,32 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.21.0] - 2026-12-06
+
+Patterns in the logical notation for the subgoal, the subterm and the
+premise to work on, instead of numbers.
+
+### Added
+- `match=` of every tactic of fol (`by_rule`, `by_rewrite`,
+  `by_rewrite_asm`, `by_cas`, `by_induct`, `by_auto`, `by_enum`,
+  `by_focus`, `by_each`): a pattern of the subgoal in the notation of
+  `parse_formula`, with `_` for any formula or term and `?x` for a
+  metavariable, e.g. `match="G(_) → _ = inv(_)"`.  `P1 ∧ P2 → C`
+  matches a subgoal whose conclusion matches `C` and whose premises
+  include distinct ones that match `P1` and `P2`, in any order.
+  `index` counts among the subgoals that match.  It is also the
+  condition `("match", "...")` of `formula_match`.
+- `at=` of `by_rewrite` and `by_rewrite_asm` (and of
+  `logic_tools.rewrite_goal`): a pattern of the subterm to rewrite,
+  e.g. `at="F(k + 2)"` (`nth_rewrite`/`conv` of Lean).
+- `asm=` of `by_rewrite` and `by_rewrite_asm`: rewrite a premise of the
+  subgoal instead of its conclusion (`rw ... at h` of Lean), chosen by
+  number, by pattern (`asm="G(_)"`), as a formula, or in a `Proof` by
+  the name of a fact (`asm="h1"`).
+- `logic_parser.match_pattern` and `logic_parser.term_pattern`.
+- `by_focus` and `by_each` pass the names of the facts of a `Proof` to
+  their tactic.
+
 ## [0.20.0] - 2026-12-06
 
 Subgoals chosen by their form, as in the old `formula_match` of

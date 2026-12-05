@@ -310,13 +310,14 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 |---|---|
 | `by_auto(*rules, ..., index=None)` | search a proof backward with the rules (see above); with `index`, of one subgoal |
 | `by_rule(th)` | one backward step with `th` (`rule` of Isabelle); it may leave subgoals |
-| `by_rewrite(eq, reverse=False, side=None)` | rewrite the conclusion of the first subgoal by an equation theorem; `side` proves its conditions |
+| `by_rewrite(eq, reverse=False, side=None)` | rewrite the conclusion of the first subgoal by an equation theorem; `side` proves its conditions; `at="F(k + 2)"` chooses the subterm, `asm="G(_)"` rewrites a premise |
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `index=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
+| `match="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `index` counts among the matches |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
@@ -385,9 +386,12 @@ proof but the sign that the subgoal is false.
   * The subgoal is chosen by `index`: a number (from 0; a negative
     one counts from the end, as in Python) or a condition on its
     form, such as `("concl", Equality)` for the subgoal whose
-    conclusion is an equation (see "Choosing subgoals" below).  The
-    order of the subgoals is that of SymPy's normal form, so a
-    condition is often steadier than a number.
+    conclusion is an equation.  Every tactic also takes `match=`, a
+    pattern of the subgoal in the logical notation, e.g.
+    `match="G(_) → _ = inv(_)"`; `index` then counts the subgoals
+    that match (see "Choosing subgoals" below).  The order of the
+    subgoals is that of SymPy's normal form, so a pattern is often
+    steadier than a number.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
     backward, like `rule` of Isabelle.
   * `by_rewrite(eq, index=0, reverse=False, num=0, occurrence=None)`
@@ -403,6 +407,18 @@ proof but the sign that the subgoal is false.
     A pattern variable keeps the assumptions of its variable: if `k`
     is `nonnegative=True`, `F(1)` does not match (`?k := -1`), nor
     does a symbol that SymPy does not know to be nonnegative.
+  * `at=` of `by_rewrite` and `by_rewrite_asm` is a pattern of the
+    subterm to rewrite, with `_` for any term, e.g. `at="F(k + 2)"`
+    (like `nth_rewrite` or `conv` of Lean).  It is matched by the
+    same unification as the rewrite, so `at="F(_ + 2)"` matches
+    `F(k + 3)` too; write the term itself to be exact.
+  * `asm=` of `by_rewrite` and `by_rewrite_asm` rewrites a premise of
+    the subgoal instead of its conclusion (`rw ... at h` of Lean): its
+    number, a pattern of it (`asm="G(m(_, _))"`), the formula, or in a
+    `Proof` the name of a fact (`asm="h1"`).  The conditions stay
+    under the original premises.  With `by_rewrite_asm`, the equation
+    is another premise, and `num` counts the equations among the
+    others.
   * `by_rewrite_asm(num=0, index=0, reverse=False, occurrence=None)`
     rewrites the same way by the `num`-th equation among the premises
     of the subgoal.  The premise may be quantified or conditional,
@@ -740,44 +756,92 @@ as before.  (Without it, the rewritten subgoal comes last:
 **Choosing subgoals.**  After `by_rewrite(assoc, reverse=True)`
 without `side=`, the conditions come first and the rewritten subgoal
 last.  Instead of counting, choose a subgoal by its form, in the way
-of `match goal` of Coq's Ltac: an `index` may be
+of `match goal` of Coq's Ltac: every tactic takes `match=`, a pattern
+in the notation of `parse_formula`, where
 
-  * a number (negative from the end);
+  * `_` is any formula or term (each `_` anew), and `?x` is a
+    metavariable, the same at each occurrence;
+  * the names are those of the subgoal (its symbols, functions and
+    predicates; the bound variables as printed, e.g. `a1`);
+  * `P1 ∧ P2 → C` matches a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C`
+    matches `D` and `P1`, `P2` match distinct premises among the `H`s
+    in any order (the others are ignored); `C` alone is about the
+    conclusion; `∀x y. ...` names the bound variables `vs` in order.
+
+`index` is then the n-th of the subgoals that match (from 0, negative
+from the end), and `by_each` and `by_enum` take all of them.
+
+```python
+>>> side = by_auto(clos, e_in, inv_in)
+>>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+...     by_steps(by_rewrite(assoc, reverse=True),
+...              by_rewrite(inv_l, match="m(m(_, _), _) = _"),
+...              by_rewrite(id_l, match="m(e, _) = _"),
+...              by_each(side, match="G(_)")), symbols=SG)
+>>> p2.verify()
+True
+>>> print(p2.explain().splitlines()[1])
+  proof: rewrite_rev(assoc); rewrite(inv_l, match='m(m(_, _), _) = _'); rewrite(id_l, match='m(e, _) = _'); each(auto(clos, e_in, inv_in), match='G(_)')
+>>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
+...     by_steps(by_rewrite(assoc, reverse=True),
+...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
+...                       match="G(?x) → _ = ?x"),
+...              by_each(side)), symbols=SG)
+>>> p3.verify()
+True
+
+```
+
+The proofstate renames the bound variables of the subgoals (`b` may be
+`b3` after a rewrite), so write `_` or `?x` for them rather than their
+names: `"G(?x) → _ = ?x"` above is the subgoal whose conclusion
+has a bound variable on the right that one of its premises says is in
+`G`.
+
+The conditions of the older interface remain, and are combined with
+`match` when both are given: an `index` may be
+
   * a type, which the subgoal contains (`Equality`), a string, the
     name of a symbol in it, or a pattern with `Wild`s, which it
     matches by higher-order unification (`G(inv(?w))` as
     `PredApply(G, inv(w))`);
   * `("concl", c)` or `("prem", c)`: its conclusion, or one of its
     premises, meets `c`; `("not", c)`, `("or", [c1, c2])`,
-    `("sub", c)` (it or an argument meets `c`);
+    `("sub", c)` (it or an argument meets `c`); `("match", "...")`
+    is the pattern of `match=`;
   * a list of conditions, which must all hold, with a number in it
     for the n-th match: `[("concl", Equality), -1]` is the last
     subgoal whose conclusion is an equation.
 
 (`by_induct` takes a list of several subgoals, so give a condition
-there as a tuple or inside the list.)  `by_each` needs no index at
-all.
+there as a tuple or inside the list, or use `match=`.)
+
+**Rewriting where you point.**  `at=` chooses the subterm that a
+rewrite replaces, and `asm=` rewrites a premise instead of the
+conclusion:
 
 ```python
->>> EQ = ("concl", Equality)
->>> side = by_auto(clos, e_in, inv_in)
->>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
-...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_rewrite(inv_l, index=EQ), by_rewrite(id_l, index=EQ),
-...              by_each(side)), symbols=SG)
->>> p2.verify()
-True
->>> print(p2.explain().splitlines()[1])
-  proof: rewrite_rev(assoc); rewrite(inv_l, index=('concl', Equality)); rewrite(id_l, index=('concl', Equality)); each(auto(clos, e_in, inv_in))
->>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
-...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
-...                       EQ),
-...              by_each(side)), symbols=SG)
->>> p3.verify()
-True
+>>> k = Symbol("k", integer=True, nonnegative=True)
+>>> FS = {"F": Function("F"), "k": k}
+>>> F_step = Theorem("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)", axiom=True,
+...                  symbols=FS)
+>>> z = make_proofstate(parse_formula("∀k. F(k + 3) = F(k + 2) + F(k + 1)",
+...                                   symbols=FS))
+>>> print_proofstate(by_rewrite(F_step, at="F(k + 2)")(z), pretty=True)
+prem 0: ∀k. F(k + 3) = F(k) + 2*F(k + 1)
+gl*: ∀k1. F(k1 + 3) = F(k1 + 1) + F(k1 + 2)
+>>> z = make_proofstate(parse_formula("∀x. G(m(e, x)) ∧ G(x) → G(inv(x))",
+...                                   symbols=SG))
+>>> print_proofstate(by_rewrite(id_l, asm="G(m(_, _))")(z), pretty=True)
+prem 0: ∀x. G(x) → G(inv(x))
+prem 1: ∀x1. (G(x1) ∧ G(m(e, x1))) → G(x1)
+gl*: ∀x2. (G(x2) ∧ G(m(e, x2))) → G(inv(x2))
 
 ```
+
+The second subgoal is the condition `G(x)` of `id_l`, under the
+original premises.  Without `at=`, the first rewrite would replace
+`F(k + 3)` (by `?k := k + 1`) and prove the goal at once.
 
 **Finite models.**  The instance of a discharged theorem is printed as
 written: the axioms of the model that remain, then the theorem.  On a

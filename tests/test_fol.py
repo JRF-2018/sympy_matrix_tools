@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.20.0' # Time-stamp: <2026-12-05T15:23:48Z>
+__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -574,3 +574,84 @@ def test_choose_subgoals ():
     p2 = get_syms_prems_concl(z2)[1]
     assert len(p2) == 4 and "m(e, b" in formula_str(p2[-1])
     assert by_focus(by_rewrite(inv_l), 0)(z) is None
+
+
+def test_patterns ():
+    # match= (a subgoal), at= (a subterm) and asm= (a premise) as
+    # patterns in the logical notation.
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, term_pattern
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = _rel_group(S)
+    f = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)",
+                      symbols=S)
+    assert match_pattern("_ = inv(_)", f)
+    assert not match_pattern("_ = e", f)
+    assert match_pattern("G(?x) ∧ m(?x, _) = e → _ = inv(?x)", f)
+    assert not match_pattern("G(?x) ∧ m(_, ?x) = e → _ = inv(?x)", f)
+    # Distinct premises.
+    assert match_pattern("G(_) ∧ G(_) → _", f)
+    assert not match_pattern("G(_) ∧ G(_) ∧ G(_) → _", f)
+    assert match_pattern("∀x y. _ → y = inv(x)", f)
+    assert not match_pattern("a = b", f)
+
+    goal = "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b"
+    side = by_auto(clos, e_in, inv_in)
+    t = Theorem("p", goal, by_steps(
+        by_rewrite(assoc, reverse=True),
+        by_rewrite(inv_l, match="_ → m(_, _) = _"),
+        by_each(side, match="G(_)"),
+        by_rewrite(id_l, match="_ = b"),
+        by_auto(clos, e_in, inv_in, match="G(_)")), symbols=S)
+    assert t.verify()
+    ex = t.explain()
+    assert "rewrite(inv_l, match='_ → m(_, _) = _')" in ex
+    assert "each(auto(clos, e_in, inv_in), match='G(_)')" in ex
+    z = by_rewrite(assoc, reverse=True)(
+        make_proofstate(parse_formula(goal, symbols=S)))
+    assert by_rewrite(inv_l, match="_ = e")(z) is None
+    # The index-th of the subgoals that match.
+    z2 = by_focus(by_auto(clos, e_in, inv_in), match="G(_)", index=1)(z)
+    p2 = [formula_str(x) for x in get_syms_prems_concl(z2)[1]]
+    assert len(p2) == 3 and not any(x.endswith("→ G(b1)") for x in p2)
+    assert any(x.endswith("→ G(a)") for x in p2)
+
+    # at=: the subterm to rewrite.
+    k = Symbol("k", integer=True, nonnegative=True)
+    Fn = Function("F")
+    T = {"F": Fn, "k": k}
+    F_step = Theorem("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)",
+                     axiom=True, symbols=T)
+    z = make_proofstate(parse_formula(
+        "∀k. F(k + 3) = F(k + 2) + F(k + 1)", symbols=T))
+    assert term_pattern("F(k + 2)", z).has(k)
+    z3 = by_rewrite(F_step, at="F(k + 2)")(z)
+    assert "F(k) + 2*F(k + 1)" in formula_str(get_syms_prems_concl(z3)[1][0])
+    assert by_rewrite(F_step, at="F(k + 5)")(z) is None
+    assert not get_syms_prems_concl(by_rewrite(F_step, at="F(k + 3)")(z))[1]
+
+    # asm=: rewrite a premise (rw ... at h).
+    z = make_proofstate(parse_formula("∀x. G(m(e, x)) ∧ G(x) → G(inv(x))",
+                                      symbols=S))
+    z4 = by_rewrite(id_l, asm="G(m(_, _))")(z)
+    p4 = [formula_str(x) for x in get_syms_prems_concl(z4)[1]]
+    assert len(p4) == 2 and "G(x) → G(inv(x))" in p4[0]
+    assert by_rewrite(id_l, asm="H(_)")(z) is None
+    assert by_rewrite(id_l, asm=5)(z) is None
+    fn = Function("f")
+    z = make_proofstate(parse_formula("∀x. f(x) = 2*x ∧ P(f(x) + 1) → Q(x)",
+                                      symbols={"f": fn}))
+    z5 = by_rewrite_asm(asm="P(_)")(z)
+    assert "P(2*x + 1)" in formula_str(get_syms_prems_concl(z5)[1][0])
+    # In a Proof, the name of a fact.
+    id_l0 = Theorem("id_l0", "∀a. m(e, a) = a", axiom=True, symbols=S)
+    pf = Proof("pf", "∀x. G(m(e, x)) ∧ (∀y. G(y) → H(y)) → H(x)", symbols=S)
+    pf.have("h3", "G(x)", by_steps(by_rewrite(id_l0, asm="h1"), by_auto()),
+            using=["h1"])
+    th = pf.show(by_auto(), using=["h2", "h3"])
+    assert th.verify() and "axioms: id_l0" in th.explain()
+    with pytest.raises(ValueError):
+        by_induct(F_step, "k", index=[0, 1], match="_")

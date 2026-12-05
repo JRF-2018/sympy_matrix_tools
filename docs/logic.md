@@ -241,8 +241,8 @@ The steps:
 | `sresolve_implications(ps, th)` | `subgoal_tac` | add the conclusion of `th` as an assumption, with new subgoals for its premises |
 | `remove_trivial_assumptions(ps)` | `assumption` | prove a subgoal by one of its assumptions (also backward through assumptions with premises) |
 | `split_goals(ps)` | `conjI` | split subgoals whose conclusions are `And` or `Equivalent` |
-| `rewrite_goal(ps, eq, index=0, reverse=False, occurrence=None)` | `subst` | rewrite the conclusion of a subgoal by an equation theorem `∀ws. C → l = r`; the conditions `C` become subgoals |
-| `rewrite_goal_by_assumption(ps, index=0, num=0)` | `subst` with a premise | rewrite the conclusion of a subgoal by an equation among its premises |
+| `rewrite_goal(ps, eq, index=0, reverse=False, occurrence=None, at=None, asm=None)` | `subst` | rewrite the conclusion of a subgoal (or its premise `asm`) by an equation theorem `∀ws. C → l = r`; the conditions `C` become subgoals; `at` is a pattern of the subterm |
+| `rewrite_goal_by_assumption(ps, index=0, num=0, at=None, asm=None)` | `subst` with a premise | rewrite the conclusion of a subgoal (or its premise `asm`) by an equation among its premises |
 | `cas_goal(ps, func="doit", index=0)` | `simp` (by SymPy) | apply a computation of SymPy to the terms in the conclusion of a subgoal |
 | `auto(ps, rules)` | `auto` | search a proof by backtracking with the steps above |
 
@@ -250,7 +250,9 @@ Each `*_implications` function has an `iter_*` version that yields all
 the results, and takes `index` (which subgoal) and `num` (which
 result); they may be numbers or conditions such as a type or a
 predicate (see `formula_match`, and "Choosing subgoals" of
-[fol.md](fol.md) for the forms of the conditions).  `print_proofstate(ps, pretty=True)`
+[fol.md](fol.md) for the forms of the conditions, including
+`("match", "G(_) → _ = _")`, a pattern in the logical notation;
+`logic_parser.match_pattern`).  `print_proofstate(ps, pretty=True)`
 and `formula_str` show formulas in the logical notation, and
 `parse_formula` reads that notation back (see [fol.md](fol.md)).
 The tactics of [fol.md](fol.md) (`by_rule`, `by_rewrite`, `by_cas`,

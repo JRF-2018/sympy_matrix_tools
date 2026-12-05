@@ -485,9 +485,14 @@ Limits to tell the user about:
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
     `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
-    subgoal by its form, `index=("concl", Equality)` (or `index=-1`).
-    The subgoals are in SymPy's order, so prefer conditions,
-    `by_each(tactic)` and `by_focus(tactic, index)` to numbers.
+    subgoal by a pattern, `match="m(m(_, _), _) = _"` (or `index=-1`).
+    The subgoals are in SymPy's order, so prefer `match=`,
+    `by_each(tactic, match=...)` and `by_focus(tactic, match=...)` to
+    numbers.  In a pattern, write `_` or `?x` for bound variables:
+    the proofstate renames them (`b` becomes `b3`).
+  * To rewrite one subterm, give `at="F(k + 2)"` (the term itself; `_`
+    unifies with offsets, so `F(_ + 2)` matches `F(k + 3)` too).  To
+    rewrite a premise, give `asm="G(_)"` or, in a `Proof`, `asm="h1"`.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.
   * `MatMul.expand()` leaves scalar coefficients, and `MatPow.expand()`

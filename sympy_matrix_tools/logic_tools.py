@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.20.0' # Time-stamp: <2026-12-05T15:23:48Z>
+__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -297,6 +297,13 @@ def premnum_match (m, z):
     raise ValueError("%s is not a valid relation" % str(rel))
 
 
+def pattern_match (m, z):
+    # m is a pattern in the logical notation, e.g. "G(_) → _ = _"; see
+    # logic_parser.match_pattern.
+    from .logic_parser import match_pattern
+    return match_pattern(m, z)
+
+
 def not_match (m, z):
     return not formula_match(m, z)
 
@@ -312,6 +319,7 @@ _formula_match_table = {
     "concl": concl_match,
     "not": not_match,
     "or": or_match,
+    "match": pattern_match,
     "simple": simple_match
 }
 
@@ -1148,8 +1156,71 @@ def _unproved (conds, side):
     return [c for c in conds if c.has(Wild) or not side(c)]
 
 
+def _at_pred (at, x):
+    # The predicate on subterms of the subgoal x for at: a function,
+    # a term with Wild's, or a term pattern in the notation of
+    # parse_formula (e.g. "F(_ + 3)").
+    if at is None or callable(at) and not isinstance(at, Basic):
+        return at
+    from .logic_parser import term_pattern
+    if isinstance(at, tuple):           # (a pattern, symbols)
+        pat = term_pattern(at[0], x, at[1])
+    elif isinstance(at, str):
+        pat = term_pattern(at, x)
+    else:
+        pat = at
+    ws = pat.atoms(Wild)
+    def pred (u):
+        if u == pat:
+            return True
+        try:
+            return any(set(d) <= ws for d in ho_unify(pat, u))
+        except Exception:
+            return False
+    return pred
+
+
+def _premise_index (asm, xprems):
+    # The number of the premise chosen by asm among xprems: a number
+    # (negative from the end), a formula (up to the names of bound
+    # variables) or a pattern (see logic_parser.match_pattern).
+    if asm is None:
+        return None
+    if isinstance(asm, int):
+        j = asm + len(xprems) if asm < 0 else asm
+        return j if 0 <= j < len(xprems) else None
+    if isinstance(asm, (str, tuple)):     # a pattern (and symbols)
+        from .logic_parser import match_pattern
+        text, syms = asm if isinstance(asm, tuple) else (asm, None)
+        for j, p in enumerate(xprems):
+            if match_pattern(text, p, syms):
+                return j
+        return None
+    f = and_implication_normal_form(asm, free_dummy=False)
+    for j, p in enumerate(xprems):
+        if p == f or any(d == {} for d in ho_unify(p, f)):
+            return j
+    return None
+
+
+def _rewritten_subgoal (lvs, xprems, xil, asm, new, conds, side):
+    # The subgoals that replace ∀lvs. xprems → xil when the premise asm
+    # (or the conclusion if asm is None) becomes new: the rewritten
+    # one, and the conditions under the original premises.
+    if asm is None:
+        main = Implies(And(*xprems), new) if xprems else new
+    else:
+        ps = list(xprems[:asm]) + [new] + list(xprems[asm + 1:])
+        main = Implies(And(*ps), xil)
+    cs = [Implies(And(*xprems), c) for c in conds] if xprems \
+        else list(conds)
+    cs = _unproved([ForAll(Lambda(lvs, c)) if lvs else c for c in cs],
+                   side)
+    return [ForAll(Lambda(lvs, main)) if lvs else main] + cs
+
+
 def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
-                       occurrence=None, side=None):
+                       occurrence=None, side=None, at=None, asm=None):
     """Yield the proofstates where the conclusion of the subgoal of
     the index is rewritten by the equation eq.
 
@@ -1161,6 +1232,13 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     The conditions C1, ... become new subgoals, except those for
     which side (a function from a formula to bool, if given) says
     that they are proved.  With reverse=True, r is rewritten to l.
+
+    at restricts the subterm that is rewritten: a function from the
+    subterm to bool, a term with Wild's, or a term pattern in the
+    notation of parse_formula with _ for any term (e.g. "F(_ + 3)").
+    asm rewrites a premise of the subgoal instead of its conclusion
+    (rw ... at h of Lean): its number, the premise itself, or a
+    pattern (see logic_parser.match_pattern).
 
     The step is an instance of the substitution of equals
     s = t & P(t) -> P(s), with P made by abstracting the occurrences
@@ -1185,11 +1263,18 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
         return
     x = prems[index]
     lvs, xprems, xil = get_syms_prems_concl(x)
+    j = _premise_index(asm, xprems)
+    if asm is not None and j is None:
+        return
+    target = xil if j is None else xprems[j]
+    atp = _at_pred(at, x)
     seen = []
-    for u in _subterms(xil):
+    for u in _subterms(target):
         if u.is_Boolean and not isinstance(u, Equality):
             if not isinstance(l, Boolean):
                 continue
+        if atp is not None and not atp(u):
+            continue
         for d in ho_unify(l, u):
             if not set(d.keys()) <= ws:
                 continue
@@ -1198,19 +1283,15 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
                   for c in conds]
             z = make_dummy(u, "u")
             if occurrence is None:
-                body = xil.xreplace({u: z})
+                body = target.xreplace({u: z})
             else:
-                body = _replace_occurrence(xil, u, z, occurrence)
-                if body == xil:
+                body = _replace_occurrence(target, u, z, occurrence)
+                if body == target:
                     continue
-            if body.xreplace({z: u}) != xil:
+            if body.xreplace({z: u}) != target:
                 continue
-            new = [body.xreplace({z: t})] + cs
-            if xprems:
-                new = [Implies(And(*xprems), y) for y in new]
-            if lvs:
-                new = [ForAll(Lambda(lvs, y)) for y in new]
-            new = new[:1] + _unproved(new[1:], side)
+            new = _rewritten_subgoal(lvs, xprems, xil, j,
+                                     body.xreplace({z: t}), cs, side)
             nprems = prems[0:index] + new + prems[index + 1:]
             rs = Implies(And(*nprems), il) if nprems else il
             if gvs:
@@ -1222,7 +1303,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
 
 
 def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
-                  occurrence=None, side=None):
+                  occurrence=None, side=None, at=None, asm=None):
     """Rewrite the conclusion of a subgoal by an equation; see
     iter_rewrite_goal.  num selects the result.  Return None if eq
     does not match.
@@ -1245,7 +1326,7 @@ def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
     for i, z in enumerate(iter_rewrite_goal(proofstate, eq, index=index,
                                             reverse=reverse,
                                             occurrence=occurrence,
-                                            side=side)):
+                                            side=side, at=at, asm=asm)):
         if i == num:
             return z
     return None
@@ -1272,7 +1353,8 @@ def _is_formula (z):
 
 
 def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
-                                occurrence=None, side=None):
+                                occurrence=None, side=None, at=None,
+                                asm=None):
     """Rewrite the conclusion of the subgoal of the index by its own
     premise l = r, the num-th equation among its premises (from 0),
     e.g. an induction hypothesis.  num may also be the premise itself
@@ -1287,7 +1369,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     variables, the first subterm (in preorder) that is an instance of
     l is rewritten, and the instances of C1, ... become new subgoals
     under the same premises (except those that side proves; see
-    iter_rewrite_goal).
+    iter_rewrite_goal).  at and asm are as in iter_rewrite_goal; the
+    premise asm is rewritten by another premise.
 
     >>> from sympy import Symbol, Function, Lambda, Eq, Implies
     >>> from sympy_matrix_tools import PredApply
@@ -1311,29 +1394,33 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         index += len(prems)     # from the end, as in Python
     if not 0 <= index < len(prems):
         return None
-    lvs, xprems, xil = get_syms_prems_concl(prems[index])
+    x = prems[index]
+    lvs, xprems, xil = get_syms_prems_concl(x)
+    j = _premise_index(asm, xprems)
+    if asm is not None and j is None:
+        return None
+    target = xil if j is None else xprems[j]
+    # The equation is another premise than the target.
+    others = [p for k, p in enumerate(xprems) if k != j]
     if isinstance(num, Boolean):
         f = and_implication_normal_form(num, free_dummy=False)
-        eqs = [_equation_premise(p) for p in xprems
+        eqs = [_equation_premise(p) for p in others
                if p == f or any(d == {} for d in ho_unify(p, f))]
         eqs = [q for q in eqs if q is not None]
         if not eqs:
             return None
         ws, conds, e = eqs[0]
     else:
-        eqs = [q for q in (_equation_premise(p) for p in xprems)
+        eqs = [q for q in (_equation_premise(p) for p in others)
                if q is not None]
         if num >= len(eqs):
             return None
         ws, conds, e = eqs[num]
     l, r = (e.rhs, e.lhs) if reverse else (e.lhs, e.rhs)
+    atp = _at_pred(at, x)
 
     def rebuild (new):
-        if xprems:
-            new = [Implies(And(*xprems), y) for y in new]
-        if lvs:
-            new = [ForAll(Lambda(lvs, y)) for y in new]
-        new = new[:1] + _unproved(new[1:], side)
+        new = _rewritten_subgoal(lvs, xprems, xil, j, new[0], new[1:], side)
         nprems = prems[0:index] + new + prems[index + 1:]
         rs = Implies(And(*nprems), il) if nprems else il
         if gvs:
@@ -1341,11 +1428,14 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         return and_implication_normal_form(rs, free_dummy=False)
 
     if not ws:
+        if atp is not None and not any(atp(u) for u in _subterms(target)
+                                       if u == l):
+            return None
         if occurrence is None:
-            nil = xil.xreplace({l: r})
+            nil = target.xreplace({l: r})
         else:
-            nil = _replace_occurrence(xil, l, r, occurrence)
-        if nil == xil:
+            nil = _replace_occurrence(target, l, r, occurrence)
+        if nil == target:
             return None
         return rebuild([nil] + list(conds))
 
@@ -1362,11 +1452,13 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     l, r = l.subs(d0), r.subs(d0)
     conds = [c.subs(d0) for c in conds]
     pws = set(d0.values())
-    heads = {a.args[0] for a in xil.atoms(Apply)}
-    for u in _subterms(xil):
+    heads = {a.args[0] for a in target.atoms(Apply)}
+    for u in _subterms(target):
         # A term (e.g. a pattern variable) rewrites no formula and no
         # function symbol of an application.
         if _is_formula(u) != _is_formula(l) or u in heads:
+            continue
+        if atp is not None and not atp(u):
             continue
         for d in ho_unify(l, u):
             if not set(d.keys()) <= pws:
@@ -1380,10 +1472,10 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             if t == u:
                 continue
             if occurrence is None:
-                nil = xil.xreplace({u: t})
+                nil = target.xreplace({u: t})
             else:
-                nil = _replace_occurrence(xil, u, t, occurrence)
-            if nil == xil:
+                nil = _replace_occurrence(target, u, t, occurrence)
+            if nil == target:
                 continue
             return rebuild([nil] + cs)
     return None
