@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
+__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
 
 import re
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
@@ -898,7 +898,7 @@ def check_most_trivial (z):
     if z == False:
         return False
     lvs, zprems, zil = get_syms_prems_concl(z)
-    return any([y for y in zprems if y == zil])
+    return any(y == zil for y in zprems)
 
 
 def _remove_trivial_assumptions (x, bounded=None, fw=(), gvs=()):

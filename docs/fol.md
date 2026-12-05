@@ -137,6 +137,13 @@ the tactic `auto` (see [logic.md](logic.md)):
     eliminates (e.g. `∀x. ∃y. L(x, y)`) may also be instantiated with
     a new metavariable, keeping the assumption (`allE` of Isabelle),
     and `B` is then eliminated.
+  * With `safe`, a rule (a `Theorem`) whose conclusion is an `∃` or an
+    `∨`, e.g. `∀e. pos(e) → (∃N. ge(N, 1/e))`, is also used in its
+    elimination form `∀e C. pos(e) ∧ (∀N. ge(N, 1/e) → C) → C`
+    (named `arch.elim` for a rule `arch`, and proved from it by
+    `exE` or `disjE`), so that its conclusion can be used forward
+    (`obtain` of Isabelle).  It is not made for a conclusion whose
+    predicate is a variable of the rule, such as `∃y. P(y)` of `exI`.
   * `depth` limits the length of a proof, and `max_nodes` the number
     of proofstates explored.  A proof search that fails may take time
     until it reaches the limits.

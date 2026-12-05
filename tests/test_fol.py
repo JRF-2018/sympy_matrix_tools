@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
+__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -179,3 +179,40 @@ def test_finite_models ():
     with pytest.raises(ValueError):
         find_countermodel("∀x y z. R(x, y, z) ∨ ¬R(x, y, z)", max_size=3,
                           max_worlds=1000)       # 2**27 worlds of size 3
+
+
+def test_relations ():
+    # A premise equal to the conclusion is found without asking SymPy
+    # for the truth value of a Relational.
+    from sympy import Implies, And
+    from sympy_matrix_tools.logic_tools import check_most_trivial
+    e = Symbol("e")
+    assert check_most_trivial(Implies(And(e > 0, e < 1), e > 0,
+                                      evaluate=False))
+    r1 = Theorem("r1", "∀e. [e > 0] → (∃N. [N*e >= 1])", axiom=True)
+    r2 = Theorem("r2", "∀e N. [N*e >= 1] → big(e)", axiom=True)
+    t = Theorem("t", "∀e. [e > 0] → big(e)", by_auto(r1, r2, safe=SAFE))
+    assert t.verify()
+
+
+def test_obtain ():
+    # A rule whose conclusion is ∃ or ∨ is used forward, in its
+    # elimination form, which is proved from it.
+    r1 = Theorem("r1", "∀x. P(x) → (∃y. R(x, y))", axiom=True)
+    r2 = Theorem("r2", "∀x y. R(x, y) → Q(x)", axiom=True)
+    q = Theorem("q", "∀x. P(x) → Q(x)", by_auto(r1, r2, safe=SAFE))
+    assert q.verify()
+    assert "r1.elim" in q.explain()
+    e = [u for u in q.dependencies() if u.name == "r1.elim"][0]
+    assert str(e) == "theorem r1.elim: ∀x C. (P(x) ∧ (∀y. R(x, y) → C)) → C"
+    assert e.verified
+    r3 = Theorem("r3", "∀x. P(x) → A(x) ∨ B(x)", axiom=True)
+    r4 = Theorem("r4", "∀x. A(x) → Q(x)", axiom=True)
+    r5 = Theorem("r5", "∀x. B(x) → Q(x)", axiom=True)
+    assert Theorem("q2", "∀x. P(x) → Q(x)",
+                   by_auto(r3, r4, r5, safe=SAFE)).verify()
+    # Not without safe, and not for exI (a flex conclusion).
+    with pytest.raises(ValueError):
+        Theorem("q3", "∀x. P(x) → Q(x)", by_auto(r1, r2)).verify()
+    from sympy_matrix_tools.fol import _elim_rule
+    assert _elim_rule(exI, SAFE) is None

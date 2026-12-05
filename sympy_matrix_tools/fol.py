@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.14.0' # Time-stamp: <2026-12-05T01:09:53Z>
+__version__ = '0.15.0' # Time-stamp: <2026-12-05T02:35:59Z>
 
 import itertools
 import re
@@ -43,6 +43,7 @@ from .unif_tools import rename_bound_symbols_uniquely, renamed_symbol
 from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     melt_theorem, auto, and_implication_normal_form, formula_str, \
     get_forall_symbols, get_syms_prems_concl, resolve_implications, \
+    iter_resolve_implications, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean
 from sympy.logic.boolalg import Boolean
@@ -410,21 +411,86 @@ def _tactic (f, desc, uses):
     return f
 
 
+def _elim_rule (th, safe):
+    """The elimination form of a theorem th whose conclusion is an
+    Exists or an Or, e.g. ∀e C. pos(e) ∧ (∀N. ge(N, 1/e) → C) → C of
+    ∀e. pos(e) → (∃N. ge(N, 1/e)) (obtain of Isabelle).  It is a
+    Theorem proved from th and the safe rule (exE or disjE), or None."""
+    if not isinstance(th, Theorem):
+        return None
+    cache = th.__dict__.setdefault('_elim_rules', {})
+    vs, prems, concl = get_syms_prems_concl(th.statement)
+    if isinstance(concl, AppliedPredicate) and concl.function == Exists \
+       and isinstance(concl.arguments[0], Lambda):
+        kind = Exists
+    elif isinstance(concl, Or):
+        kind = Or
+    else:
+        return None
+    # Not for a flex conclusion, e.g. ∃y. P(y) of exI with a variable
+    # P, whose elimination form would apply to every goal.
+    body = [concl.arguments[0].expr] if kind == Exists else concl.args
+    for u in body:
+        h = u.function if isinstance(u, PredApply) else u
+        if h in vs:
+            return None
+    srule = [r for r, k in safe if k == kind and isinstance(r, Theorem)]
+    if not srule:
+        return None
+    srule = srule[0]
+    if (kind, srule.name) in cache:
+        return cache[(kind, srule.name)]
+    names = {a.name for a in th.statement.atoms(Symbol, MatrixSymbol)}
+    c = "C"
+    while c in names:
+        c += "_"
+    C = Symbol(c, boolean=True)
+    if kind == Exists:
+        lam = concl.arguments[0]
+        minors = [ForAll(Lambda(lam.variables, Implies(lam.expr, C)))]
+    else:
+        minors = [Implies(a, C) for a in concl.args]
+    st = ForAll(Lambda(tuple(vs) + (C,),
+                       Implies(And(*(list(prems) + minors)), C)))
+
+    def proof (z):
+        # Resolve the goal C by srule, its major premise by th, and the
+        # other premises by assumption.
+        for z1 in iter_resolve_implications(z, srule.statement):
+            for i in range(len(get_syms_prems_concl(z1)[1])):
+                for z2 in iter_resolve_implications(z1, th.statement,
+                                                    index=i):
+                    r = auto(z2, [], depth=len(minors) + 2)
+                    if r is not None:
+                        return r
+        return None
+    proof = _tactic(proof, "elim(%s, %s)" % (th.name, srule.name),
+                    [th, srule])
+    r = Theorem("%s.elim" % th.name, st, proof)
+    cache[(kind, srule.name)] = r
+    return r
+
+
 def by_auto (*rules, depth=6, max_nodes=2000, safe=()):
     """A proof by the auto tactic with rules (Theorem's or formulas).
 
     A rule whose conclusion is an And or an Equivalent (a definition
     A <-> B) is used as its parts.  safe is a list of (rule,
     elim_index) given to auto.  Use SAFE for the eliminations of
-    Exists and Or in assumptions.  A proof must use only theorems
-    proved before (no circularity).
+    Exists and Or in assumptions.  With safe, a Theorem among rules
+    whose conclusion is an Exists or an Or is also used in its
+    elimination form (see _elim_rule), which is proved from it, so
+    that its conclusion can be used forward (obtain of Isabelle).  A
+    proof must use only theorems proved before (no circularity).
     """
+    elims = [e for e in (_elim_rule(r, safe) for r in rules)
+             if e is not None]
     def proof (z):
-        return auto(z, _rules(rules), depth=depth,
+        return auto(z, _rules(list(rules) + elims), depth=depth,
                     max_nodes=max_nodes,
                     safe=[(_st(r), i) for r, i in safe])
     return _tactic(proof, "auto(%s)" % ", ".join(_name(r) for r in rules),
-                   list(rules) + [r for r, i in safe])
+                   list(rules) + [r for r, i in safe] + elims)
 
 
 def by_rule (th, index=0, num=0):

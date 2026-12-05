@@ -5,6 +5,25 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.15.0] - 2026-12-05
+
+Found while writing a lecture note on the ε-N definition of limits.
+
+### Changed
+- `by_auto` with `safe`: a rule whose conclusion is an `∃` or an `∨`
+  (e.g. `∀e. pos(e) → (∃N. ge(N, 1/e))`) is also used in its
+  elimination form (`∀e C. pos(e) ∧ (∀N. ge(N, 1/e) → C) → C`), a
+  theorem `<name>.elim` proved from the rule and `exE` or `disjE`.
+  So a conclusion of a rule can be used forward (`obtain`), e.g.
+  `∀e. pos(e) → (∃N. ∀n. gt(n, N) → lt(1/n, e))` is proved by
+  `by_auto(arch, key, exI, safe=SAFE)`.
+
+### Fixed
+- `auto` raised `TypeError: cannot determine truth value of
+  Relational` for a statement with a SymPy relation such as
+  `[e > 0]` (`check_most_trivial`).
+
+
 ## [0.14.0] - 2026-12-05
 
 Found while writing a lecture note on predicate logic.
