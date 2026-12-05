@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.23.0' # Time-stamp: <2026-12-05T18:40:03Z>
+__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
 
 import itertools
 import re
@@ -923,11 +923,12 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     the end.
 
     match is a pattern of the subgoal (see "Choosing subgoals" of
-    docs/fol.md).  at locates the places to rewrite by a pattern of
-    the subterm, with _ for any term, e.g. at="F(k + 2)" (or a term
-    with Wild's); each place is rewritten by its own instance of eq,
-    and occurrence chooses among the places: "any" (the default) those
-    where eq applies, "all" all of them, or a number or a list.  asm
+    docs/fol.md).  at is the region to rewrite in, a pattern of the
+    subterms, with _ for any term, e.g. at="F(_)" (or a term with
+    Wild's).  occurrence is "one" (the default): the first instance of
+    the equation, at all its occurrences, or a number or a list of
+    them; "any": every instance, each by its own instance of eq;
+    "all": the same, but all must be rewritten.  asm
     rewrites a premise of the subgoal instead of its conclusion (rw
     ... at h of Lean): its number, a pattern of it (e.g. asm="G(_)"),
     the formula, or in a Proof the name of a fact (e.g. asm="h3").
@@ -1299,6 +1300,34 @@ def by_cas (func="doit", index=0, match=None):
                                                        str(func))
     return _tactic(proof, "cas(%s%s)" % (name, _match_opt(index, match)), [],
                    cond)
+
+
+def by_repeat (tactic, max=100):
+    """The tactic applied again and again while it works (repeat of
+    Lean, + of Isabelle), at most max times; it fails if it does not
+    work once.  It stops when the proofstate comes back to one seen
+    before (e.g. rewriting by a commutativity), which is not an
+    error.  E.g. by_repeat(by_rewrite(id_l)) rewrites the instances
+    of id_l one at a time."""
+    def proof (z):
+        seen = {z}
+        n = 0
+        while n < max:
+            y = tactic(z)
+            if y is None or y in seen:
+                break
+            seen.add(y)
+            z = y
+            n += 1
+        else:
+            _failure[0] = "repeat(%s) did not end in %d steps." % (
+                getattr(tactic, 'desc', '?'), max)
+            return None
+        return z if n else None
+    opt = "" if max == 100 else ", max=%d" % max
+    return _forward(_tactic(proof, "repeat(%s%s)" % (
+        getattr(tactic, 'desc', '?'), opt), getattr(tactic, 'uses', ())),
+        tactic)
 
 
 def by_steps (*tactics):

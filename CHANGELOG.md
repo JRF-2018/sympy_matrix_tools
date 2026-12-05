@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.24.0] - 2026-12-06
+
+### Changed
+- `at=` is the region of a rewrite (`rewrite [in F _]` of SSReflect):
+  the subterms that match the pattern, inside which (them included)
+  the rewrite is done.  `at="F(_)"` rewrites `m(a, b)` inside
+  `F(m(a, b))` only.  In 0.23.0, the pattern was the place itself.
+- `occurrence` says what is rewritten, with or without `at=`: `"one"`
+  (the default) the first instance and all its occurrences (`rw` of
+  Lean, as before without `at=`); a number or a list those
+  occurrences of the first instance (`rewrite at n` of Coq); `"any"`
+  every instance, each by its own instance of the equation, from the
+  inside out; `"all"` the same, but everything must be rewritten.
+
+### Added
+- `by_repeat(tactic, max=100)`: a tactic applied while it works
+  (`repeat` of Lean); it stops at a proofstate seen before.
+
 ## [0.23.0] - 2026-12-06
 
 ### Changed

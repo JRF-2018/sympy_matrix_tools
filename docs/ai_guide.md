@@ -494,12 +494,13 @@ Limits to tell the user about:
     each occurrence.  `match="_ = _"` is a conclusion that *is* an
     equation; `match="…(_ = _)"` one that *contains* one, and `…()`
     nests: `…(G(…(inv(_))))`.
-  * To rewrite at chosen places, give `at="F(k + 2)"`: the pattern
-    finds the places and each is rewritten where the equation applies
-    (`occurrence="all"` to require every place, or a number or a list
-    to choose).  Write the term itself; `_` unifies with offsets, so
-    `F(_ + 2)` finds `F(k + 3)` too.  A place under a `∀` with its
-    bound variable is not rewritten.  To rewrite a premise, give
+  * A rewrite takes the first instance of the equation and all its
+    occurrences (`rw` of Lean).  To rewrite inside a region only,
+    give `at="F(_)"`; for every instance, `occurrence="any"` or
+    `by_repeat(by_rewrite(eq))`; for some occurrences, a number or a
+    list.  Write `at="F(k + 2)"` for the term itself; `_` unifies
+    with offsets, so `F(_ + 2)` finds `F(k + 3)` too.  A subterm
+    under a `∀` with its bound variable is not rewritten.  To rewrite a premise, give
     `asm="G(_)"` or, in a `Proof`, `asm="h1"`.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.

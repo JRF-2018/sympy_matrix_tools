@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.23.0' # Time-stamp: <2026-12-05T18:40:03Z>
+__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
 ## Language: Japanese/UTF-8
 
 from setuptools import setup, find_packages

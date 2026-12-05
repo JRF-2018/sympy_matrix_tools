@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.23.0' # Time-stamp: <2026-12-05T18:40:03Z>
+__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -750,62 +750,63 @@ def test_pattern_somewhere ():
 
 
 def test_rewrite_at_places ():
-    # at= points at places; occurrence is "any" (default), "all", a
-    # number or a list; a failure says why.
+    # at= is a region; occurrence is "one" (default: the first
+    # instance, all its occurrences), a number or a list (occurrences
+    # of the first instance), "any" (every instance) or "all".
     from sympy import Function
     from sympy_matrix_tools import parse_formula, make_proofstate, \
         get_syms_prems_concl, formula_str
-    from sympy_matrix_tools import fol as folmod
+    m, Fn, inv = Function("m"), Function("F"), Function("inv")
+    S = {"m": m, "F": Fn, "inv": inv, "e": Symbol("e")}
+    def res (eq, z, **kw):
+        y = by_rewrite(eq, **kw)(z)
+        return None if y is None else \
+            formula_str(get_syms_prems_concl(y)[1][0])
+    mab = Theorem("mab", "m(a, b) = c", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula("P(F(m(a, b)), m(a, b))", symbols=S))
+    assert res(mab, z, at="F(_)") == "P(F(c), m(a, b))"
+    assert res(mab, z) == "P(F(c), c)"
+    assert res(mab, z, occurrence=1) == "P(F(m(a, b)), c)"
+    assert res(mab, z, occurrence=2) is None
+    mxy = Theorem("mxy", "∀x y. m(x, y) = n(x)", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula("P(F(m(a, b), m(c, d)), m(a, b))",
+                                      symbols=S))
+    assert res(mxy, z, at="F(_, _)") == "P(F(n(a), m(c, d)), m(a, b))"
+    assert res(mxy, z, at="F(_, _)", occurrence="any") == \
+        "P(F(n(a), n(c)), m(a, b))"
+    assert res(mxy, z, occurrence="any") == "P(F(n(a), n(c)), n(a))"
+    assert res(mxy, z, at="H(_)") is None
+    # Nested instances, from the inside out; by_repeat.
+    id_l = Theorem("id_l0", "∀a. m(e, a) = a", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula("P(m(e, m(e, x)), m(e, inv(x)))",
+                                      symbols=S))
+    assert res(id_l, z) == "P(m(e, x), m(e, inv(x)))"
+    assert res(id_l, z, occurrence="any") == "P(x, inv(x))"
+    assert res(id_l, z, at="m(_, …(inv(_)))") == "P(m(e, m(e, x)), inv(x))"
+    y = by_repeat(by_rewrite(id_l))(z)
+    assert formula_str(get_syms_prems_concl(y)[1][0]) == "P(x, inv(x))"
+    assert by_repeat(by_rewrite(mab))(z) is None
+    cm = Theorem("cm", "∀x y. m(x, y) = m(y, x)", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula("P(m(a, b))", symbols=S))
+    y = by_repeat(by_rewrite(cm))(z)            # stops at a cycle
+    assert formula_str(get_syms_prems_concl(y)[1][0]) == "P(m(b, a))"
+    # Offsets: the region F(k + 2) is itself the instance.
     k = Symbol("k", integer=True, nonnegative=True)
-    Fn = Function("F")
     T = {"F": Fn, "k": k}
     F_step = Theorem("F_step", "∀k. F(k + 2) = F(k + 1) + F(k)",
                      axiom=True, symbols=T)
     z = make_proofstate(parse_formula(
         "∀k. F(k + 3) = F(k + 2) + F(k + 5)", symbols=T))
-    def res (**kw):
-        y = by_rewrite(F_step, **kw)(z)
-        return None if y is None else \
-            formula_str(get_syms_prems_concl(y)[1][0])
-    assert res(at="F(k + 2)") == "∀k. F(k + 3) = F(k) + F(k + 1) + F(k + 5)"
-    every = "∀k. F(k + 1) + F(k + 2) = F(k) + F(k + 1) + F(k + 3) + F(k + 4)"
-    assert res(at="F(_ + 2)") == every
-    assert res(at="F(_ + 2)", occurrence="all") == every
-    assert res(at="F(_ + 2)", occurrence=-1) == \
-        "∀k. F(k + 3) = F(k + 2) + F(k + 3) + F(k + 4)"
-    assert res(at="F(_ + 2)", occurrence=[0, 2]) == \
-        "∀k. F(k + 1) + F(k + 2) = F(k + 2) + F(k + 3) + F(k + 4)"
-    assert res(at="F(_ + 2)", occurrence=5) is None
-    assert res(at="F(k + 7)") is None
-    # A place where the equation does not apply: skipped by "any".
-    z = make_proofstate(parse_formula(
-        "∀k. F(k + 3) = F(k + 2) + F(k + 1)", symbols=T))
-    y = by_rewrite(F_step, at="F(_ + 2)")(z)
-    assert "F(k) + 2*F(k + 1)" in formula_str(get_syms_prems_concl(y)[1][0])
-    assert by_rewrite(F_step, at="F(_ + 2)", occurrence="all")(z) is None
-    # Nested places, from the inside out; only the places chosen.
-    m, inv = Function("m"), Function("inv")
-    S = {"m": m, "inv": inv, "e": Symbol("e")}
-    id_l = Theorem("id_l0", "∀a. m(e, a) = a", axiom=True, symbols=S)
-    z = make_proofstate(parse_formula("∀x. P(m(e, m(e, x)), m(e, inv(x)))",
-                                      symbols=S))
-    def res2 (**kw):
-        return formula_str(get_syms_prems_concl(
-            by_rewrite(id_l, **kw)(z))[1][0])
-    assert res2(at="m(_, _)") == "∀x. P(x, inv(x))"
-    assert res2(at="m(_, …(inv(_)))") == "∀x. P(m(e, m(e, x)), inv(x))"
-    assert res2(at="m(_, _)", occurrence=1) == \
-        "∀x. P(m(e, x), m(e, inv(x)))"
-    # Without at=, occurrence among the occurrences of one subterm.
-    z = make_proofstate(parse_formula("∀x. P(m(e, x), m(e, x), m(e, x))",
-                                      symbols=S))
-    assert res2(occurrence=[0, 2]) == "∀x. P(x, m(e, x), x)"
-    # Under a binder: the place with the bound variable is skipped
-    # ("any"), or the step fails ("all", or pointed at), with a reason.
+    assert res(F_step, z, at="F(k + 2)") == \
+        "∀k. F(k + 3) = F(k) + F(k + 1) + F(k + 5)"
+    assert res(F_step, z, at="F(_ + 2)", occurrence="any") == \
+        "∀k. F(k + 1) + F(k + 2) = F(k) + F(k + 1) + F(k + 3) + F(k + 4)"
+    # Under a binder: the subterm with the bound variable is not
+    # rewritten; "all" fails, with a reason in verify().
     z = make_proofstate(parse_formula(
         "∀x. (∀c. Q(m(e, c), m(e, x))) → R(x)", symbols=S))
-    assert res2(asm=0, at="m(e, _)") == "∀x. (∀c. Q(m(e, c), x)) → R(x)"
-    assert by_rewrite(id_l, asm=0, at="m(e, _)", occurrence="all")(z) is None
+    assert res(id_l, z, asm=0) == "∀x. (∀c. Q(m(e, c), x)) → R(x)"
+    assert res(id_l, z, asm=0, occurrence="all") is None
     th = Theorem("bad", "∀x. (∀c. Q(m(e, c), m(e, x))) → R(x)",
                  by_steps(by_rewrite(id_l, asm=0, at="m(e, c)"), by_auto()),
                  symbols=S)
@@ -813,3 +814,4 @@ def test_rewrite_at_places ():
         th.verify()
     assert "occurrence='all'" in by_rewrite(id_l, at="m(_, _)",
                                             occurrence="all").desc
+    assert by_repeat(by_rewrite(id_l)).desc == "repeat(rewrite(id_l0))"
