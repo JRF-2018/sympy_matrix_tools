@@ -494,9 +494,13 @@ Limits to tell the user about:
     each occurrence.  `match="_ = _"` is a conclusion that *is* an
     equation; `match="…(_ = _)"` one that *contains* one, and `…()`
     nests: `…(G(…(inv(_))))`.
-  * To rewrite one subterm, give `at="F(k + 2)"` (the term itself; `_`
-    unifies with offsets, so `F(_ + 2)` matches `F(k + 3)` too).  To
-    rewrite a premise, give `asm="G(_)"` or, in a `Proof`, `asm="h1"`.
+  * To rewrite at chosen places, give `at="F(k + 2)"`: the pattern
+    finds the places and each is rewritten where the equation applies
+    (`occurrence="all"` to require every place, or a number or a list
+    to choose).  Write the term itself; `_` unifies with offsets, so
+    `F(_ + 2)` finds `F(k + 3)` too.  A place under a `∀` with its
+    bound variable is not rewritten.  To rewrite a premise, give
+    `asm="G(_)"` or, in a `Proof`, `asm="h1"`.
   * Write `.diff(t).diff(t)` instead of `.diff(t, 2)`, and `X*X`
     instead of `X**2`, for matrix expressions.
   * `MatMul.expand()` leaves scalar coefficients, and `MatPow.expand()`

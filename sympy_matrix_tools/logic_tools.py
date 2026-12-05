@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
+__version__ = '0.23.0' # Time-stamp: <2026-12-05T18:40:03Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -1156,6 +1156,134 @@ def _unproved (conds, side):
     return [c for c in conds if c.has(Wild) or not side(c)]
 
 
+# Why the last rewrite with at= failed (fol adds it to the message of
+# Theorem.verify).
+_rewrite_failure = [None]
+
+
+def _occurrences (occurrence, n):
+    # The numbers (from 0) of the places chosen by occurrence among n,
+    # and whether all of them must be rewritten: None or "any" is all
+    # of them where it works, "all" all of them, a number or a list
+    # those (negative from the end), which must all work.
+    if occurrence is None or occurrence == "any":
+        return list(range(n)), False
+    if occurrence == "all":
+        return list(range(n)), True
+    ks = occurrence if isinstance(occurrence, (list, tuple)) \
+        else [occurrence]
+    r = []
+    for k in ks:
+        if not isinstance(k, int):
+            raise ValueError("occurrence: %r" % (occurrence,))
+        k2 = k + n if k < 0 else k
+        if not 0 <= k2 < n:
+            return None, True
+        r.append(k2)
+    return sorted(set(r)), True
+
+
+def _places (pred, t, bound=frozenset(), path=()):
+    # The places (paths) of the subterms of t that pred accepts, in
+    # preorder; also under binders.
+    if pred(t):
+        yield path
+    if t.is_Atom:
+        return
+    if isinstance(t, Lambda):
+        yield from _places(pred, t.expr, bound | set(t.variables),
+                           path + (1,))
+        return
+    for i, a in enumerate(t.args):
+        yield from _places(pred, a, bound, path + (i,))
+
+
+def _rewrite_places (target, paths, rewrite):
+    # Rewrite the subterms of target at paths (from the inside out:
+    # an outer place sees its inner places rewritten) by rewrite(u,
+    # bound), which returns (term, conditions) or a reason of failure.
+    # Return (new target, conditions, failures).
+    paths = set(paths)
+    conds, fails = [], []
+    def rec (t, path, bound):
+        node = t
+        if not t.is_Atom:
+            if isinstance(t, Lambda):
+                e = rec(t.expr, path + (1,), bound | set(t.variables))
+                if e is not t.expr:
+                    node = Lambda(t.signature, e)
+            else:
+                args = [rec(a, path + (i,), bound)
+                        for i, a in enumerate(t.args)]
+                if any(a is not b for a, b in zip(args, t.args)):
+                    node = construct_term(t.func, *args)
+        if path in paths:
+            r = rewrite(node, bound)
+            if isinstance(r, str):
+                fails.append(r)
+            else:
+                node, cs = r
+                conds.extend(cs)
+        return node
+    return rec(target, (), frozenset()), conds, fails
+
+
+def _at_rewrite (target, at, x, occurrence, l, r, conds, ws, lift):
+    # The rewrite of target at the places that the pattern at (see
+    # _at_pred) locates: (new target, conditions) or None, with the
+    # reason in _rewrite_failure.
+    pred = _at_pred(at, x)
+    places = list(_places(pred, target))
+    if not places:
+        _rewrite_failure[0] = "at=%r matches no place." % (at,)
+        return None
+    ks, strict = _occurrences(occurrence, len(places))
+    if ks is None:
+        _rewrite_failure[0] = "at=%r: no place %r (there are %d)." % (
+            at, occurrence, len(places))
+        return None
+    def rewrite (u, bound):
+        if u.free_symbols & bound:
+            return "%s contains %s, bound inside (eliminate the ∀ " \
+                "first)" % (_term_str(u), ", ".join(
+                    sorted(str(v) for v in u.free_symbols & bound)))
+        try:
+            for d in ho_unify(l, u):
+                if not set(d.keys()) <= ws:
+                    continue
+                try:
+                    t = lift(r.xreplace(d))
+                    cs = [lift(c.xreplace(d)) for c in conds]
+                except _SUBST_ERRORS:
+                    continue
+                if t != u:
+                    return t, cs
+        except Exception:
+            pass
+        return "the equation does not match %s" % _term_str(u)
+    new, cs, fails = _rewrite_places(target, [places[k] for k in ks],
+                                     rewrite)
+    if (strict and fails) or new == target:
+        _rewrite_failure[0] = "at=%r: %s." % (
+            at, "; ".join(fails) if fails else "nothing changes")
+        return None
+    return new, cs
+
+
+def _replace_occurrences (z, u, new, occurrence):
+    # Replace the occurrences of u in z chosen by occurrence (a
+    # number, a list, "all", "any" or None for all of them).
+    if occurrence is None or occurrence in ("all", "any"):
+        return z.xreplace({u: new})
+    n = len([v for v in _subterms(z) if v == u])
+    ks, _ = _occurrences(occurrence, n)
+    if ks is None:
+        return z
+    for k in sorted(ks, reverse=True):
+        z = _replace_occurrence(z, u, new, k)
+    return z
+
+
 def _at_pred (at, x):
     # The predicate on subterms of the subgoal x for at: a function,
     # a term with Wild's, or a term pattern in the notation of
@@ -1232,9 +1360,16 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     which side (a function from a formula to bool, if given) says
     that they are proved.  With reverse=True, r is rewritten to l.
 
-    at restricts the subterm that is rewritten: a function from the
-    subterm to bool, a term with Wild's, or a term pattern in the
-    notation of parse_formula with _ for any term (e.g. "F(_ + 3)").
+    at locates the places to rewrite: a term pattern in the notation
+    of parse_formula with _ for any term (e.g. "F(k + 2)"), a term
+    with Wild's, or a function from the subterm to bool.  Each place
+    is rewritten by its own instance of eq, from the inside out; then
+    occurrence chooses among the places: "any" (or None) those where
+    eq applies (at least one), "all" all of them, a number or a list
+    those (which must all work).  A place with a variable bound inside
+    the formula is not rewritten (eliminate the ∀ first).  Without
+    at, occurrence chooses among the occurrences of the first subterm
+    that matches (a number, a list, or all of them).
     asm rewrites a premise of the subgoal instead of its conclusion
     (rw ... at h of Lean): its number, the premise itself, or a
     pattern (see logic_parser.match_pattern).
@@ -1266,14 +1401,23 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     if asm is not None and j is None:
         return
     target = xil if j is None else xprems[j]
-    atp = _at_pred(at, x)
+    if at is not None:
+        r_ = _at_rewrite(target, at, x, occurrence, l, r, conds, ws,
+                         lambda e: lift_wild(e, gvs + lvs, exclude=fw))
+        if r_ is None:
+            return
+        new = _rewritten_subgoal(lvs, xprems, xil, j, r_[0], r_[1], side)
+        nprems = prems[0:index] + new + prems[index + 1:]
+        rs = Implies(And(*nprems), il) if nprems else il
+        if gvs:
+            rs = ForAll(Lambda(gvs, rs))
+        yield and_implication_normal_form(rs, free_dummy=False)
+        return
     seen = []
     for u in _subterms(target):
         if u.is_Boolean and not isinstance(u, Equality):
             if not isinstance(l, Boolean):
                 continue
-        if atp is not None and not atp(u):
-            continue
         for d in ho_unify(l, u):
             if not set(d.keys()) <= ws:
                 continue
@@ -1281,12 +1425,9 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
             cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
                   for c in conds]
             z = make_dummy(u, "u")
-            if occurrence is None:
-                body = target.xreplace({u: z})
-            else:
-                body = _replace_occurrence(target, u, z, occurrence)
-                if body == target:
-                    continue
+            body = _replace_occurrences(target, u, z, occurrence)
+            if body == target:
+                continue
             if body.xreplace({z: u}) != target:
                 continue
             new = _rewritten_subgoal(lvs, xprems, xil, j,
@@ -1416,7 +1557,6 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             return None
         ws, conds, e = eqs[num]
     l, r = (e.rhs, e.lhs) if reverse else (e.lhs, e.rhs)
-    atp = _at_pred(at, x)
 
     def rebuild (new):
         new = _rewritten_subgoal(lvs, xprems, xil, j, new[0], new[1:], side)
@@ -1426,20 +1566,18 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             rs = ForAll(Lambda(gvs, rs))
         return and_implication_normal_form(rs, free_dummy=False)
 
+    fw = set(proofstate.atoms(Wild))
     if not ws:
-        if atp is not None and not any(atp(u) for u in _subterms(target)
-                                       if u == l):
-            return None
-        if occurrence is None:
-            nil = target.xreplace({l: r})
-        else:
-            nil = _replace_occurrence(target, l, r, occurrence)
+        if at is not None:
+            r_ = _at_rewrite(target, at, x, occurrence, l, r, conds, set(),
+                             lambda e: e)
+            return None if r_ is None else rebuild([r_[0]] + r_[1])
+        nil = _replace_occurrences(target, l, r, occurrence)
         if nil == target:
             return None
         return rebuild([nil] + list(conds))
 
     # ws become pattern variables, with names new in the proofstate.
-    fw = set(proofstate.atoms(Wild))
     names = set(str(w.name) for w in fw)
     d0 = {}
     for w in ws:
@@ -1451,13 +1589,15 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     l, r = l.subs(d0), r.subs(d0)
     conds = [c.subs(d0) for c in conds]
     pws = set(d0.values())
+    if at is not None:
+        r_ = _at_rewrite(target, at, x, occurrence, l, r, conds, pws,
+                         lambda e: lift_wild(e, gvs + lvs, exclude=fw))
+        return None if r_ is None else rebuild([r_[0]] + r_[1])
     heads = {a.args[0] for a in target.atoms(Apply)}
     for u in _subterms(target):
         # A term (e.g. a pattern variable) rewrites no formula and no
         # function symbol of an application.
         if _is_formula(u) != _is_formula(l) or u in heads:
-            continue
-        if atp is not None and not atp(u):
             continue
         for d in ho_unify(l, u):
             if not set(d.keys()) <= pws:
@@ -1470,10 +1610,7 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
                 continue
             if t == u:
                 continue
-            if occurrence is None:
-                nil = target.xreplace({u: t})
-            else:
-                nil = _replace_occurrence(target, u, t, occurrence)
+            nil = _replace_occurrences(target, u, t, occurrence)
             if nil == target:
                 continue
             return rebuild([nil] + cs)

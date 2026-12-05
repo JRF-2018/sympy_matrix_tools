@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.21.0' # Time-stamp: <2026-12-05T16:42:14Z>
+__version__ = '0.23.0' # Time-stamp: <2026-12-05T18:40:03Z>
 
 import itertools
 import re
@@ -912,9 +912,9 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
                 side=None, match=None, at=None, asm=None, symbols=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by the equation theorem eq (see logic_tools.rewrite_goal).  All
-    occurrences of the matched subterm are rewritten, or only the one
-    of the number occurrence (from 0).  It may leave subgoals, so use
-    it in by_steps.
+    occurrences of the first subterm that matches are rewritten, or
+    those chosen by occurrence (a number from 0, or a list).  It may
+    leave subgoals, so use it in by_steps.
 
     The conditions of a conditional eq (∀ws. C → l = r) become
     subgoals before the rewritten one.  side is a tactic (e.g.
@@ -923,8 +923,11 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     the end.
 
     match is a pattern of the subgoal (see "Choosing subgoals" of
-    docs/fol.md).  at is a pattern of the subterm to rewrite, with _
-    for any term, e.g. at="F(_ + 3)" (or a term with Wild's).  asm
+    docs/fol.md).  at locates the places to rewrite by a pattern of
+    the subterm, with _ for any term, e.g. at="F(k + 2)" (or a term
+    with Wild's); each place is rewritten by its own instance of eq,
+    and occurrence chooses among the places: "any" (the default) those
+    where eq applies, "all" all of them, or a number or a list.  asm
     rewrites a premise of the subgoal instead of its conclusion (rw
     ... at h of Lean): its number, a pattern of it (e.g. asm="G(_)"),
     the formula, or in a Proof the name of a fact (e.g. asm="h3").
@@ -939,11 +942,11 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
         i = _pick(z, cond)
         if i is None:
             return None
-        return rewrite_goal(z, _st(eq), index=i, reverse=reverse,
-                            num=num, occurrence=occurrence,
-                            side=_side(side), at=_at(at, symbols),
-                            asm=_asm(cell[0], symbols))
-    opt = "" if occurrence is None else ", occurrence=%d" % occurrence
+        return _why(rewrite_goal(z, _st(eq), index=i, reverse=reverse,
+                                 num=num, occurrence=occurrence,
+                                 side=_side(side), at=_at(at, symbols),
+                                 asm=_asm(cell[0], symbols)), at)
+    opt = _occ_opt(occurrence)
     opt += _match_opt(index, match) + _asm_opt(at, asm)
     t = _tactic(proof, "rewrite%s(%s%s%s)" % (
         "_rev" if reverse else "", _name(eq), opt, _side_desc(side)),
@@ -981,19 +984,36 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
         i = _pick(z, cond)
         if i is None:
             return None
-        return rewrite_goal_by_assumption(z, index=i, num=n,
-                                          reverse=reverse,
-                                          occurrence=occurrence,
-                                          side=_side(side),
-                                          at=_at(at, symbols),
-                                          asm=_asm(cell[1], symbols))
+        return _why(rewrite_goal_by_assumption(z, index=i, num=n,
+                                               reverse=reverse,
+                                               occurrence=occurrence,
+                                               side=_side(side),
+                                               at=_at(at, symbols),
+                                               asm=_asm(cell[1], symbols)),
+                    at)
     arg = num if isinstance(num, (int, str)) else formula_str(num)
-    t = _tactic(proof, "rewrite%s_asm(%s%s%s%s)" % (
-        "_rev" if reverse else "", arg, _match_opt(index, match),
+    t = _tactic(proof, "rewrite%s_asm(%s%s%s%s%s)" % (
+        "_rev" if reverse else "", arg, _occ_opt(occurrence),
+        _match_opt(index, match),
         _asm_opt(at, asm), _side_desc(side)),
         list(getattr(side, 'uses', ())), cond)
     t.resolve = resolve
     return t
+
+
+def _occ_opt (occurrence):
+    if occurrence is None:
+        return ""
+    return ", occurrence=%r" % (occurrence,)
+
+
+def _why (y, at):
+    # The reason why a rewrite with at= failed, for Theorem.verify.
+    from . import logic_tools
+    if y is None and at is not None and logic_tools._rewrite_failure[0]:
+        _failure[0] = logic_tools._rewrite_failure[0]
+    logic_tools._rewrite_failure[0] = None
+    return y
 
 
 def _at (at, symbols):

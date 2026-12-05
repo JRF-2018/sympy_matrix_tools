@@ -5,6 +5,28 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.23.0] - 2026-12-06
+
+### Changed
+- `at=` of `by_rewrite` and `by_rewrite_asm` (and of
+  `logic_tools.rewrite_goal`) points at places instead of filtering
+  the candidates of the rewrite: the pattern alone finds the places
+  (also under binders), and each place is rewritten by its own
+  instance of the equation, from the inside out.  Before, a place
+  where the equation did not apply was passed over silently for
+  another one.
+- `occurrence` takes `"any"`, `"all"` or a list as well as a number.
+  With `at=`, it chooses among the places: `"any"` (the default) the
+  places where the equation applies, at least one; `"all"` all of
+  them; a number or a list those, which must all work.  Without
+  `at=`, it chooses among the occurrences of the first subterm that
+  matches, as before.
+
+### Added
+- A rewrite with `at=` that fails says why in `Theorem.verify()`: no
+  place, the equation does not match, or a place contains a variable
+  bound inside the formula (eliminate the `∀` first).
+
 ## [0.22.0] - 2026-12-06
 
 ### Added

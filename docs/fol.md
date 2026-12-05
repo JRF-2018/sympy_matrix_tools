@@ -310,7 +310,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 |---|---|
 | `by_auto(*rules, ..., index=None)` | search a proof backward with the rules (see above); with `index`, of one subgoal |
 | `by_rule(th)` | one backward step with `th` (`rule` of Isabelle); it may leave subgoals |
-| `by_rewrite(eq, reverse=False, side=None)` | rewrite the conclusion of the first subgoal by an equation theorem; `side` proves its conditions; `at="F(k + 2)"` chooses the subterm, `asm="G(_)"` rewrites a premise |
+| `by_rewrite(eq, reverse=False, side=None)` | rewrite the conclusion of the first subgoal by an equation theorem; `side` proves its conditions; `at="F(k + 2)"` points at the places, `asm="G(_)"` rewrites a premise |
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
@@ -407,11 +407,19 @@ proof but the sign that the subgoal is false.
     A pattern variable keeps the assumptions of its variable: if `k`
     is `nonnegative=True`, `F(1)` does not match (`?k := -1`), nor
     does a symbol that SymPy does not know to be nonnegative.
-  * `at=` of `by_rewrite` and `by_rewrite_asm` is a pattern of the
-    subterm to rewrite, with `_` for any term, e.g. `at="F(k + 2)"`
-    (like `nth_rewrite` or `conv` of Lean).  It is matched by the
-    same unification as the rewrite, so `at="F(_ + 2)"` matches
-    `F(k + 3)` too; write the term itself to be exact.
+  * `at=` of `by_rewrite` and `by_rewrite_asm` points at the places to
+    rewrite by a pattern of the subterm, with `_` for any term, e.g.
+    `at="F(k + 2)"` (like `nth_rewrite` or `conv` of Lean).  The
+    pattern alone finds the places; then each place is rewritten by
+    its own instance of the equation, from the inside out.
+    `occurrence` chooses among the places: `"any"` (the default) the
+    places where the equation applies (at least one), `"all"` all of
+    them, or a number or a list of numbers (negative from the end),
+    which must all work.  A failure says why in `verify()`.  The
+    pattern is matched by the same unification as the rewrite, so
+    `at="F(_ + 2)"` finds `F(k + 3)` too; write the term itself to be
+    exact.  Without `at=`, `occurrence` chooses among the occurrences
+    of the first subterm that matches.
   * `asm=` of `by_rewrite` and `by_rewrite_asm` rewrites a premise of
     the subgoal instead of its conclusion (`rw ... at h` of Lean): its
     number, a pattern of it (`asm="G(m(_, _))"`), the formula, or in a
@@ -827,8 +835,7 @@ The premises of a pattern are among the premises of the subgoal.
 `_` may stand for the bound variable; but a metavariable `?x` may not,
 as it would leave its scope (the second `G(?x)` is outside `∀c.`).
 `at=` takes `…()` in its pattern (`at="m(_, …(inv(_)))"` is a subterm
-`m(…, …)` whose second argument contains `inv(…)`), but a rewrite
-does not go under a binder: eliminate the `∀` first.
+`m(…, …)` whose second argument contains `inv(…)`).
 
 The conditions of the older interface remain, and are combined with
 `match` when both are given: an `index` may be
@@ -848,7 +855,7 @@ The conditions of the older interface remain, and are combined with
 (`by_induct` takes a list of several subgoals, so give a condition
 there as a tuple or inside the list, or use `match=`.)
 
-**Rewriting where you point.**  `at=` chooses the subterm that a
+**Rewriting where you point.**  `at=` points at the places that a
 rewrite replaces, and `asm=` rewrites a premise instead of the
 conclusion:
 
@@ -862,6 +869,9 @@ conclusion:
 >>> print_proofstate(by_rewrite(F_step, at="F(k + 2)")(z), pretty=True)
 prem 0: ∀k. F(k + 3) = F(k) + 2*F(k + 1)
 gl*: ∀k1. F(k1 + 3) = F(k1 + 1) + F(k1 + 2)
+>>> z2 = by_rewrite(F_step, at="F(_ + 2)")(z)
+>>> print(formula_str(get_syms_prems_concl(z2)[1][0]))
+∀k. F(k + 1) + F(k + 2) = F(k) + 2*F(k + 1)
 >>> z = make_proofstate(parse_formula("∀x. G(m(e, x)) ∧ G(x) → G(inv(x))",
 ...                                   symbols=SG))
 >>> print_proofstate(by_rewrite(id_l, asm="G(m(_, _))")(z), pretty=True)
@@ -871,9 +881,21 @@ gl*: ∀x2. (G(x2) ∧ G(m(e, x2))) → G(inv(x2))
 
 ```
 
-The second subgoal is the condition `G(x)` of `id_l`, under the
-original premises.  Without `at=`, the first rewrite would replace
-`F(k + 3)` (by `?k := k + 1`) and prove the goal at once.
+`F(_ + 2)` finds the places `F(k + 3)` (with `?k := k + 1`),
+`F(k + 1)` and `F(k + 2)`, in this order (that of SymPy's terms);
+`F(k + 1)` (`?k := k - 1`) does not work for a nonnegative `k`, so the
+default `occurrence="any"` rewrites the other two, as
+`occurrence=[0, 2]` would, and `"all"` fails.
+Without `at=`, the first rewrite would replace `F(k + 3)` and prove
+the goal at once.  In the last example, the second subgoal is the
+condition `G(x)` of `id_l`, under the original premises.
+
+A place under a binder whose variable it contains, e.g. `m(e, c)` in
+a premise `∀c. Q(m(e, c))`, is found but not rewritten: the step
+would not be an instance of `s = t ∧ P(t) → P(s)` (under `∀c` it
+needs `∀c. s(c) = t(c)` and the premises in that context).
+Eliminate the `∀` first (with `by_rule`, or `instance` in a
+`Proof`); `"any"` skips such a place, and `"all"` fails.
 
 **Finite models.**  The instance of a discharged theorem is printed as
 written: the axioms of the model that remain, then the theorem.  On a
