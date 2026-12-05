@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
+__version__ = '0.22.0' # Time-stamp: <2026-12-05T18:14:13Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -695,3 +695,55 @@ def test_pattern_names ():
     assert f(Fn(k1 + 2)) and not f(Fn(Symbol("j") + 2))
     z = by_rewrite(F_step, at="F(k + 2)")(make_proofstate(z))
     assert "2*F(k" in formula_str(get_syms_prems_concl(z)[1][0])
+
+
+def test_pattern_somewhere ():
+    # …(p): p somewhere inside (context of Coq's Ltac), nested, also
+    # under binders, where ?x may not take a bound variable.
+    from sympy import Function, Equality
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, \
+        term_matcher, FormulaSyntaxError
+    from sympy_matrix_tools.logic_tools import formula_match
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    z = parse_formula("∀a. G(a) → a = e ∨ P(inv(a))", symbols=S)
+    # ("concl", Equality) is "contains", "_ = _" is "is".
+    assert formula_match(("concl", Equality), z)
+    assert not match_pattern("_ = _", z)
+    assert match_pattern("…(_ = _)", z) and match_pattern("...(_ = _)", z)
+    assert match_pattern("…(P(…(inv(_))))", z)
+    assert match_pattern("G(?x) → …(inv(?x))", z)
+    assert not match_pattern("…(inv(e))", z)
+    z = parse_formula("∀a b. G(a) ∧ (∀c. G(c) → G(inv(c))) ∧ "
+                      "m(a, inv(b)) = e → b = inv(a)", symbols=S)
+    for t, want in [
+            ("…(G(inv(_))) → _", True),
+            ("…(G(inv(c))) → _", True),
+            ("…(G(inv(?x))) ∧ G(?x) → _", False),     # the scope of c
+            ("m(?x, …(inv(?y))) = e → ?y = inv(?x)", True),
+            ("m(?x, …(inv(?y))) = e → ?x = inv(?y)", False),
+            ("m(…(inv(_)), _) = _ → _", False),
+            ("…(m(_, …(inv(_)))) → _", True),
+            ("(∀u. G(u) → …(inv(u))) → _", True),
+            ("(∀u. G(u) → …(inv(a))) → _", False)]:
+        assert match_pattern(t, z) == want, t
+    f = term_matcher("m(_, …(inv(_)))", z)
+    a, b = Symbol("a"), Symbol("b")
+    assert f(m(a, inv(b))) and not f(m(a, b))
+    with pytest.raises(FormulaSyntaxError):
+        parse_formula("…(P(x))")
+    # In the tactics.
+    id_l = Theorem("id_l0", "∀a. m(e, a) = a", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula(
+        "∀x. G(m(e, x)) ∧ H(m(e, inv(x))) → H(inv(x))", symbols=S))
+    z2 = by_rewrite(id_l, asm="…(inv(_))")(z)
+    assert "H(inv(x)) ∧ G(m(e, x))" in formula_str(
+        get_syms_prems_concl(z2)[1][0])
+    z = make_proofstate(parse_formula("∀x. P(m(e, x), m(e, inv(x)))",
+                                      symbols=S))
+    z3 = by_rewrite(id_l, at="m(_, …(inv(_)))")(z)
+    assert "P(m(e, x), inv(x))" in formula_str(get_syms_prems_concl(z3)[1][0])
+    assert by_rewrite(id_l, match="…(inv(_))")(z) is not None
+    assert by_rewrite(id_l, match="…(inv(e))")(z) is None

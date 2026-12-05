@@ -386,7 +386,7 @@ proof but the sign that the subgoal is false.
   * The subgoal is chosen by `index`: a number (from 0; a negative
     one counts from the end, as in Python) or a condition on its
     form, such as `("concl", Equality)` for the subgoal whose
-    conclusion is an equation.  Every tactic also takes `match=`, a
+    conclusion contains an equation.  Every tactic also takes `match=`, a
     pattern of the subgoal in the logical notation, e.g.
     `match="G(_) → _ = inv(_)"`; `index` then counts the subgoals
     that match (see "Choosing subgoals" below).  The order of the
@@ -769,7 +769,11 @@ in the notation of `parse_formula`, where
   * `P1 ∧ P2 → C` matches a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C`
     matches `D` and `P1`, `P2` match distinct premises among the `H`s
     in any order (the others are ignored); `C` alone is about the
-    conclusion; `∀x y. ...` names the bound variables `vs` in order.
+    conclusion; `∀x y. ...` names the bound variables `vs` in order;
+  * `…(p)` (or `...(p)`) is a formula or a term that contains an
+    instance of `p` somewhere, like `context` of Coq's Ltac; it may
+    be nested and put anywhere, e.g. `…(G(…(inv(_))))` or `m(…(inv(_)),
+    _) = _`.
 
 `index` is then the n-th of the subgoals that match (from 0, negative
 from the end), and `by_each` and `by_enum` take all of them.
@@ -802,6 +806,30 @@ same", use a metavariable: `"G(?x) → _ = ?x"` above is the subgoal
 whose conclusion has on the right a term that one of its premises
 says is in `G`.
 
+**Is or contains.**  The conclusion of a pattern is the whole
+conclusion: `"_ = _"` is a subgoal whose conclusion *is* an equation,
+and `"…(_ = _)"` one whose conclusion *contains* an equation, e.g.
+`a = e ∨ P(a)` (as the condition `("concl", Equality)` below does).
+The premises of a pattern are among the premises of the subgoal.
+
+```python
+>>> from sympy_matrix_tools.logic_parser import match_pattern
+>>> f = parse_formula("∀a. G(a) ∧ (∀c. G(c) → G(inv(c))) → a = e ∨ P(inv(a))",
+...                   symbols=SG)
+>>> [match_pattern(p, f) for p in ["_ = _", "…(_ = _)", "…(P(…(inv(_))))"]]
+[False, True, True]
+>>> [match_pattern(p, f) for p in ["…(G(inv(c))) → _", "…(G(inv(?x))) ∧ G(?x) → _"]]
+[True, False]
+
+```
+
+`…()` looks also under binders such as `∀c.`, where a name (`c`) or
+`_` may stand for the bound variable; but a metavariable `?x` may not,
+as it would leave its scope (the second `G(?x)` is outside `∀c.`).
+`at=` takes `…()` in its pattern (`at="m(_, …(inv(_)))"` is a subterm
+`m(…, …)` whose second argument contains `inv(…)`), but a rewrite
+does not go under a binder: eliminate the `∀` first.
+
 The conditions of the older interface remain, and are combined with
 `match` when both are given: an `index` may be
 
@@ -815,7 +843,7 @@ The conditions of the older interface remain, and are combined with
     is the pattern of `match=`;
   * a list of conditions, which must all hold, with a number in it
     for the n-th match: `[("concl", Equality), -1]` is the last
-    subgoal whose conclusion is an equation.
+    subgoal whose conclusion contains an equation.
 
 (`by_induct` takes a list of several subgoals, so give a condition
 there as a tuple or inside the list, or use `match=`.)

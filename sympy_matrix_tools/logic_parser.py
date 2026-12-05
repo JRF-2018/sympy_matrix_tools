@@ -8,11 +8,13 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.21.1' # Time-stamp: <2026-12-05T16:56:16Z>
+__version__ = '0.22.0' # Time-stamp: <2026-12-05T18:14:13Z>
 
 import re
+import itertools
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
-    sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal
+    sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal, Function, \
+    Basic, Add, Mul
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Equality
 from sympy.assumptions import AppliedPredicate
@@ -37,6 +39,7 @@ _TOKENS = [
     ('BOT', r'⊥|\bBot\b'),
     ('LPAREN', r'\('),
     ('RPAREN', r'\)'),
+    ('SOME', r'…|\.\.\.'),
     ('DOT', r'\.'),
     ('COMMA', r','),
     ('META', r'\?[A-Za-z_][A-Za-z0-9_]*'),
@@ -214,6 +217,17 @@ class _Parser:
         if r is not None:
             return r
         k, v = self.peek()
+        if k == 'SOME':
+            # …(p) of a pattern: p somewhere in the formula.  p is a
+            # formula or a term; the text is kept to read it as a term.
+            self.take()
+            self.take('LPAREN')
+            raw = ",".join(self.raw_until_close('(', ')'))
+            try:
+                tree = _Parser(raw).parse()
+            except FormulaSyntaxError:
+                tree = None
+            return ('some', raw, tree)
         if k == 'LPAREN':
             self.take()
             r = self.formula()
@@ -249,7 +263,25 @@ def _props (node):
         return set().union(*[_props(a) for a in node[1]])
     if t in ('not', 'frozen'):
         return _props(node[1])
+    if t == 'some' and node[2] is not None:
+        return _props(node[2])
     return set()
+
+
+class Somewhere (Function):
+    """…(p) in a term of a pattern: a term that contains an instance of
+    p (see match_pattern)."""
+    nargs = 1
+
+
+class SomewhereFormula (Boolean):
+    """…(p) in a pattern where a formula is: a formula that contains
+    an instance of p (a formula or a term; see match_pattern)."""
+    def __new__ (cls, p):
+        return Basic.__new__(cls, p)
+
+
+_SOME = re.compile(r'(…|\.\.\.)\s*\(')
 
 
 _NAME = re.compile(r'(?<![A-Za-z0-9_?.])([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])')
@@ -289,6 +321,29 @@ class _Builder:
         self.anon += 1
         return self.wild("_%d" % self.anon, boolean)
 
+    def is_formula_node (self, tree, env):
+        # Whether the tree inside …() is a formula rather than a term:
+        # inv(_) and b are terms; G(_), a = b and A are formulas.
+        t = tree[0]
+        if t == 'pred' and not tree[2]:
+            h = env.get(tree[1], self.symbols.get(tree[1]))
+            if isinstance(h, type) and not issubclass(h, Boolean):
+                return False                # a function, e.g. inv
+            return True
+        if t == 'prop' and not tree[2]:
+            name = tree[1]
+            if name == "_":
+                return False
+            h = env.get(name, self.symbols.get(name))
+            if h is not None:
+                return bool(is_symbol_boolean(h)) if isinstance(h, Symbol) \
+                    else isinstance(h, Boolean)
+            cands = self.families.get(name)
+            if cands:
+                return bool(is_symbol_boolean(cands[0]))
+            return True
+        return True
+
     def is_anon (self, name, meta):
         return self.pattern and not meta and name == "_"
 
@@ -320,6 +375,11 @@ class _Builder:
         local = {}
         local.update(self.symbols)
         local.update(env)
+        if _SOME.search(text):
+            if not self.pattern:
+                raise FormulaSyntaxError("…() is for patterns: %r" % text)
+            text = _SOME.sub("__some(", text)
+            local['__some'] = Somewhere
         if self.pattern:
             def name (m):
                 n = m.group(1)
@@ -384,6 +444,13 @@ class _Builder:
             return Bot
         if t == 'eq':
             return Eq(self.term(node[1], env), self.term(node[2], env))
+        if t == 'some':
+            if not self.pattern:
+                raise FormulaSyntaxError("…() is for patterns: %r" % node[1])
+            raw, tree = node[1], node[2]
+            if tree is not None and self.is_formula_node(tree, env):
+                return SomewhereFormula(self.build(tree, env))
+            return SomewhereFormula(self.term(raw, env))
         if t == 'sympy':
             local = dict(self.symbols)
             local.update(env)
@@ -528,6 +595,76 @@ def _unifiers (p, t, sigma, ws, restrict=None):
         return
 
 
+def _has_some (p):
+    return p.has(Somewhere, SomewhereFormula)
+
+
+def _subterms_bound (t, bound):
+    # The subterms of t (preorder) with the variables bound around
+    # them.
+    yield t, bound
+    if isinstance(t, Lambda):
+        b = bound | frozenset(t.variables)
+        yield from _subterms_bound(t.expr, b)
+        return
+    if t.is_Atom:
+        return
+    for a in t.args:
+        yield from _subterms_bound(a, bound)
+
+
+def _scope_ok (d, bound):
+    # A metavariable ?x (the same at each occurrence) may not take a
+    # term with a variable bound inside the formula: it would leave
+    # its scope.  _ and the names (each occurrence anew) may.
+    if not bound:
+        return True
+    for w, v in d.items():
+        if not str(w.name).startswith("_pat__") \
+           and getattr(v, 'free_symbols', set()) & bound:
+            return False
+    return True
+
+
+def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
+    # Yield the unifiers of the pattern p (which may have …()) with t.
+    if not _has_some(p):
+        for d in _unifiers(p, t, sigma, ws, restrict):
+            if _scope_ok(d, bound):
+                yield d
+        return
+    if isinstance(p, (Somewhere, SomewhereFormula)):
+        q = p.args[0]
+        for u, b in _subterms_bound(t, bound):
+            yield from _pm(q, u, sigma, ws, restrict, b)
+        return
+    if isinstance(p, Lambda):
+        if not isinstance(t, Lambda) \
+           or len(p.variables) != len(t.variables):
+            return
+        q = p.expr.xreplace(dict(zip(p.variables, t.variables)))
+        yield from _pm(q, t.expr, sigma, ws, restrict,
+                       bound | frozenset(t.variables))
+        return
+    if p.func != t.func or len(p.args) != len(t.args):
+        return
+    if p.func in (Add, Mul, And, Or) and len(t.args) <= 5:
+        orders = itertools.permutations(t.args)
+    else:
+        orders = [t.args]
+    for ta in orders:
+        yield from _pm_args(list(p.args), list(ta), sigma, ws, restrict,
+                            bound)
+
+
+def _pm_args (ps, ts, sigma, ws, restrict, bound):
+    if not ps:
+        yield sigma
+        return
+    for d in _pm(ps[0], ts[0], sigma, ws, restrict, bound):
+        yield from _pm_args(ps[1:], ts[1:], d, ws, restrict, bound)
+
+
 def match_pattern (text, z, symbols=None):
     """Whether the formula z (a subgoal, or a premise of one) matches
     the pattern text, in the notation of parse_formula, where _ is
@@ -537,6 +674,11 @@ def match_pattern (text, z, symbols=None):
     proofstate renames bound variables, a name x without a number at
     its end is any of the symbols x, x1, x11, ... of z (each
     occurrence anew, as _ is); x1 is x1 itself.
+
+    …(p) (or ...(p)) is a formula or a term that contains an instance
+    of p somewhere (context of Coq's Ltac); it may be nested, e.g.
+    …(G(…(inv(_)))).  It looks also under binders, but a metavariable
+    ?x may not take a term with a variable bound there.
 
     z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
     D matches if D matches C and Q1, ..., Qm match distinct premises
@@ -557,6 +699,11 @@ def match_pattern (text, z, symbols=None):
     >>> match_pattern("P(x) ∧ Q(x) → R(x, x)", z)
     True
     >>> match_pattern("P(x1) → R(x1, _)", z), match_pattern("P(x11) → _", z)
+    (True, False)
+    >>> z = parse_formula("∀a. G(a) → a = e ∨ P(inv(a))")
+    >>> match_pattern("_ = _", z), match_pattern("…(_ = _)", z)
+    (False, True)
+    >>> match_pattern("…(P(…(inv(_))))", z), match_pattern("…(inv(e))", z)
     (True, False)
     """
     from .logic_tools import get_syms_prems_concl
@@ -582,11 +729,11 @@ def match_pattern (text, z, symbols=None):
         for j, p in enumerate(prems):
             if j in used:
                 continue
-            for d in _unifiers(pps[k], p, sigma, ws, b.restrict):
+            for d in _pm(pps[k], p, sigma, ws, b.restrict):
                 if go(k + 1, d, used | {j}):
                     return True
         return False
-    for d in _unifiers(pc, concl, {}, ws, b.restrict):
+    for d in _pm(pc, concl, {}, ws, b.restrict):
         if go(0, d, frozenset()):
             return True
     return False
@@ -622,6 +769,6 @@ def term_matcher (text, z, symbols=None):
     pat = b.term(text, {})
     ws = pat.atoms(Wild)
     def pred (u):
-        return u == pat or next(_unifiers(pat, u, {}, ws, b.restrict),
+        return u == pat or next(_pm(pat, u, {}, ws, b.restrict),
                                 None) is not None
     return pred

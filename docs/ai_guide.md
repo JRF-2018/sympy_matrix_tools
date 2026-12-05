@@ -491,7 +491,9 @@ Limits to tell the user about:
     numbers.  The proofstate renames bound variables (`b` becomes
     `b3`); in a pattern, `b` is any of `b`, `b1`, `b3`, ... (each
     occurrence anew), `b3` is itself, and `?x` is the same term at
-    each occurrence.
+    each occurrence.  `match="_ = _"` is a conclusion that *is* an
+    equation; `match="…(_ = _)"` one that *contains* one, and `…()`
+    nests: `…(G(…(inv(_))))`.
   * To rewrite one subterm, give `at="F(k + 2)"` (the term itself; `_`
     unifies with offsets, so `F(_ + 2)` matches `F(k + 3)` too).  To
     rewrite a premise, give `asm="G(_)"` or, in a `Proof`, `asm="h1"`.

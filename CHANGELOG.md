@@ -5,6 +5,20 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.22.0] - 2026-12-06
+
+### Added
+- `…(p)` (or `...(p)`) in a pattern (`match=`, `at=`, `asm=`): a
+  formula or a term that contains an instance of `p` somewhere, like
+  `context` of Coq's Ltac, but nested and anywhere in a pattern, e.g.
+  `match="…(G(…(inv(_))))"` or `at="m(_, …(inv(_)))"`.  `"_ = _"` is a
+  conclusion that is an equation, `"…(_ = _)"` one that contains one.
+  It looks under binders too, where a metavariable `?x` may not take a
+  bound variable (a scope check); `_` and names may.  A rewrite still
+  does not go under a binder.
+- `logic_parser.Somewhere` and `SomewhereFormula` (the `…()` of a
+  parsed pattern).
+
 ## [0.21.1] - 2026-12-06
 
 ### Changed
