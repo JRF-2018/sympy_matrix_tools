@@ -121,8 +121,23 @@ True
 `Theorem(name, statement, proof)` is a named statement with its proof,
 where `proof` is a function from the initial proofstate to a
 proofstate without subgoals.  `verify()` runs the proof, checks that
-it proves the statement, and raises `ValueError` otherwise.  A proof
-must use only the theorems proved before it.
+it proves the statement, and raises `ProofError` (a `ValueError`)
+otherwise.  A proof must use only the theorems proved before it.
+
+When a proof by `by_steps` fails, the error names the step (`at step
+3, rewrite(t_step)`, or `2.1` inside a nested `by_steps`) and shows
+the proofstate before it; when it ends with subgoals left, it shows
+them (`the proof is not finished; 1 subgoal remains after step 4,
+...`).  The error has the attributes `theorem`, `step`, `tactic` and
+`proofstate`.  `verify(verbose=True)` prints the proofstate after each
+step, which helps to find a proof by hand: write the steps that you
+have, and look at what remains.
+
+An axiom that SymPy computes to `False` (e.g. `P(0) = 5` for a 2×2
+`P(0)`, or a matrix of another shape) is an error, since everything
+would follow from it; one that it computes to `True` (e.g.
+`det(A * B) = det(A) * det(B)`, which SymPy expands) gives a warning,
+since it says nothing.
 
 `by_auto(*rules, depth=6, max_nodes=2000, safe=())` makes a proof by
 the tactic `auto` (see [logic.md](logic.md)):
@@ -335,12 +350,17 @@ so `∀M. ...` binds a `MatrixSymbol` `M`.  Put the dimensions (here
 is the equation `Eq(s, t)`.
 
 An explicit matrix such as `Matrix([[1, 1], [0, 1]])` may appear in a
-formula built with SymPy (`Eq(P(k + 1), P(k) * U)`), though not in a
-string.  SymPy computes with it at once: after a rewrite,
+formula, in a string (`"∀k. P(k) = Matrix([[1, k], [0, 1]])"`, `eye(2)`,
+or a name given in `symbols`, `{"U": Matrix([[1, 1], [0, 1]])}`) or
+built with SymPy (`Eq(P(k + 1), P(k) * U)`).  SymPy computes with it
+at once: after a rewrite,
 `Matrix([[1, k], [0, 1]]) * U` is `Matrix([[1, k + 1], [0, 1]])`, and
 an equation of two explicit matrices with the same entries is `True`.
 Recipe 6 of [ai_guide.md](ai_guide.md) proves `P(k) = U**k` and
-Cassini's identity by the determinant this way.
+Cassini's identity by the determinant this way.  In a string, `det(A)`
+is SymPy's `det`, which computes: `det(A * B) = det(A) * det(B)` is
+`True` for 2×2 `MatrixSymbol`s.  Write `Determinant(A)` to keep the
+form (as an axiom to rewrite with, say).
 
 Importing `sympy_matrix_tools.fol` applies
 `fix_Basic_MatrixSymbol_about_dummy()` (see [fixes.md](fixes.md)),

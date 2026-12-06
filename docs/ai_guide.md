@@ -296,7 +296,8 @@ The Loewner example proves `V_mono` (Vk ≼ Vk+1 for all k) and
 `V_nonneg` in the same way, for a sequence of matrices.
 
 **A forgotten base case.**  A step that makes a subgoal false fails,
-and `verify()` names it.  Here the claim `s(k) = k**2 + 1` passes the
+and `verify()` names it, with the step of `by_steps` and the
+proofstate before it.  Here the claim `s(k) = k**2 + 1` passes the
 step but not the base case: `s(0) = 1` becomes `0 = 1`.
 
 ```python
@@ -309,9 +310,18 @@ step but not the base case: `s(0) = 1` becomes `0 = 1`.
 >>> bad.verify()
 Traceback (most recent call last):
   ...
-ValueError: bad: the proof failed. rewrite(s_0) made the subgoal 0 (s(0) = 1) False.
+sympy_matrix_tools.fol.ProofError: bad: the proof failed at step 5, rewrite(s_0). rewrite(s_0) made the subgoal 0 (s(0) = 1) False.
+The proofstate before it:
+prem 0: s(0) = 1
+gl*: ∀k. s(k) = k**2 + 1
 
 ```
+
+`ProofError` is a `ValueError` with the attributes `step` (`"5"`),
+`tactic` and `proofstate`.  A proof that ends with subgoals left says
+which remain, after which step.  To find a proof by hand, write the
+steps that you have and call `verify(verbose=True)`: it prints the
+proofstate after each step.
 
 **Indices with offsets.**  A recurrence such as `F_step: ∀k. F(k + 2)
 = F(k + 1) + F(k)` rewrites `F(k + 3)` (with `k + 1` for `k`) and
@@ -354,7 +364,10 @@ gl*: ∀k. f(k) = F(k) ∧ g(k) = F(k + 1)
 ```
 
 **Sequences of explicit matrices.**  An explicit `Matrix` may appear
-in a formula built with SymPy.  With `Qp(k) = Q**k` for
+in a formula built with SymPy, or in a string (`Matrix([[1, k], [0,
+1]])`, `eye(2)`, or a name given in `symbols`).  In a string, `det` is
+computed by SymPy (an axiom `det(A * B) = det(A) * det(B)` becomes
+`True`, with a warning); write `Determinant` to keep the form.  With `Qp(k) = Q**k` for
 `Q = Matrix([[1, 1], [1, 0]])`, the powers give the Fibonacci numbers,
 and the determinant gives Cassini's identity.  `det_mul` is an axiom
 here (a fact of a textbook).
@@ -483,6 +496,12 @@ Limits to tell the user about:
   * In `parse_formula`, `Contains(a, S)` and `Ne(a, 0)` are predicate
     variables unless `Contains`/`Ne` are given in `symbols` (or the
     formula is in brackets, `[Contains(a, S)]`).
+  * SymPy computes an equation when it can: an axiom `P(0) = 5` for a
+    matrix `P(0)` (or a matrix of another shape) is `False`, which is
+    an error, and `det(A * B) = det(A) * det(B)` is `True`, which gives
+    a warning.  Use `Determinant` to keep such a form.
+  * When a proof fails or is not finished, the error shows the step
+    and the proofstate; `verify(verbose=True)` prints every step.
   * In the terms of `parse_formula`, `I`, `E`, `S` and `N` are SymPy's
     (the imaginary unit, e, ...); give `symbols={"N": Function("N")}`
     for a function of yours.  `Q(t)` is a function named `Q`.

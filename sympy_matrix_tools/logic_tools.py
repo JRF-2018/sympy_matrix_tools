@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
+__version__ = '0.27.0' # Time-stamp: <2026-12-06T06:25:57Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -2029,18 +2029,24 @@ def formula_str (z):
     return _term_str(z)
 
 
+def proofstate_str (z, pretty=True):
+    """A proofstate as text, the lines that print_proofstate prints
+    (by formula_str if pretty)."""
+    show = formula_str if pretty else (lambda x: x)
+    gvs, prems, il = get_syms_prems_concl(z)
+    lines = []
+    if gvs:
+        lines.append(" ".join(["ForAll:"] + [str(v) for v in gvs]))
+    for i, x in enumerate(prems):
+        lines.append("prem %d: %s" % (i, show(x)))
+    if isinstance(il, FrozenGoal):
+        lines.append("gl*: %s" % show(il.args[0]))
+    else:
+        lines.append("gl: %s" % show(il))
+    return "\n".join(lines)
+
+
 def print_proofstate (z, pretty=False):
     """Print a proofstate.  If pretty is True, formulas are shown by
     formula_str."""
-    show = formula_str if pretty else (lambda x: x)
-    gvs = ()
-    gvs, prems, il = get_syms_prems_concl(z)
-    if gvs:
-        print("ForAll:", *gvs)
-    if prems:
-        for i, x in enumerate(prems):
-            print("prem %d:" % i, show(x))
-    if isinstance(il, FrozenGoal):
-        print("gl*:", show(il.args[0]))
-    else:
-        print("gl:", show(il))
+    print(proofstate_str(z, pretty=pretty))

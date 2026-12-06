@@ -5,6 +5,32 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.27.0] - 2026-12-06
+
+### Added
+- When a proof fails, `Theorem.verify()` names the step of `by_steps`
+  where it stopped (`at step 3, rewrite(t_step)`, or `2.1` in a nested
+  `by_steps`) and shows the proofstate before it (not when the proof
+  is one tactic, e.g. `by_auto`, whose proofstate before it is only
+  the statement); when it ends with
+  subgoals left, it shows them, after which step (it said only "There
+  remain subgoals.").  The error is `ProofError`, a `ValueError` with
+  the attributes `theorem`, `step`, `tactic` and `proofstate`.
+- `verify(verbose=True)` prints the proofstate after each step (also
+  for a theorem verified already), for finding a proof by hand.
+- `logic_tools.proofstate_str`: the text that `print_proofstate`
+  prints.
+- An axiom that SymPy computes to `False` (e.g. `P(0) = 5` for a 2×2
+  `P(0)`, or a matrix of another shape) raises ValueError; one that it
+  computes to `True` (e.g. `det(A * B) = det(A) * det(B)`, which
+  SymPy evaluates) gives a warning.
+
+### Documentation
+- Explicit matrices may be written in strings (`Matrix([[1, k], [0,
+  1]])`, `eye(2)`, or a name in `symbols`) since 0.18.0; docs/fol.md
+  said otherwise.  `det` in a string is SymPy's and computes; write
+  `Determinant` to keep the form.
+
 ## [0.26.0] - 2026-12-06
 
 ### Changed

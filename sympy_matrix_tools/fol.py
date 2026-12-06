@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.26.0' # Time-stamp: <2026-12-06T04:53:19Z>
+__version__ = '0.27.0' # Time-stamp: <2026-12-06T06:30:12Z>
 
 import itertools
 import re
@@ -50,7 +50,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
-    formula_match, pattern_cond
+    formula_match, pattern_cond, proofstate_str
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -160,6 +160,63 @@ def _display_statement (statement, normal):
     return normal.xreplace({v: renamed_symbol(v, n) for v, n in d.items()})
 
 
+class ProofError (ValueError):
+    """A proof that failed or is not finished (see Theorem.verify).
+    theorem is the name of the theorem, step the number of the step in
+    by_steps ("3", or "2.1" inside a nested by_steps; "" if the proof
+    is one tactic), tactic its description, and proofstate the
+    proofstate before the failed tactic, or the one that remains."""
+
+    def __init__ (self, msg, theorem=None, step=None, tactic=None,
+                  proofstate=None):
+        super().__init__(msg)
+        self.theorem = theorem
+        self.step = step
+        self.tactic = tactic
+        self.proofstate = proofstate
+
+
+def _run_steps (tactic, z, path, verbose, last):
+    # Apply tactic to z, stepping into by_steps (for the place where a
+    # proof stops): (the proofstate, None), or (None, (path, tactic,
+    # the proofstate before it)) if it fails.
+    steps = getattr(tactic, 'steps', None)
+    if steps is not None:
+        for i, t in enumerate(steps):
+            y, stuck = _run_steps(t, z, path + (i + 1,), verbose, last)
+            if y is None:
+                return None, stuck
+            z = y
+        return z, None
+    _failure[0] = None
+    y = tactic(z)
+    if y is not None and collapsed(z, y):
+        _failure[0] = "%s made a subgoal False." % getattr(tactic, 'desc',
+                                                          '?')
+        y = None
+    if y is None:
+        return None, (path, tactic, z)
+    last[0] = (path, tactic)
+    if verbose:
+        print(_step_name(path, tactic))
+        if get_syms_prems_concl(y)[1]:
+            print(_indent(proofstate_str(y)))
+        else:
+            print("  no subgoals remain")
+    return y, None
+
+
+def _step_name (path, tactic):
+    desc = getattr(tactic, 'desc', '?')
+    if not path:
+        return desc
+    return "step %s, %s" % (".".join(str(i) for i in path), desc)
+
+
+def _indent (text):
+    return "\n".join("  " + l for l in text.split("\n"))
+
+
 class Theorem:
     """A named statement with its proof.
 
@@ -219,12 +276,31 @@ class Theorem:
                                   if isinstance(u, Theorem)]
         self.verified = self.axiom
         self.ledger = None      # (Derivation, fact name) for "ledger"
+        if self.kind == "axiom":
+            # SymPy computes some equations, e.g. P(0) = 5 for a
+            # matrix P(0), or det(A*B) = det(A)*det(B).
+            if self.statement == False:
+                raise ValueError(
+                    "%s: the axiom is False as SymPy computes it (%s); "
+                    "check the shapes of matrices and the scalars, or "
+                    "write it with unevaluated forms (e.g. Determinant "
+                    "for det)." % (name, formula_str(self.given)))
+            if self.statement == True:
+                warnings.warn(
+                    "%s: the axiom is True as SymPy computes it, so it "
+                    "says nothing (e.g. det is computed; use Determinant "
+                    "to keep the form)." % name, stacklevel=2)
 
-    def verify (self):
+    def verify (self, verbose=False):
         """Run the proof (once) and check that it proves the
         statement.  The theorems used are verified first.  Raise
-        ValueError if the proof fails."""
-        if self.verified:
+        ProofError (a ValueError) if the proof fails or is not
+        finished, with the step where it stopped (in by_steps) and the
+        proofstate there.  With verbose=True, print each step and the
+        proofstate after it (and run the proof even if it is verified
+        already), for finding a proof by hand."""
+        if self.verified and not (verbose and self.proof is not None
+                                  and self.kind == "theorem"):
             return True
         for u in self.uses:
             u.verify()
@@ -239,10 +315,35 @@ class Theorem:
             self.verified = True
             return True
         _failure[0] = None
-        z = self.proof(make_proofstate(self.statement))
+        z0 = make_proofstate(self.statement)
+        if verbose:
+            print("%s: %s" % (self.name, formula_str(self.statement)))
+            print(_indent(proofstate_str(z0)))
+        last = [None]
+        z, stuck = _run_steps(self.proof, z0, (), verbose, last)
         if z is None:
+            path, t, before = stuck
             why = " " + _failure[0] if _failure[0] else ""
-            raise ValueError("%s: the proof failed.%s" % (self.name, why))
+            step = ".".join(str(i) for i in path)
+            at = " at %s" % _step_name(path, t)
+            # The proofstate before a step of by_steps (before the
+            # whole proof, it is only the statement).
+            ps = "\nThe proofstate before it:\n%s" % proofstate_str(before) \
+                if path else ""
+            raise ProofError(
+                "%s: the proof failed%s.%s%s" % (self.name, at, why, ps),
+                self.name, step, getattr(t, 'desc', '?'), before)
+        if get_syms_prems_concl(z)[1]:
+            n = len(get_syms_prems_concl(z)[1])
+            path, t = last[0]
+            raise ProofError(
+                "%s: the proof is not finished; %d subgoal%s remain%s "
+                "after %s:\n%s"
+                % (self.name, n, "s" if n > 1 else "",
+                   "" if n > 1 else "s", _step_name(path, t),
+                   proofstate_str(z)),
+                self.name, ".".join(str(i) for i in path),
+                getattr(t, 'desc', '?'), z)
         z = melt_theorem(z)
         if and_implication_normal_form(z) != self.statement:
             raise ValueError("%s: the proof proved %s." % (self.name, z))
@@ -1314,6 +1415,7 @@ def by_steps (*tactics):
     uses = sum([list(getattr(t, 'uses', ())) for t in tactics], [])
     r = _tactic(proof, "; ".join(getattr(t, 'desc', '?')
                                  for t in tactics), uses)
+    r.steps = tactics
     def resolve (facts):
         for t in tactics:
             if hasattr(t, 'resolve'):

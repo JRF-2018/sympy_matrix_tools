@@ -453,3 +453,63 @@ def test_false_subgoal ():
     assert rewrite_goal(z, s_0.statement) == true
     with pytest.raises(ValueError, match="collapsed"):
         melt_theorem(true)
+
+
+def test_where_a_proof_stops (capsys):
+    # verify() names the step where a proof fails, or the subgoals
+    # that remain, with the proofstate; verbose=True prints each step.
+    from sympy_matrix_tools.fol import by_induct, by_rewrite_asm, \
+        by_cas, ProofError
+    k, T, nat_induct, ax = _nat()
+    t = Function("t")
+    T = dict(T, t=t)
+    t_0 = Theorem("t_0", "t(0) = 0", axiom=True, symbols=T)
+    t_step = Theorem("t_step", "∀k. t(k + 1) = t(k) + k + 1", axiom=True,
+                     symbols=T)
+    steps = [by_induct(nat_induct, "k"), by_rewrite(t_0), by_rewrite(t_step),
+             by_rewrite_asm()]
+    th = Theorem("ex1", "∀k. t(k) = k**2", by_steps(*steps), symbols=T)
+    with pytest.raises(ProofError) as e:
+        th.verify()
+    assert "ex1: the proof is not finished; 1 subgoal remains after " \
+        "step 4, rewrite_asm(0)" in str(e.value)
+    assert "k**2 + k + 1 = (k + 1)**2" in str(e.value)
+    assert e.value.step == "4" and not th.verified
+    th = Theorem("ex1b", "∀k. t(k) = k**2", by_steps(
+        steps[0], by_steps(by_rewrite(t_0), by_rewrite(t_0))), symbols=T)
+    with pytest.raises(ValueError) as e:
+        th.verify()
+    assert e.value.step == "2.2" and e.value.tactic == "rewrite(t_0)"
+    assert "failed at step 2.2, rewrite(t_0)." in str(e.value)
+    assert "prem 0: ∀k. t(k) = k**2 → t(k + 1) = (k + 1)**2" in str(e.value)
+    th = Theorem("ex1c", "∀k. t(k) = k*(k + 1)/2",
+                 by_steps(*steps, by_cas("expand")), symbols=T)
+    capsys.readouterr()
+    assert th.verify(verbose=True)
+    out = capsys.readouterr().out
+    assert "step 3, rewrite(t_step)\n  prem 0:" in out
+    assert out.endswith("step 5, cas(expand)\n  no subgoals remain\n")
+    th.verify(verbose=True)                 # again, though verified
+    assert "step 1" in capsys.readouterr().out
+
+
+def test_axioms_computed_by_sympy ():
+    # An axiom that SymPy computes to False is an error, one that it
+    # computes to True a warning.
+    from sympy import MatrixSymbol
+    from sympy_matrix_tools import MatrixFunction
+    P = MatrixFunction("P", 2, 2)
+    A, B = MatrixSymbol("A", 2, 2), MatrixSymbol("B", 2, 2)
+    T = {"P": P, "A": A, "B": B}
+    with pytest.raises(ValueError, match="False as SymPy computes it"):
+        Theorem("bad2", "P(0) = 5", axiom=True, symbols=T)
+    with pytest.raises(ValueError, match="bad"):
+        Theorem("bad", "P(0) = Matrix([[1, 2, 3]])", axiom=True, symbols=T)
+    with pytest.warns(UserWarning, match="Determinant"):
+        Theorem("det_mul", "∀A B. det(A * B) = det(A) * det(B)", axiom=True,
+                symbols=T)
+    th = Theorem("det_mul", "∀A B. Determinant(A * B) = "
+                 "Determinant(A) * Determinant(B)", axiom=True, symbols=T)
+    assert th.statement != True
+    P_k = Theorem("P_0", "P(0) = eye(2)", axiom=True, symbols=T)
+    assert "Matrix" in str(P_k.statement)
