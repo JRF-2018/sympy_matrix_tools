@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.24.1' # Time-stamp: <2026-12-05T19:57:37Z>
+__version__ = '0.35.0' # Time-stamp: <2026-12-06T13:55:57Z>
 
 import pytest
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
@@ -102,3 +102,33 @@ def test_Q_as_a_function ():
     assert match_pattern("…(Q(_))", f)
     q = Function("q")
     assert parse_formula("Q(x) = 1", symbols={"Q": q}) == Eq(q(x), 1)
+
+
+def test_membership_and_not_equal ():
+    # s ∈ S is Contains(s, S), {a, b} is FiniteSet(a, b); s ∉ S and
+    # s ≠ t (or s != t) are ¬Contains(s, S) and ¬(s = t).
+    from sympy import Contains, FiniteSet, Range, Eq, Function
+    from sympy_matrix_tools.fol import by_enum
+    from sympy_matrix_tools.logic_parser import match_pattern
+    a, b = symbols("a b")
+    assert parse_formula("a ∈ {0, 1}") == Contains(a, FiniteSet(0, 1))
+    assert parse_formula("a ∈ Range(3)") == Contains(a, Range(3))
+    assert parse_formula("a ∉ {0, 1}") == neg(Contains(a, FiniteSet(0, 1)))
+    for t in ["a ≠ b", "a != b", "¬(a = b)"]:
+        assert parse_formula(t) == neg(Eq(a, b))
+    f = Function("f")
+    assert parse_formula("∀a. f(a, {1}) ∈ {a, f(a)} ∧ P(a) → P(a)") \
+        == parse_formula("∀a. P(a) ∧ Contains(f(a, {1}), FiniteSet(a, "
+                         "f(a))) → P(a)", symbols={"Contains": Contains,
+                                                   "FiniteSet": FiniteSet})
+    assert match_pattern("_ ∈ {0, _}", parse_formula("b ∈ {0, 2}"))
+    assert Theorem("t", "∀x1 x2. x1 ∈ {0, 1} ∧ x2 ∈ {0, 1} → "
+                   "([(x1 - x2)**2 > 0] ↔ x1 ≠ x2)", by_enum()).verify()
+    # Only the premise that gives the domain is taken as true; another
+    # membership is computed (it left the case a = 12 in 0.34.0).
+    assert Theorem("t", "∀a. a ∈ Range(12) → a ∉ {12, 13}",
+                   by_enum()).verify()
+    assert Theorem("t", "∀a. a ∈ {0, 1} ∧ a ∈ {1, 2} → a = 1",
+                   by_enum()).verify()
+    with pytest.raises(ValueError):
+        Theorem("t", "∀a. a ∈ Range(3) → a ∉ {2}", by_enum()).verify()

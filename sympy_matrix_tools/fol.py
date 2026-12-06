@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.34.0' # Time-stamp: <2026-12-06T13:47:29Z>
+__version__ = '0.35.0' # Time-stamp: <2026-12-06T13:55:57Z>
 
 import itertools
 import re
@@ -1325,9 +1325,15 @@ def _enum_proves (x, max_cases):
     # Backtracking: a premise is computed as soon as its variables
     # have values, and a false one cuts the cases off.  The premises
     # Contains(v, S) of the domains are true by construction.
-    doms_p = [p for p in prems if isinstance(p, Contains)
-              and p.args[0] in lvs and _finite_domain(p.args[0], [p])
-              is not None]
+    # (Only the first such premise of each variable, which gave its
+    # domain; another one, e.g. ¬... or a second set, is computed.)
+    doms_p = []
+    for v in lvs:
+        for p in prems:
+            if isinstance(p, Contains) and p.args[0] == v \
+               and _finite_domain(v, [p]) is not None:
+                doms_p.append(p)
+                break
     others = [p for p in prems if p not in doms_p]
     when = [[p for p in others if p.free_symbols & set(lvs)
              and max(lvs.index(w) for w in p.free_symbols & set(lvs)) == k]

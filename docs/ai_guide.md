@@ -493,9 +493,10 @@ Limits to tell the user about:
   * `Q` is SymPy's assumption namespace (`Q.invertible(K)`); do not
     shadow it by a matrix named `Q`.
   * `Predicate` takes one argument; use `PredApply(P, x, y)`.
-  * In `parse_formula`, `Contains(a, S)` and `Ne(a, 0)` are predicate
-    variables unless `Contains`/`Ne` are given in `symbols` (or the
-    formula is in brackets, `[Contains(a, S)]`).
+  * In `parse_formula`, write `a ∈ {0, 1}` (or `a ∈ Range(12)`), `a ∉
+    S` and `a ≠ b`; `Contains(a, S)` and `Ne(a, 0)` as names are
+    predicate variables unless `Contains`/`Ne` are given in `symbols`
+    (or the formula is in brackets, `[Contains(a, S)]`).
   * SymPy computes an equation when it can: an axiom `P(0) = 5` for a
     matrix `P(0)` (or a matrix of another shape) is `False`, which is
     an error, and `det(A * B) = det(A) * det(B)` is `True`, which gives

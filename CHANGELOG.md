@@ -5,6 +5,21 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.35.0] - 2026-12-06
+
+### Added
+- `parse_formula` reads `s ∈ S` as `Contains(s, S)`, with `{a, b}` as
+  `FiniteSet(a, b)` (`x1 ∈ {0, 1}`, `a ∈ Range(12)`), `s ∉ S` as
+  `¬(s ∈ S)` and `s ≠ t` (or `s != t`) as `¬(s = t)`; no `symbols` are
+  needed for them.
+
+### Fixed
+- `by_enum` took every finite `Contains(v, S)` premise of a variable as
+  true, though only the first one gives its domain; another, e.g. `a ∉
+  {12, 13}` with `a ∈ Range(12)`, is now computed (the proof was
+  incomplete, not unsound).
+
+
 ## [0.34.0] - 2026-12-06
 
 ### Fixed

@@ -8,13 +8,13 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
+__version__ = '0.35.0' # Time-stamp: <2026-12-06T13:55:57Z>
 
 import re
 import itertools
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
     sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal, Function, \
-    Basic, Add, Mul
+    Basic, Add, Mul, Contains, FiniteSet
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Equality
 from sympy.assumptions import AppliedPredicate
@@ -180,18 +180,19 @@ class _Parser:
         return self.atom()
 
     def equation (self):
-        # "s = t": the text up to a connective at the top level must
-        # contain "=" at the top level.
+        # "s = t" (or s ≠ t, s != t, s ∈ S, s ∉ S): the text up to a
+        # connective at the top level must contain the relation at the
+        # top level.
         self.skip()
         text = self.text
         i = self.pos
         depth = 0
-        eq = None
+        rel = None
         while i < len(text):
             c = text[i]
-            if c in '([':
+            if c in '([{':
                 depth += 1
-            elif c in ')]':
+            elif c in ')]}':
                 if depth == 0:
                     break
                 depth -= 1
@@ -199,18 +200,24 @@ class _Parser:
                 if text.startswith(('→', '↔', '∧', '∨', '->', '<->', '&',
                                     '|', ','), i):
                     break
-                if c == '=' and eq is None \
-                   and text[i - 1:i] not in ('<', '>', '!', '=') \
-                   and text[i + 1:i + 2] != '=':
-                    eq = i
+                if rel is None:
+                    if c == '=' \
+                       and text[i - 1:i] not in ('<', '>', '!', '=') \
+                       and text[i + 1:i + 2] != '=':
+                        rel = (i, 1, 'eq')
+                    elif text.startswith('!=', i):
+                        rel = (i, 2, 'ne')
+                    elif c in '≠∈∉':
+                        rel = (i, 1, {'≠': 'ne', '∈': 'in', '∉': 'notin'}[c])
             i += 1
-        if eq is None:
+        if rel is None:
             return None
-        lhs, rhs = text[self.pos:eq].strip(), text[eq + 1:i].strip()
+        k, w, kind = rel
+        lhs, rhs = text[self.pos:k].strip(), text[k + w:i].strip()
         if not lhs or not rhs:
             self.error("Expected a term")
         self.pos = i
-        return ('eq', lhs, rhs)
+        return (kind, lhs, rhs)
 
     def atom (self):
         r = self.equation()
@@ -291,6 +298,34 @@ def _matrix_inequality_error (text, local):
     return ("%s is a 1×1 matrix, which SymPy does not compare (a 1×1 "
             "matrix is not a scalar); compare its only entry with "
             "Trace: [%s %s %s]" % (one, sides[0], op, sides[1]))
+
+
+def _closing (text, k):
+    # The index of the bracket that closes the one at k.
+    depth = 0
+    for i in range(k, len(text)):
+        if text[i] in '([{':
+            depth += 1
+        elif text[i] in ')]}':
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _split_top (text):
+    # text split at the commas at the top level.
+    parts, depth, start = [], 0, 0
+    for i, c in enumerate(text):
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+        elif c == ',' and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
 
 
 def _props (node):
@@ -463,6 +498,16 @@ class _Builder:
             local['__Q'] = Function("Q")
         return parse_expr(text, local_dict=local)
 
+    def set_term (self, text, env):
+        # {a, b, c} is FiniteSet(a, b, c) (and {} the empty set);
+        # otherwise a term, e.g. Range(12).
+        text = text.strip()
+        if text.startswith('{') and text.endswith('}') \
+           and _closing(text, 0) == len(text) - 1:
+            parts = [p for p in _split_top(text[1:-1]) if p.strip()]
+            return FiniteSet(*[self.term(p, env) for p in parts])
+        return self.term(text, env)
+
     def build (self, node, env):
         t = node[0]
         if t in ('forall', 'exists'):
@@ -493,6 +538,12 @@ class _Builder:
             return Bot
         if t == 'eq':
             return Eq(self.term(node[1], env), self.term(node[2], env))
+        if t == 'ne':
+            # s ≠ t is ¬(s = t), as written with ¬.
+            return neg(Eq(self.term(node[1], env), self.term(node[2], env)))
+        if t in ('in', 'notin'):
+            r = Contains(self.term(node[1], env), self.set_term(node[2], env))
+            return r if t == 'in' else neg(r)
         if t == 'some':
             if not self.pattern:
                 raise FormulaSyntaxError("…() is for patterns: %r" % node[1])

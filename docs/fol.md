@@ -72,6 +72,10 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
   * `?x` is a metavariable (`Wild`), `?P(x)` is
     `PredApply(Wild("P"), x)`, and `?f(x)` in a term is
     `Apply(Wild("f"), x)`.
+  * `s ∈ S` is `Contains(s, S)`, where `{a, b}` is `FiniteSet(a, b)`
+    (`x1 ∈ {0, 1}`, `a ∈ Range(12)`); `s ∉ S` is `¬(s ∈ S)`, and `s ≠ t`
+    (or `s != t`) is `¬(s = t)`.  They are printed as `Contains(...)`
+    and `¬s = t`.
   * `[expr]` is any SymPy expression, e.g. `[x < 3]`, and `*φ` is
     `FrozenGoal(φ)`, the goal of a proofstate.  SymPy compares no
     matrix, not even a 1×1 one (a quadratic form `x.T*M*x` is a 1×1
