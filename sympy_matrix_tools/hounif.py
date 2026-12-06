@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
+__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -42,7 +42,7 @@ def eval_matrix_ops (z):
         except Exception:
             pass
     if isinstance(z, Trace) and isinstance(args[0], (ZeroMatrix, Identity)):
-        # The trace of a constant: Trace(0) >= 0 (e.g. x.T*M*x >= 0 at
+        # The trace of a constant: Trace(0) >= 0 (Trace(x.T*M*x) >= 0 at
         # x = 0) is 0 >= 0.
         return Trace(args[0]).doit()
     if all(a is b for a, b in zip(args, z.args)):

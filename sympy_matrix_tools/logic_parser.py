@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
+__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
 
 import re
 import itertools
@@ -16,9 +16,7 @@ from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
     sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal, Function, \
     Basic, Add, Mul
 from sympy.core.function import AppliedUndef
-from sympy.core.relational import Equality, GreaterThan, LessThan, \
-    StrictGreaterThan, StrictLessThan
-from sympy.matrices.expressions.trace import Trace
+from sympy.core.relational import Equality
 from sympy.assumptions import AppliedPredicate
 from sympy.logic.boolalg import BooleanAtom, true
 from sympy.parsing.sympy_parser import parse_expr
@@ -252,14 +250,12 @@ class _Parser:
         self.error("Expected a formula")
 
 
-_INEQ = {'>=': GreaterThan, '<=': LessThan, '>': StrictGreaterThan,
-         '<': StrictLessThan}
-
-
-def _matrix_inequality (text, local):
+def _matrix_inequality_error (text, local):
     # text "l >= r" (or <=, >, <) with a 1×1 matrix expression l or r
-    # (x.T*M*x >= 0), as an inequality of its only entry, Trace(l):
-    # SymPy compares no matrix.  None if text is not such.
+    # (x.T*M*x >= 0): the message of the TypeError, which says to
+    # compare its only entry, Trace(l), as SymPy does not take a 1×1
+    # matrix for a scalar (0.31.0; 0.28.0 to 0.30.0 read it so
+    # silently).  None if text is not such.
     depth, ops = 0, []
     i = 0
     while i < len(text):
@@ -277,15 +273,24 @@ def _matrix_inequality (text, local):
     if len(ops) != 1:
         return None
     i, op = ops[0]
-    sides = []
+    sides, one = [], None
     for t in (text[:i], text[i + len(op):]):
-        e = sympify(parse_expr(t, local_dict=local))
+        try:
+            e = sympify(parse_expr(t, local_dict=local))
+        except Exception:
+            return None
+        t = t.strip()
         if getattr(e, 'is_Matrix', False):
             if e.shape != (1, 1):
                 return None
-            e = Trace(e)
-        sides.append(e)
-    return _INEQ[op](*sides)
+            one = one or t
+            t = "Trace(%s)" % t
+        sides.append(t)
+    if one is None:
+        return None
+    return ("%s is a 1×1 matrix, which SymPy does not compare (a 1×1 "
+            "matrix is not a scalar); compare its only entry with "
+            "Trace: [%s %s %s]" % (one, sides[0], op, sides[1]))
 
 
 def _props (node):
@@ -505,10 +510,10 @@ class _Builder:
                 return sympify(parse_expr(node[1], local_dict=local))
             except TypeError:
                 # SymPy does not compare a 1×1 matrix (x.T*M*x >= 0).
-                r = _matrix_inequality(node[1], local)
-                if r is None:
+                msg = _matrix_inequality_error(node[1], local)
+                if msg is None:
                     raise
-                return r
+                raise TypeError(msg) from None
         if t == 'prop':
             name, meta = node[1], node[2]
             if self.is_anon(name, meta):

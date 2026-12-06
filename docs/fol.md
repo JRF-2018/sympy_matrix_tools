@@ -73,14 +73,15 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
     `PredApply(Wild("P"), x)`, and `?f(x)` in a term is
     `Apply(Wild("f"), x)`.
   * `[expr]` is any SymPy expression, e.g. `[x < 3]`, and `*φ` is
-    `FrozenGoal(φ)`, the goal of a proofstate.  In an inequality, a
-    1×1 matrix expression is its only entry: `[x.T*M*x >= 0]` is
-    `Trace(x.T*M*x) >= 0` (SymPy does not compare matrices), shown as
-    `x.T*M*x >= 0`.  The trace is shown when it is not a whole side,
-    e.g. `u*Trace(x.T*M*x) <= 1`, which differs from `u*x.T*M*x <= 1`
-    (`Trace(u*x.T*M*x) <= 1`); `by_cas("doit")` (with `asm=` for an
-    assumption) takes scalars and sums out of the trace, so no axiom
-    is needed for that.  `Trace(0)` is `0`.
+    `FrozenGoal(φ)`, the goal of a proofstate.  SymPy compares no
+    matrix, not even a 1×1 one (a quadratic form `x.T*M*x` is a 1×1
+    matrix, not a scalar), so write its only entry with `Trace`:
+    `[Trace(x.T*M*x) >= 0]`.  `[x.T*M*x >= 0]` is a `TypeError` that
+    says so (0.28.0 to 0.30.0 read it as the trace silently).
+    `Trace(u*x.T*M*x)` and `u*Trace(x.T*M*x)` are different terms;
+    `by_cas("doit")` (with `asm=` for an assumption) takes scalars and
+    sums out of the trace, so no axiom is needed for that.
+    `Trace(0)` is `0`.
   * `symbols={"t": t}` gives the objects for free names, and
     `predicates={"b": Predicate("b")}` applies SymPy predicates instead
     of `PredApply`.
@@ -184,9 +185,9 @@ the tactic `auto` (see [logic.md](logic.md)):
     → Q` whose premise applies the same predicate, and the instance
     of `Q` becomes an assumption (the other premises, new subgoals).
     This unfolds a definition forward when its conclusion does not
-    show the variables: with `∀M y. inside(M, y) ↔ [y.T*M*y <= 1]`,
-    `inside(A, sqrt(u)*x)` gives `u*x.T*A*x <= 1` (SymPy computes the
-    instance), from which `y` cannot be read back.  It is not the
+    show the variables: with `∀M y. inside(M, y) ↔ [Trace(y.T*M*y) <=
+    1]`, `inside(A, sqrt(u)*x)` gives `Trace(u*x.T*A*x) <= 1` (SymPy
+    computes the instance), from which `y` cannot be read back.  It is not the
     default, because it makes a failing search slower.
   * `depth` limits the length of a proof, and `max_nodes` the number
     of proofstates explored.  A proof search that fails may take time
@@ -415,9 +416,9 @@ True
 
 Here `nonneg(a)` means a ≥ 0 for a 1×1 matrix `a` (a quadratic form
 `x.T*M*x` is a 1×1 matrix in SymPy), and `psd(M)` means that `M` is
-positive semidefinite.  (Since 0.28.0 the inequality can be written
-too: `"∀M. psd(M) ↔ (∀x. [x.T*M*x >= 0])"` reads the 1×1 matrix as
-its only entry, `Trace(x.T*M*x)`.  The predicate is kept here because
+positive semidefinite.  (The inequality can be written too, about
+the only entry of the 1×1 matrix: `"∀M. psd(M) ↔ (∀x.
+[Trace(x.T*M*x) >= 0])"`.  The predicate is kept here because
 `nonneg_add` is about 1×1 matrices; for inequalities, the axioms
 about numbers would be about such entries.)  These are axioms of our own, not part of the
 library.  A theorem whose conclusion is `↔` (or `∧`) is used by the

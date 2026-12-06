@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
+__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
 
 import re
 import functools
@@ -19,7 +19,7 @@ import operator
 from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
-    MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
+    MatMul, MatAdd, Transpose, Mul, GreaterThan, LessThan, \
     StrictGreaterThan, StrictLessThan
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
@@ -1122,8 +1122,8 @@ def iter_forward_rule (proofstate, rule):
     (frule of Isabelle), for the first subgoal and a premise Pi that
     applies a predicate.  This uses a definition forward when the
     conclusion Q' does not show its variables, e.g. inside(A,
-    sqrt(u)*x) gives u*x.T*A*x <= 1 by ∀M y. inside(M, y) → y.T*M*y
-    <= 1."""
+    sqrt(u)*x) gives Trace(u*x.T*A*x) <= 1 by ∀M y. inside(M, y) →
+    Trace(y.T*M*y) <= 1."""
     ws, rprems, rconcl = get_syms_prems_concl(rule)
     if not rprems or not ws:
         return
@@ -2237,22 +2237,6 @@ class _TermPrinter (StrPrinter):
 
     _print_ImmutableDenseMatrix = _print_MatrixBase
     _print_MutableDenseMatrix = _print_MatrixBase
-
-    def _print_Relational (self, expr):
-        # The only entry of a 1×1 matrix in an inequality, which
-        # parse_formula reads as Trace (x.T*M*x >= 0).
-        if isinstance(expr, Equality) or not any(
-                _is_entry_1x1(a) for a in expr.args):
-            return super()._print_Relational(expr)
-        return "%s %s %s" % (
-            self._print(expr.lhs.arg if _is_entry_1x1(expr.lhs)
-                        else expr.lhs), expr.rel_op,
-            self._print(expr.rhs.arg if _is_entry_1x1(expr.rhs)
-                        else expr.rhs))
-
-
-def _is_entry_1x1 (z):
-    return isinstance(z, Trace) and z.arg.shape == (1, 1)
 
 
 def _term_str (z):

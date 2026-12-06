@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
+__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
 
 import itertools
 import re
@@ -944,9 +944,9 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
     With forward=True, if the search fails, it is tried again with the
     rules also used forward: a premise P(t) of a subgoal instantiates
     a rule ∀ws. P(ws) ∧ ... → Q, whose instance Q' becomes a premise
-    (frule of Isabelle), e.g. inside(A, sqrt(u)*x) gives u*x.T*A*x <= 1
-    by ∀M y. inside(M, y) ↔ [y.T*M*y <= 1], whose conclusion does not
-    show y.  A goal ⊥ with a premise that is an inequality is always
+    (frule of Isabelle), e.g. inside(A, sqrt(u)*x) gives
+    Trace(u*x.T*A*x) <= 1 by ∀M y. inside(M, y) ↔ [Trace(y.T*M*y) <= 1],
+    whose conclusion does not show y.  A goal ⊥ with a premise that is an inequality is always
     tried as the complementary inequality (a <= b for a > b).
     """
     elims = [e for e in (_elim_rule(r, safe) for r in rules)

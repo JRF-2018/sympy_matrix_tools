@@ -608,21 +608,27 @@ def test_rewrite_inside_a_scaled_product ():
 
 
 def test_quadratic_form_inequality ():
-    # A 1×1 matrix in an inequality is its only entry (Trace), shown
-    # as written.
+    # SymPy compares no matrix, not even a 1×1 one: its only entry is
+    # written with Trace (0.31.0; 0.28.0 to 0.30.0 read it silently).
     from sympy import Trace
     from sympy_matrix_tools.logic_parser import parse_formula
     from sympy_matrix_tools import formula_str
     n = Symbol("n", integer=True, positive=True)
     T = {"n": n, "M": MatrixSymbol("M", n, n), "N": MatrixSymbol("N", n, n),
          "x": MatrixSymbol("x", n, 1), "y": MatrixSymbol("y", n, 1)}
-    f = parse_formula("∀M x. psd(M) → [x.T*M*x >= 0]", symbols=T)
+    with pytest.raises(TypeError,
+                       match=r"\[Trace\(x\.T\*M\*x\) >= 0\]"):
+        parse_formula("∀M x. psd(M) → [x.T*M*x >= 0]", symbols=T)
+    with pytest.raises(TypeError, match=r"\[1 >= Trace\(y\.T\*y\)\]"):
+        parse_formula("[1 >= y.T*y]", symbols=T)
+    f = parse_formula("∀M x. psd(M) → [Trace(x.T*M*x) >= 0]", symbols=T)
     assert f.has(Trace)
-    assert formula_str(f) == "∀M x. psd(M) → x.T*M*x >= 0"
-    assert parse_formula("∀M x. psd(M) → [x.T*M*x >= 0]", symbols=T) == f
-    psd_def = Theorem("psd_def", "∀M. psd(M) ↔ (∀x. [x.T*M*x >= 0])",
+    assert formula_str(f) == "∀M x. psd(M) → Trace(x.T*M*x) >= 0"
+    assert parse_formula(formula_str(f).replace("→ T", "→ [T") + "]",
+                         symbols=T) == f
+    psd_def = Theorem("psd_def", "∀M. psd(M) ↔ (∀x. [Trace(x.T*M*x) >= 0])",
                       axiom=True, symbols=T)
-    th = Theorem("u", "∀M N y. psd(M) ∧ M = N → [y.T*N*y >= 0]",
+    th = Theorem("u", "∀M N y. psd(M) ∧ M = N → [Trace(y.T*N*y) >= 0]",
                  by_steps(by_rewrite_asm(reverse=True), by_auto(psd_def)),
                  symbols=T)
     assert th.verify()
@@ -690,10 +696,10 @@ def test_forward_rule ():
          "M": MatrixSymbol("M", n, n), "x": MatrixSymbol("x", n, 1),
          "y": MatrixSymbol("y", n, 1)}
     inside_def = Theorem("inside_def", "∀M y. inside(M, y) ↔ "
-                         "[y.T*M*y <= 1]", axiom=True, symbols=S)
+                         "[Trace(y.T*M*y) <= 1]", axiom=True, symbols=S)
     for st in ["∀A x u. inside(A, sqrt(u)*x) → "
-               "[(sqrt(u)*x).T*A*(sqrt(u)*x) <= 1]",
-               "∀A x. inside(A, 2*x) → [(2*x).T*A*(2*x) <= 1]"]:
+               "[Trace((sqrt(u)*x).T*A*(sqrt(u)*x)) <= 1]",
+               "∀A x. inside(A, 2*x) → [Trace((2*x).T*A*(2*x)) <= 1]"]:
         with pytest.raises(ValueError):
             Theorem("t", st, by_auto(inside_def), symbols=S).verify()
         th = Theorem("t", st, by_auto(inside_def, forward=True), symbols=S)
@@ -702,20 +708,20 @@ def test_forward_rule ():
 
 
 def test_trace_of_a_constant ():
-    # x.T*M*x >= 0 at x = 0 is 0 >= 0 (Trace(0) is evaluated), and
+    # Trace(x.T*M*x) >= 0 at x = 0 is 0 >= 0 (Trace(0) is evaluated), and
     # by_cas("doit") takes scalars and sums out of Trace.
     from sympy import symbols, ZeroMatrix
     n = Symbol("n", integer=True, positive=True)
     u = symbols("u", real=True)
     S = {"n": n, "u": u, "M": MatrixSymbol("M", n, n),
          "x": MatrixSymbol("x", n, 1)}
-    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [x.T*M*x >= 0]",
+    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [Trace(x.T*M*x) >= 0]",
                  by_steps(by_rewrite_asm(), by_auto()), symbols=S)
     assert th.verify()
-    th = Theorem("t", "∀M x u. [(sqrt(u)*x).T*M*(sqrt(u)*x) <= 1] → "
-                 "[u*x.T*M*x <= 1]", by_auto(), symbols=S)
+    th = Theorem("t", "∀M x u. [Trace((sqrt(u)*x).T*M*(sqrt(u)*x)) <= 1] → "
+                 "[Trace(u*x.T*M*x) <= 1]", by_auto(), symbols=S)
     assert th.verify()
-    th = Theorem("t", "∀M x u. [u*x.T*M*x <= 1] → R(u)", axiom=True,
+    th = Theorem("t", "∀M x u. [Trace(u*x.T*M*x) <= 1] → R(u)", axiom=True,
                  symbols=S)
     z = make_proofstate(th.statement)
     from sympy_matrix_tools.fol import by_cas
@@ -734,7 +740,7 @@ def test_steps_after_the_proof_are_not_needed (capsys):
     # written for 0.29.0 is not applied.
     n = Symbol("n", integer=True, positive=True)
     S = {"n": n, "M": MatrixSymbol("M", n, n), "x": MatrixSymbol("x", n, 1)}
-    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [x.T*M*x >= 0]",
+    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [Trace(x.T*M*x) >= 0]",
                  by_steps(by_rewrite_asm(), by_cas("doit")), symbols=S)
     assert th.verify(verbose=True)
     assert "step 2, cas(doit): not needed" in capsys.readouterr().out

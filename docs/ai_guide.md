@@ -544,25 +544,23 @@ Limits to tell the user about:
   * In formulas, SymPy reorders and simplifies terms: `B - A` is
     printed as `-A + B`, and `(P*x).T` is `x.T*P.T`.  Write formulas in
     any form; compare them after parsing, not as text.
-  * A quadratic form `x.T*M*x` is a 1×1 matrix, not a scalar; declare
-    the "scalars" of axioms about it as 1×1 `MatrixSymbol`s, or write
-    the inequality `[x.T*M*x >= 0]`, which reads it as its only entry
-    (`Trace(x.T*M*x)`, shown as `x.T*M*x >= 0`).  The axioms about
-    numbers then apply to that entry as one term: `[2*x.T*M*x >= 0]`
-    is `Trace(2*x.T*M*x) >= 0`, not `2*Trace(x.T*M*x) >= 0`.
+  * A quadratic form `x.T*M*x` is a 1×1 matrix, not a scalar, and
+    SymPy compares no matrix; declare the "scalars" of axioms about it
+    as 1×1 `MatrixSymbol`s, or write the inequality of its only entry
+    with `Trace`: `[Trace(x.T*M*x) >= 0]` (`[x.T*M*x >= 0]` is a
+    `TypeError` that says so).  The axioms about numbers then apply
+    to that entry as one term: `Trace(2*x.T*M*x)` is not
+    `2*Trace(x.T*M*x)`; `by_cas("doit")` (with `asm=` for an
+    assumption) pulls scalars and sums out of the trace.
   * Proof by contradiction about inequalities: `by_auto(ccontr, W)`
     proves `[a <= 0]` from a rule `W` that derives `[a <= 0]` from
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split
     `[s > 0] ∨ [s <= 0]` cannot be an axiom (SymPy makes it `True`).
     Write `False` or `⊥` for a conclusion that is a contradiction.
   * A definition whose conclusion hides its variables (`inside(A,
-    sqrt(u)*x)` unfolds to `u*x.T*A*x <= 1`) is used forward by
+    sqrt(u)*x)` unfolds to `Trace(u*x.T*A*x) <= 1`) is used forward by
     `by_auto(inside_def, forward=True)`; or give the instance,
     `inside_def.instance(M=A, y=sqrt(u)*x)`.
-  * In `[x.T*M*x >= 0]`, `Trace` shows when it is not a whole side
-    (`u*Trace(x.T*M*x) <= 1` is not `u*x.T*M*x <= 1`, which is
-    `Trace(u*x.T*M*x) <= 1`); `by_cas("doit")` pulls scalars and sums
-    out of the trace.
   * `by_rewrite_asm(num)` rewrites by a premise; to rewrite a premise
     by a theorem, write `by_rewrite(th, asm="h1")`.
   * The assumptions of a `Proof` are named `h1`, `h2`, ... in the

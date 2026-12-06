@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.31.0] - 2026-12-06
+
+### Changed
+- An inequality with a 1×1 matrix side, e.g. `[x.T*M*x >= 0]`, is a
+  `TypeError` again, whose message says to write its only entry with
+  `Trace`: `[Trace(x.T*M*x) >= 0]`.  SymPy does not take a 1×1 matrix
+  for a scalar (sympy/sympy#9190, #16504, #26527), and the formula is
+  written as what it is (0.28.0 to 0.30.0 read it as the trace
+  silently, which made `Trace(u*x.T*M*x)` and `u*Trace(x.T*M*x)` look
+  alike).  The trace is no longer hidden when printed.
+
+
 ## [0.30.0] - 2026-12-06
 
 ### Fixed
