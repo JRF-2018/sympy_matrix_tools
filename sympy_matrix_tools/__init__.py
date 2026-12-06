@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 from .matrix_tools import *
 from .matrix_function import *

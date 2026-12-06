@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \

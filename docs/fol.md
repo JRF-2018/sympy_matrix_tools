@@ -691,6 +691,19 @@ vext.verify()           # about 4 seconds
   * The base case and the step keep the assumptions of the goal; use
     `by_each` (or `by_focus`) on them: one `by_auto` over both is much
     slower.
+  * Matrices made from functions work too (since 0.38.0), e.g. unit
+    vectors of the size `k + 1`, `e = Lambda((k, p), FunctionMatrix(k
+    + 1, 1, Lambda((r, l), KroneckerDelta(r, p))))` in `symbols`:
+    `e(k, i)` follows the renaming and the instances of `k`,
+    `by_cas("entry")` turns `Trace(e(k, i).T*M*e(k, j))` into `M[i, j]`
+    (as a `Piecewise` on `i <= k` and `j <= k`), and induction on `k`
+    works with `e(k, 0)` in the statement (tests/test_matrix_logic.py,
+    `test_function_matrix_of_a_bound_size`).
+  * Name the variables of a `Lambda` inside a matrix apart from the
+    others (`r` and `l` above, not `i` or `k`): calling a SymPy
+    `Lambda` does not rename its inner variables, so with `Lambda((i,
+    l), KroneckerDelta(i, p))` inside, `e(k, i)` would capture `i`
+    (`KroneckerDelta(i, i)`, which is 1).
 
 ### Theorems from a derivation ledger
 

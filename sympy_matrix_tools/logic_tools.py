@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 import re
 import functools
@@ -188,7 +188,16 @@ def make_outer_forall_wild (z):
     return larg.xreplace(d)
 
 
-def make_bound_symbols_wild (z, unif=None):
+def _is_quantifier (z):
+    return isinstance(z, AppliedPredicate) \
+        and str(z.function.name) in ("ForAll", "Exists")
+
+
+def make_bound_symbols_wild (z, unif=None, quant=True):
+    # Only the variables of quantifiers (quant: z is the Lambda of
+    # one) become Wild's; a Lambda in a term, e.g. of a
+    # FunctionMatrix, or a Sum keeps its variables (they would remain
+    # as metavariables in the subgoals).
     if unif is None:
         unif = {}
     if z in unif:
@@ -196,7 +205,10 @@ def make_bound_symbols_wild (z, unif=None):
     if z.is_Atom:
         return z
     inv = {}
-    if hasattr(z, 'bound_symbols'):
+    if hasattr(z, 'bound_symbols') and not quant:
+        b = set(z.bound_symbols)
+        unif = {x: y for x, y in unif.items() if x not in b}
+    elif hasattr(z, 'bound_symbols'):
         b = set(z.bound_symbols)
         f = z.free_symbols & b
         orig_unif = unif
@@ -208,7 +220,8 @@ def make_bound_symbols_wild (z, unif=None):
                 inv[y] = x if x not in orig_unif else orig_unif[x]
     return \
         construct_term(z.func,
-                       *[make_bound_symbols_wild(a, unif)
+                       *[make_bound_symbols_wild(a, unif,
+                                                 _is_quantifier(z))
                          for a in z.args]).subs(inv)
 
 

@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.38.0] - 2026-12-07
+
+### Fixed
+- Resolution with a rule whose premises have a `Lambda` inside a term,
+  e.g. a `FunctionMatrix` (unit vectors `e(k, p)`), turned the
+  variables of that `Lambda` into metavariables, which stayed in the
+  subgoals so that no step could close them (e.g. the step of an
+  induction with `e(k, 0)` in the statement).  Only the variables of
+  quantifiers become metavariables now.
+- The Time-stamps of 0.37.0 were a day ahead (UTC); the files carry
+  the right ones again.
+
+### Added
+- docs: matrices made from functions (`FunctionMatrix`) of a bound
+  size, and naming the variables of a `Lambda` inside a matrix apart
+  (calling a SymPy `Lambda` does not rename them).
+
+
 ## [0.37.0] - 2026-12-07
 
 ### Added

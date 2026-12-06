@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -896,6 +896,56 @@ def test_extensionality_by_induction_on_the_size ():
     with pytest.raises(ProofError):
         Theorem("wrong", "∀k c. c = ZeroMatrix(k, 1)", induct(),
                 symbols=S).verify()
+
+
+def test_function_matrix_of_a_bound_size ():
+    # A FunctionMatrix whose size is a bound variable: unit vectors
+    # e(k, p) of size k + 1.  The variables of its Lambda stay
+    # variables in the subgoals of a resolution (they became
+    # metavariables, which no step could close).
+    from sympy import symbols, FunctionMatrix, KroneckerDelta, \
+        Piecewise, Trace
+    k = Symbol("k", integer=True, nonnegative=True)
+    n = Symbol("n", integer=True, positive=True)
+    i, j, p, r, l = symbols("i j p r l", integer=True, nonnegative=True)
+    s, t = symbols("s t", real=True)
+    a, b = symbols("a b")
+    e = Lambda((k, p), FunctionMatrix(k + 1, 1, Lambda(
+        (r, l), KroneckerDelta(r, p))))
+    S = {"k": k, "n": n, "M": MatrixSymbol("M", k + 1, k + 1),
+         "A": MatrixSymbol("A", n, n), "e": e, "i": i, "j": j, "s": s,
+         "t": t, "a": a, "b": b, "Trace": Trace, "Piecewise": Piecewise}
+    R = Theorem("R", "∀k M. Q(M) → P(M, e(k, 0))", axiom=True, symbols=S)
+    assert {m.shape for m in R.instance(k=0).statement.atoms(
+        FunctionMatrix)} == {(1, 1)}
+    assert Theorem("g", "∀A. Q(A) → P(A, e(n - 1, 0))", by_auto(R),
+                   symbols=S).verify()
+    with pytest.raises(ProofError):
+        Theorem("b", "∀A. Q(A) → P(A, e(n, 0))", by_auto(R),
+                symbols=S).verify()
+    pw = Theorem("pw", "∀s t a b. [s <= t] → Piecewise((a, s <= t), "
+                 "(b, True)) = a", axiom=True, symbols=S)
+    assert Theorem("unit_entry", "∀k M i j. [i <= k] ∧ [j <= k] → "
+                   "Trace(e(k, i).T*M*e(k, j)) = M[i, j]",
+                   by_steps(by_cas("entry"), by_rewrite(pw, side=by_auto()),
+                            by_rewrite(pw, side=by_auto()), by_auto()),
+                   symbols=S).verify()
+    nat_induct = Theorem("nat_induct", "∀Phi k. Phi(0) ∧ "
+                         "(∀k. Phi(k) → Phi(k + 1)) → Phi(k)", axiom=True,
+                         symbols={"k": k})
+    base = Theorem("base", "∀M. Q(M) → P(M, e(0, 0))", axiom=True,
+                   symbols=dict(S, M=MatrixSymbol("M", 1, 1)))
+    def step (d):
+        return Theorem("step", "∀k. (∀M. Q(M) → P(M, e(k, 0))) → "
+                       "(∀N. Q(N) → P(N, e(k + %d, 0)))" % d, axiom=True,
+                       symbols=dict(S, N=MatrixSymbol("N", k + 2, k + 2)))
+    def induct (st):
+        return Theorem("allR", "∀k M. Q(M) → P(M, e(k, 0))", by_steps(
+            by_induct(nat_induct, "k"), by_each(by_auto(base, st))),
+                       symbols=S)
+    assert induct(step(1)).verify()
+    with pytest.raises(ProofError):
+        induct(step(2)).verify()
 
 
 def test_entry_of_unit_vectors ():

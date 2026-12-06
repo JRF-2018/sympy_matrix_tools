@@ -494,6 +494,10 @@ Limits to tell the user about:
     and the step.  For a free size `n`, a proof by the entries is
     often shorter: `by_cas("entry")` turns `Trace(e(i).T*M*e(j))`
     (unit vectors as `FunctionMatrix`) into `M[i, j]`.
+  * Name the variables of a `Lambda` inside a `FunctionMatrix` apart
+    from all others: calling a SymPy `Lambda` (e.g. `e(i)` for unit
+    vectors) does not rename them, so a clash captures the variable
+    (`KroneckerDelta(i, i)` becomes 1).
   * Variables of an axiom that should match any term (e.g. an entry
     `M[i, j]`) need no assumptions; `real=True` would not match it.
 

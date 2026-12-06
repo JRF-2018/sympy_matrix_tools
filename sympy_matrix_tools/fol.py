@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 import itertools
 import re

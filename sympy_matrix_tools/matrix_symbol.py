@@ -6,7 +6,7 @@ fix_Basic_MatrixSymbol_about_dummy.
 
 See docs/wild_apply.md.
 """
-__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
+__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
 
 from sympy import MatrixSymbol, Wild, Dummy, sympify, \
     MatrixExpr, WildFunction, Symbol, Tuple
