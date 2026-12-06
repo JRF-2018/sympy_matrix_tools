@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.27.0' # Time-stamp: <2026-12-06T06:30:12Z>
+__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
 
 import itertools
 import re
@@ -1359,20 +1359,30 @@ def by_enum (index=None, max_cases=100000):
     return _tactic(proof, "enum(%s)" % opt, [], index)
 
 
-def by_cas (func="doit", index=0):
+def by_cas (func="doit", index=0, asm=None, symbols=None):
     """A step that applies a computation of SymPy (a function or a
     method name such as "doit" or "expand") to the terms in the
     conclusion of the subgoal of the index (see
     logic_tools.cas_goal).  It fails if nothing changes.  index may be
-    a pattern of the subgoal."""
-    cond = index
+    a pattern of the subgoal.  asm applies it to a premise of the
+    subgoal instead, as asm of by_rewrite (in a Proof, the name of a
+    fact, e.g. asm="v"; or a pattern, e.g. asm="[_ >= 0]")."""
+    cond = pattern_cond(index, symbols)
+    cell = [asm]
+    def resolve (facts):
+        if isinstance(asm, str) and asm in facts:
+            cell[0] = facts[asm]
     def proof (z):
         i = _pick(z, cond)
-        return None if i is None else cas_goal(z, func, index=i)
+        return None if i is None else cas_goal(z, func, index=i,
+                                               asm=cell[0],
+                                               symbols=symbols)
     name = func if isinstance(func, str) else getattr(func, '__name__',
                                                        str(func))
-    return _tactic(proof, "cas(%s%s)" % (name, _index_opt(index)), [],
-                   cond)
+    t = _tactic(proof, "cas(%s%s%s)" % (name, _index_opt(index),
+                                         _asm_opt(None, asm)), [], cond)
+    t.resolve = resolve
+    return t
 
 
 def by_repeat (tactic, max=100):
@@ -1424,22 +1434,29 @@ def by_steps (*tactics):
     return r
 
 
-def _chain (z, rules, budget):
+def _chain (z, rules, budget, stuck=None):
     """Prove the subgoals in order, each by an assumption or by one of
-    rules (depth first, with backtracking), in at most budget steps."""
-    if not get_syms_prems_concl(z)[1]:
+    rules (depth first, with backtracking), in at most budget steps.
+    stuck (a list) gets the first subgoal that nothing applies to."""
+    prems = get_syms_prems_concl(z)[1]
+    if not prems:
         return z
     if budget <= 0:
         return None
+    tried = False
     for z1 in iter_remove_trivial_assumptions(z, index=0):
-        r = _chain(z1, rules, budget - 1)
+        tried = True
+        r = _chain(z1, rules, budget - 1, stuck)
         if r is not None:
             return r
     for rule in rules:
         for z1 in iter_resolve_implications(z, rule, index=0):
-            r = _chain(z1, rules, budget - 1)
+            tried = True
+            r = _chain(z1, rules, budget - 1, stuck)
             if r is not None:
                 return r
+    if not tried and stuck is not None and not stuck:
+        stuck.append(prems[0])
     return None
 
 
@@ -1481,6 +1498,25 @@ def _peel (z):
             return fixed, prems, z
 
 
+def _written_order (prems, text, symbols):
+    # prems (SymPy's order) in the order written in text, if each of
+    # them is found there.
+    from .logic_parser import written_premises
+    try:
+        ws = written_premises(text, symbols)
+    except Exception:
+        return prems
+    if ws is None or len(ws) != len(prems):
+        return prems
+    r, rest = [], list(prems)
+    for w in ws:
+        k = [i for i, p in enumerate(rest) if p == w]
+        if not k:
+            return prems
+        r.append(rest.pop(k[0]))
+    return r
+
+
 class Proof:
     """A structured proof in forward style, like Isar of Isabelle.
 
@@ -1508,6 +1544,11 @@ class Proof:
         self.fixed, prems, self.concl = _peel(statement)
         for v in self.fixed:
             self.symbols[str(v.name)] = v
+        if assume is not None and self.source is not None:
+            # The names of assume= are in the order written.  (The
+            # default names h1, h2, ... keep the order of SymPy, as
+            # before.)
+            prems = _written_order(prems, self.source, self.symbols)
         names = list(assume) if assume is not None \
             else ["h%d" % (i + 1) for i in range(len(prems))]
         if len(names) != len(prems):
@@ -1574,9 +1615,14 @@ class Proof:
         # (forall introduction, as in Theorem.instance).
         hyps = [self.facts[a] for a in self.assumptions]
         body = Implies(And(*hyps), self.concl) if hyps else self.concl
-        bodies = [l.body for l in lemmas]
+        # In the normal form, as the subgoals are: a fact ∀x y. P(x, y)
+        # is the subgoal ∀x y. H → P(x, y), which the body H → ∀x y.
+        # P(x, y) does not unify.
+        rules = [and_implication_normal_form(r)
+                 for r in _rules([l.body for l in lemmas])]
+        stuck = []
         def chain (z):
-            return _chain(z, _rules(bodies), budget)
+            return _chain(z, rules, budget, stuck)
         inner = Theorem("%s.body" % self.name, body,
                         _tactic(chain, "chain", lemmas))
         inner.lemma_of = self.name
@@ -1585,22 +1631,44 @@ class Proof:
                          ForAll(Lambda(vs, body)) if vs else body,
                          kind="instance", uses=[inner])
         closed.lemma_of = self.name
+        at = " ".join(str(v.name) for v in vs)
+        at = " at the fixed variables %s" % at if at else ""
+        # Chain them now: verify() verifies the theorems used before
+        # the proof, so closed is used only if they chain (otherwise
+        # the fallback below could not run).
+        chain_why = None
+        try:
+            inner.verify()
+        except ValueError:
+            chain_why = "the lemmas did not chain%s" % at
+            if stuck:
+                chain_why += "; nothing proves %s" % formula_str(stuck[0])
         def proof (z):
-            try:
-                inner.verify()
+            r = None
+            why = chain_why
+            if why is None:
                 r = _close_by(z, closed.statement)
                 if r is None:
-                    r = _chain(z, [closed.statement], 1 + len(hyps))
-            except ValueError:
-                r = None
+                    # A conclusion C1 ∧ C2 is a subgoal for each part.
+                    n = len(get_syms_prems_concl(z)[1])
+                    r = _chain(z, _rules([closed.statement]),
+                               n * (1 + len(hyps)))
+                if r is None:
+                    why = "the lemmas chained%s, but %s did not give " \
+                        "the statement" % (at, formula_str(
+                            closed.statement))
             if r is not None:
                 return r
             # The fallback: auto with the lemmas.
-            return auto(z, _rules(lemmas),
-                        depth=len(lemmas) + 2,
-                        max_nodes=200 * (len(lemmas) + 1))
+            r = auto(z, _rules(lemmas), depth=len(lemmas) + 2,
+                     max_nodes=200 * (len(lemmas) + 1))
+            if r is None:
+                _failure[0] = "In %s, %s (and auto with the lemmas " \
+                    "failed)." % (self.name, why)
+            return r
         proof = _tactic(proof, "structured proof (%d steps)"
-                        % len(lemmas), lemmas + [closed])
+                        % len(lemmas),
+                        lemmas + ([closed] if chain_why is None else []))
         th = Theorem(self.name, self.statement, proof)
         th.source = self.source
         th.verify()

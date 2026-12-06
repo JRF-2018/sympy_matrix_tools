@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
+__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
 
 import re
 import itertools
@@ -16,7 +16,9 @@ from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
     sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal, Function, \
     Basic, Add, Mul
 from sympy.core.function import AppliedUndef
-from sympy.core.relational import Equality
+from sympy.core.relational import Equality, GreaterThan, LessThan, \
+    StrictGreaterThan, StrictLessThan
+from sympy.matrices.expressions.trace import Trace
 from sympy.assumptions import AppliedPredicate
 from sympy.logic.boolalg import BooleanAtom
 from sympy.parsing.sympy_parser import parse_expr
@@ -250,6 +252,42 @@ class _Parser:
         self.error("Expected a formula")
 
 
+_INEQ = {'>=': GreaterThan, '<=': LessThan, '>': StrictGreaterThan,
+         '<': StrictLessThan}
+
+
+def _matrix_inequality (text, local):
+    # text "l >= r" (or <=, >, <) with a 1×1 matrix expression l or r
+    # (x.T*M*x >= 0), as an inequality of its only entry, Trace(l):
+    # SymPy compares no matrix.  None if text is not such.
+    depth, ops = 0, []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            depth -= 1
+        elif ch in '<>' and depth == 0:
+            op = text[i:i + 2] if text[i + 1:i + 2] == '=' else ch
+            ops.append((i, op))
+            i += len(op)
+            continue
+        i += 1
+    if len(ops) != 1:
+        return None
+    i, op = ops[0]
+    sides = []
+    for t in (text[:i], text[i + len(op):]):
+        e = sympify(parse_expr(t, local_dict=local))
+        if getattr(e, 'is_Matrix', False):
+            if e.shape != (1, 1):
+                return None
+            e = Trace(e)
+        sides.append(e)
+    return _INEQ[op](*sides)
+
+
 def _props (node):
     """The names used as propositions (not as predicates or terms)."""
     t = node[0]
@@ -460,7 +498,17 @@ class _Builder:
         if t == 'sympy':
             local = dict(self.symbols)
             local.update(env)
-            return sympify(parse_expr(node[1], local_dict=local))
+            try:
+                if self.pattern:
+                    # _ and ?x in [_ >= 0], as in the other terms.
+                    return sympify(self.term(node[1], env))
+                return sympify(parse_expr(node[1], local_dict=local))
+            except TypeError:
+                # SymPy does not compare a 1×1 matrix (x.T*M*x >= 0).
+                r = _matrix_inequality(node[1], local)
+                if r is None:
+                    raise
+                return r
         if t == 'prop':
             name, meta = node[1], node[2]
             if self.is_anon(name, meta):
@@ -539,6 +587,34 @@ def parse_formula (text, symbols=None, predicates=None):
     """
     tree = _Parser(text).parse()
     return _Builder(symbols, predicates).build(tree, {})
+
+
+def written_premises (text, symbols=None):
+    """The premises of the formula text (∀xs. H1 ∧ H2 → H3 → C) in
+    the order written, each parsed with symbols (which must give the
+    bound variables xs), or None if text has no premise.  SymPy sorts
+    the arguments of And, so the statement does not keep the order.
+    """
+    tree = _Parser(text).parse()
+    nodes = []
+    while True:
+        if tree[0] == 'forall':
+            tree = tree[2]
+        elif tree[0] == 'imp':
+            stack = [tree[1]]
+            while stack:
+                a = stack.pop(0)
+                if a[0] == 'and':
+                    stack = list(a[1]) + stack
+                else:
+                    nodes.append(a)
+            tree = tree[2]
+        else:
+            break
+    if not nodes:
+        return None
+    b = _Builder(symbols, None)
+    return [b.build(a, {}) for a in nodes]
 
 
 # Patterns: index=, at= and asm= of the tactics of fol.

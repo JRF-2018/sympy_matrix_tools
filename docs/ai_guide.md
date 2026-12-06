@@ -545,6 +545,19 @@ Limits to tell the user about:
     printed as `-A + B`, and `(P*x).T` is `x.T*P.T`.  Write formulas in
     any form; compare them after parsing, not as text.
   * A quadratic form `x.T*M*x` is a 1×1 matrix, not a scalar; declare
-    the "scalars" of axioms about it as 1×1 `MatrixSymbol`s.
+    the "scalars" of axioms about it as 1×1 `MatrixSymbol`s, or write
+    the inequality `[x.T*M*x >= 0]`, which reads it as its only entry
+    (`Trace(x.T*M*x)`, shown as `x.T*M*x >= 0`).  The axioms about
+    numbers then apply to that entry as one term: `[2*x.T*M*x >= 0]`
+    is `Trace(2*x.T*M*x) >= 0`, not `2*Trace(x.T*M*x) >= 0`.
+  * The assumptions of a `Proof` are named `h1`, `h2`, ... in SymPy's
+    order, not the order written; check `print(pf)`, or name them by
+    `assume=[...]`, which follows the order written.
+  * `by_cas("expand")` works on the conclusion; for a premise, give
+    `asm=` (`by_cas("expand", asm="v")` in a `Proof`, or a pattern
+    `asm="[_ >= 0]"`).  It fails if nothing changes.
+  * A rewrite also finds a product inside a matrix product with a
+    coefficient (`x.T*M*y` in `2*x.T*M*y`, or in `-(x.T - y.T)*M*(x -
+    y)`), but only with the default `occurrence` and no `at=`.
 
 The full list of known SymPy bugs is in [fixes.md](fixes.md).

@@ -10,13 +10,15 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.27.0' # Time-stamp: <2026-12-06T06:25:57Z>
+__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
 
 import re
+import functools
+import operator
 from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
-    MatMul, MatAdd, Transpose
+    MatMul, MatAdd, Transpose, Mul, Trace
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
 from .matrix_symbol import make_dummy, make_wild
@@ -1456,6 +1458,74 @@ def _rewritten_subgoal (lvs, xprems, xil, asm, new, conds, side):
     return [ForAll(Lambda(lvs, main)) if lvs else main] + cs
 
 
+def _matmul_splits (v):
+    # The ways to write the MatMul v as c * A1 * ... * An with c a
+    # scalar and Ai matrices: (c, [A1, ..., An], i), as SymPy stores
+    # it (i is None), and with -1 taken out of the sum factor Ai
+    # (SymPy makes -(A - B)*C into (-A + B)*C).
+    scal = [a for a in v.args if not a.is_Matrix]
+    mats = [a for a in v.args if a.is_Matrix]
+    c = Mul(*scal)
+    yield c, mats, None
+    for i, f in enumerate(mats):
+        if isinstance(f, MatAdd):
+            nf = MatAdd(*[-a for a in f.args], evaluate=True)
+            yield -c, mats[:i] + [nf] + mats[i + 1:], i
+
+
+def _product (c, fs):
+    return functools.reduce(operator.mul, fs, c) if c != 1 \
+        else functools.reduce(operator.mul, fs)
+
+
+def _subproducts (target):
+    # The products of consecutive matrix factors of the MatMul's in
+    # target that are not subterms themselves (e.g. x.T*M*y in
+    # 2*x.T*M*y, or (x.T - y.T)*M in -(x.T - y.T)*M*(x - y)), in
+    # preorder.
+    seen = set(_subterms(target))
+    for v in list(_subterms(target)):
+        if not isinstance(v, MatMul):
+            continue
+        for c, mats, _ in _matmul_splits(v):
+            n = len(mats)
+            for k in range(n, 0, -1):
+                for i in range(n - k + 1):
+                    u = _product(1, mats[i:i + k])
+                    if u not in seen:
+                        seen.add(u)
+                        yield u
+
+
+def _replace_subproduct (z, u, new):
+    # Replace the occurrences of u in z, also as consecutive factors
+    # of a MatMul (see _subproducts).
+    us = list(u.args) if isinstance(u, MatMul) else [u]
+    if any(not a.is_Matrix for a in us):
+        return z
+    k = len(us)
+    def rec (z):
+        if z == u:
+            return new
+        if z.is_Atom:
+            return z
+        if isinstance(z, MatMul):
+            c0, mats0, _ = next(_matmul_splits(z))
+            for c, mats, neg in _matmul_splits(z):
+                for i in range(len(mats) - k + 1):
+                    if mats[i:i + k] == us:
+                        if neg is not None and not i <= neg < i + k:
+                            c, mats = c0, mats0     # As it was there.
+                        return _product(c, [rec(a) for a in mats[:i]]
+                                        + [new]
+                                        + [rec(a) for a in mats[i + k:]])
+        args = [rec(a) for a in z.args]
+        if all(a is b for a, b in zip(args, z.args)):
+            return z
+        return construct_term(z.func, *args)
+    return rec(z)
+
+
 def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
                        occurrence=None, side=None, at=None, asm=None,
                        symbols=None):
@@ -1551,6 +1621,32 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
                 continue
             new = _rewritten_subgoal(lvs, xprems, xil, j,
                                      body.xreplace({z: t}), cs, side)
+            nprems = prems[0:index] + new + prems[index + 1:]
+            rs = Implies(And(*nprems), il) if nprems else il
+            if gvs:
+                rs = ForAll(Lambda(gvs, rs))
+            rs = and_implication_normal_form(rs, free_dummy=False)
+            if rs not in seen:
+                seen.append(rs)
+                yield rs
+    if seen or occurrence not in (None, "one") or isinstance(l, Wild):
+        return
+    # Nothing matched: try the products of consecutive factors inside
+    # a MatMul, which SymPy flattens (x.T*M*y in 2*x.T*M*y).
+    for u in _subproducts(target):
+        for d in ho_unify(l, u):
+            if not set(d.keys()) <= ws:
+                continue
+            try:
+                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                      for c in conds]
+                body = _replace_subproduct(target, u, t)
+            except _SUBST_ERRORS:
+                continue
+            if body == target:
+                continue
+            new = _rewritten_subgoal(lvs, xprems, xil, j, body, cs, side)
             nprems = prems[0:index] + new + prems[index + 1:]
             rs = Implies(And(*nprems), il) if nprems else il
             if gvs:
@@ -1694,6 +1790,9 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
                                  set(), lambda e: e, symbols=symbols)
             return None if r_ is None else rebuild([r_[0]] + r_[1])
         nil = _replace_occurrences(target, l, r, occurrence)
+        if nil == target and occurrence in (None, "one"):
+            # As consecutive factors of a MatMul (x.T*M*y in 2*x.T*M*y).
+            nil = _replace_subproduct(target, l, r)
         if nil == target:
             return None
         return rebuild([nil] + list(conds))
@@ -1738,6 +1837,24 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             if nil == target:
                 continue
             return rebuild([nil] + cs)
+    if occurrence not in (None, "one") or isinstance(l, Wild):
+        return None
+    # As consecutive factors of a MatMul (x.T*M*y in 2*x.T*M*y).
+    for u in _subproducts(target):
+        for d in ho_unify(l, u):
+            if not set(d.keys()) <= pws:
+                continue
+            try:
+                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                      for c in conds]
+                if t == u:
+                    continue
+                nil = _replace_subproduct(target, u, t)
+            except _SUBST_ERRORS:
+                continue
+            if nil != target:
+                return rebuild([nil] + cs)
     return None
 
 
@@ -1756,12 +1873,14 @@ def _map_terms (z, func):
     return z
 
 
-def cas_goal (proofstate, func="doit", index=0):
+def cas_goal (proofstate, func="doit", index=0, asm=None, symbols=None):
     """Apply a computation of SymPy to the terms in the conclusion of
     the subgoal of the index, e.g. "doit" turns x.T*0*x into 0.  func
     is a function or the name of a method.  The trusted base includes
-    SymPy, as with its automatic evaluation.  Return None if nothing
-    changes.
+    SymPy, as with its automatic evaluation.  asm applies it to a
+    premise of the subgoal instead (chosen as in rewrite_goal: the
+    formula, its number, a pattern, ...; symbols are names for the
+    pattern).  Return None if nothing changes.
 
     >>> from sympy import Symbol, Lambda
     >>> from sympy_matrix_tools import PredApply
@@ -1779,9 +1898,19 @@ def cas_goal (proofstate, func="doit", index=0):
     if not 0 <= index < len(prems):
         return None
     lvs, xprems, xil = get_syms_prems_concl(prems[index])
-    nil = _map_terms(xil, f)
-    if nil == xil:
+    j = _premise_index(asm, xprems, symbols)
+    if asm is not None and j is None:
         return None
+    if j is not None:
+        np = _map_terms(xprems[j], f)
+        if np == xprems[j]:
+            return None
+        xprems = list(xprems[:j]) + [np] + list(xprems[j + 1:])
+        nil = xil
+    else:
+        nil = _map_terms(xil, f)
+        if nil == xil:
+            return None
     x = Implies(And(*xprems), nil) if xprems else nil
     if lvs:
         x = ForAll(Lambda(lvs, x))
@@ -1966,6 +2095,22 @@ class _TermPrinter (StrPrinter):
 
     _print_ImmutableDenseMatrix = _print_MatrixBase
     _print_MutableDenseMatrix = _print_MatrixBase
+
+    def _print_Relational (self, expr):
+        # The only entry of a 1×1 matrix in an inequality, which
+        # parse_formula reads as Trace (x.T*M*x >= 0).
+        if isinstance(expr, Equality) or not any(
+                _is_entry_1x1(a) for a in expr.args):
+            return super()._print_Relational(expr)
+        return "%s %s %s" % (
+            self._print(expr.lhs.arg if _is_entry_1x1(expr.lhs)
+                        else expr.lhs), expr.rel_op,
+            self._print(expr.rhs.arg if _is_entry_1x1(expr.rhs)
+                        else expr.rhs))
+
+
+def _is_entry_1x1 (z):
+    return isinstance(z, Trace) and z.arg.shape == (1, 1)
 
 
 def _term_str (z):

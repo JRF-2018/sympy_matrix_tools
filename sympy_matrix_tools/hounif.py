@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
+__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -108,8 +108,24 @@ def _ok_value (w, v, local):
     if w.is_Matrix != getattr(v, 'is_Matrix', False) \
        and not isinstance(v, Lambda):
         return False
+    if w.is_Matrix and not isinstance(v, Lambda) \
+       and not _same_shape(w, v):
+        return False
     if not _keeps_assumptions(w, v):
         return False
+    return True
+
+
+def _same_shape (w, v):
+    # The value v of the matrix metavariable w has its shape (an n×n
+    # ?M is not x.T, 1×n); a dimension with a Wild takes any.
+    try:
+        vs = v.shape
+    except Exception:
+        return True
+    for a, b in zip(w.shape, vs):
+        if a != b and not a.has(Wild):
+            return False
     return True
 
 

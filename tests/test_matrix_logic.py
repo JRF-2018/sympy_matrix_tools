@@ -12,7 +12,7 @@ from sympy_matrix_tools import PredApply, ForAll, make_proofstate, \
     rewrite_goal, cas_goal, formula_str, parse_formula, \
     get_syms_prems_concl
 from sympy_matrix_tools.fol import Theorem, Proof, by_auto, by_rule, \
-    by_rewrite, by_steps, by_cas
+    by_rewrite, by_steps, by_cas, by_rewrite_asm
 from sympy_matrix_tools.derivation import Derivation, cas, rule
 from sympy_matrix_tools.matrix_tools import mat_expand
 
@@ -513,3 +513,137 @@ def test_axioms_computed_by_sympy ():
     assert th.statement != True
     P_k = Theorem("P_0", "P(0) = eye(2)", axiom=True, symbols=T)
     assert "Matrix" in str(P_k.statement)
+
+
+def test_proof_with_nested_forall_facts ():
+    # A fact ∀x y. ... (a nested ∀) chains in show (it failed at
+    # "chain" in 0.27.0).
+    from sympy import symbols
+    a, b, c, x, y = symbols("a b c x y", real=True)
+    S = dict(a=a, b=b, c=c, x=x, y=y)
+    P_ax = Theorem("P_ax", "∀a b c x y. ok(a, b, c) → "
+                   "[a*x**2 + c*y**2 >= 0]", axiom=True, symbols=S)
+    G_ax = Theorem("G_ax", "∀a c. (∀x y. [a*x**2 + c*y**2 >= 0]) → "
+                   "good(a, c)", axiom=True, symbols=S)
+    pf = Proof("p1a", "∀a b c. ok(a, b, c) → good(a, c)", symbols=S)
+    pf.have("all", "∀x y. [a*x**2 + c*y**2 >= 0]", by_auto(P_ax),
+            using=["h1"])
+    assert pf.show(by_auto(G_ax), using=["all"]).verify()
+
+
+def test_proof_conjunction_by_its_facts ():
+    # The show of a conclusion C1 ∧ C2 using exactly the facts C1 and
+    # C2 (its lemma is True) closes both subgoals of the statement.
+    A1 = Theorem("A1", "∀a b. ok(a, b) → p(a)", axiom=True)
+    A2 = Theorem("A2", "∀a b. ok(a, b) → q(a)", axiom=True)
+    A3 = Theorem("A3", "∀a b. p(a) ∧ ok(a, b) → r(b)", axiom=True)
+    pf = Proof("pc", "∀a b. ok(a, b) → q(a) ∧ r(b)")
+    pf.have("hq", "q(a)", by_auto(A2), using=["h1"])
+    pf.have("hp", "p(a)", by_auto(A1), using=["h1"])
+    pf.have("hr", "r(b)", by_auto(A3), using=["hp", "h1"])
+    assert pf.show(by_auto(), using=["hq", "hr"]).verify()
+
+
+def test_proof_show_failure_message (monkeypatch):
+    import sympy_matrix_tools.fol as fol
+    from sympy_matrix_tools.fol import ProofError
+    A1 = Theorem("A1", "∀a. ok(a) → p(a)", axiom=True)
+    pf = Proof("pm", "∀a. ok(a) → p(a)")
+    pf.have("hp", "p(a)", by_auto(A1), using=["h1"])
+    # Make the chaining fail (and auto after it).
+    chained = []
+    auto = fol.auto
+    def chain (*args):
+        chained.append(1)
+    monkeypatch.setattr(fol, "_chain", chain)
+    monkeypatch.setattr(fol, "auto",
+                        lambda *a, **kw: None if chained else auto(*a, **kw))
+    with pytest.raises(ProofError,
+                       match="In pm, the lemmas did not chain at the "
+                       "fixed variables a"):
+        pf.show(by_auto(), using=["hp"])
+
+
+def test_proof_assume_in_written_order ():
+    n = Symbol("n", integer=True, positive=True)
+    T = {"n": n, "M": MatrixSymbol("M", n, n)}
+    st = "∀M. sym(M) ∧ psd(M) ∧ psd(-M) → M = ZeroMatrix(n, n)"
+    pf = Proof("p", st, symbols=T, assume=["s", "p", "q"])
+    assert str(pf.facts["s"]) == "PredApply(sym, M)"
+    assert str(pf.facts["q"]) == "PredApply(psd, -M)"
+    # The default names keep the order of SymPy (as before 0.28.0).
+    pf = Proof("p", st, symbols=T)
+    assert set(pf.facts) == {"h1", "h2", "h3"}
+
+
+def test_rewrite_inside_a_scaled_product ():
+    # x.T*M*y in 2*x.T*M*y (MatMul(2, x.T, M, y)), and (x.T - y.T)*M*(x
+    # - y) in -(x.T - y.T)*M*(x - y) (SymPy: (-x.T + y.T)*M*(x - y)).
+    n = Symbol("n", integer=True, positive=True)
+    T = {"n": n, "M": MatrixSymbol("M", n, n),
+         "x": MatrixSymbol("x", n, 1), "y": MatrixSymbol("y", n, 1)}
+    sw = Theorem("sw", "∀M x y. x.T*M*y = y.T*M*x", axiom=True, symbols=T)
+    for goal in ["2*x.T*M*y = 2*y.T*M*x",
+                 "3*x.T*M*y + x.T*M*y = 4*y.T*M*x"]:
+        assert Theorem("t", "∀M x y. x.T*M*y = y.T*M*x → " + goal,
+                       by_steps(by_rewrite_asm(), by_auto()),
+                       symbols=T).verify()
+        assert Theorem("t", "∀M x y. " + goal,
+                       by_steps(by_rewrite(sw), by_auto()),
+                       symbols=T).verify()
+    pol = Theorem("pol", "∀M x y. (x.T - y.T)*M*(x - y) = "
+                  "x.T*M*x - x.T*M*y - y.T*M*x + y.T*M*y", axiom=True,
+                  symbols=T)
+    assert Theorem("t", "∀M x y. -(x.T - y.T)*M*(x - y) = "
+                   "-(x.T*M*x - x.T*M*y - y.T*M*x + y.T*M*y)",
+                   by_steps(by_rewrite(pol), by_auto()), symbols=T).verify()
+    # Only the product inside: M*y in 2*x.T*M*y.
+    My = Theorem("My", "∀M y. M*y = y", axiom=True, symbols=T)
+    assert Theorem("t", "∀M x y. 2*x.T*M*y = 2*x.T*y",
+                   by_steps(by_rewrite(My), by_auto()), symbols=T).verify()
+
+
+def test_quadratic_form_inequality ():
+    # A 1×1 matrix in an inequality is its only entry (Trace), shown
+    # as written.
+    from sympy import Trace
+    from sympy_matrix_tools.logic_parser import parse_formula
+    from sympy_matrix_tools import formula_str
+    n = Symbol("n", integer=True, positive=True)
+    T = {"n": n, "M": MatrixSymbol("M", n, n), "N": MatrixSymbol("N", n, n),
+         "x": MatrixSymbol("x", n, 1), "y": MatrixSymbol("y", n, 1)}
+    f = parse_formula("∀M x. psd(M) → [x.T*M*x >= 0]", symbols=T)
+    assert f.has(Trace)
+    assert formula_str(f) == "∀M x. psd(M) → x.T*M*x >= 0"
+    assert parse_formula("∀M x. psd(M) → [x.T*M*x >= 0]", symbols=T) == f
+    psd_def = Theorem("psd_def", "∀M. psd(M) ↔ (∀x. [x.T*M*x >= 0])",
+                      axiom=True, symbols=T)
+    th = Theorem("u", "∀M N y. psd(M) ∧ M = N → [y.T*N*y >= 0]",
+                 by_steps(by_rewrite_asm(reverse=True), by_auto(psd_def)),
+                 symbols=T)
+    assert th.verify()
+    with pytest.raises(TypeError):
+        parse_formula("[M >= 0]", symbols=T)      # not 1×1
+
+
+def test_cas_on_a_premise ():
+    from sympy import symbols
+    a, b, c = symbols("a b c", real=True)
+    S = dict(a=a, b=b, c=c)
+    th = Theorem("t", "∀a b c. [a*(c + 1)**2/4 - b**2 >= 0] → "
+                 "[a*c**2/4 + a*c/2 + a/4 - b**2 >= 0]",
+                 by_steps(by_cas("expand", asm=0), by_auto()), symbols=S)
+    assert th.verify()
+    th = Theorem("t", "∀a b c. P(a) ∧ [a*(c + 1)**2/4 - b**2 >= 0] → "
+                 "[a*c**2/4 + a*c/2 + a/4 - b**2 >= 0]",
+                 by_steps(by_cas("expand", asm="[_ >= 0]"), by_auto()),
+                 symbols=S)
+    assert th.verify()
+    pf = Proof("pc", "∀a b c. [a*(c + 1)**2/4 - b**2 >= 0] → "
+               "[a*c**2/4 + a*c/2 + a/4 - b**2 >= 0]", symbols=S)
+    pf.have("v", "[a*(c + 1)**2/4 - b**2 >= 0]", by_auto(), using=["h1"])
+    assert pf.show(by_steps(by_cas("expand", asm="v"), by_auto()),
+                   using=["v"]).verify()
+    with pytest.raises(ValueError):     # nothing to expand there
+        Theorem("t", "∀a b. P(a) ∧ [a - b >= 0] → [a - b >= 0] ∨ Q(b)",
+                by_cas("expand", asm=0), symbols=S).verify()

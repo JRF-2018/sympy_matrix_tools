@@ -61,7 +61,10 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
     `PredApply(Wild("P"), x)`, and `?f(x)` in a term is
     `Apply(Wild("f"), x)`.
   * `[expr]` is any SymPy expression, e.g. `[x < 3]`, and `*φ` is
-    `FrozenGoal(φ)`, the goal of a proofstate.
+    `FrozenGoal(φ)`, the goal of a proofstate.  In an inequality, a
+    1×1 matrix expression is its only entry: `[x.T*M*x >= 0]` is
+    `Trace(x.T*M*x) >= 0` (SymPy does not compare matrices), shown as
+    `x.T*M*x >= 0`.
   * `symbols={"t": t}` gives the objects for free names, and
     `predicates={"b": Predicate("b")}` applies SymPy predicates instead
     of `PredApply`.
@@ -386,7 +389,11 @@ True
 
 Here `nonneg(a)` means a ≥ 0 for a 1×1 matrix `a` (a quadratic form
 `x.T*M*x` is a 1×1 matrix in SymPy), and `psd(M)` means that `M` is
-positive semidefinite.  These are axioms of our own, not part of the
+positive semidefinite.  (Since 0.28.0 the inequality can be written
+too: `"∀M. psd(M) ↔ (∀x. [x.T*M*x >= 0])"` reads the 1×1 matrix as
+its only entry, `Trace(x.T*M*x)`.  The predicate is kept here because
+`nonneg_add` is about 1×1 matrices; for inequalities, the axioms
+about numbers would be about such entries.)  These are axioms of our own, not part of the
 library.  A theorem whose conclusion is `↔` (or `∧`) is used by the
 tactics as its parts, i.e. in both directions.
 
@@ -446,6 +453,14 @@ proof but the sign that the subgoal is false.
     A failure says why in `verify()`.  Write `at="F(k + 2)"` for the
     term itself; `_` unifies with offsets, so `F(_ + 2)` finds
     `F(k + 3)` too.
+  * A product of consecutive factors inside a matrix product is
+    rewritten too, though SymPy flattens it: `x.T*M*y` in
+    `2*x.T*M*y` (`MatMul(2, x.T, M, y)`), and `(x.T - y.T)*M*(x - y)`
+    in `-(x.T - y.T)*M*(x - y)`, which SymPy makes
+    `(-x.T + y.T)*M*(x - y)`.  This is tried when no subterm matches,
+    with the default `occurrence` (not with `at=`, `"any"` or
+    `"all"`).  A matrix metavariable takes only matrices of its
+    shape: `?M` of `∀M. M*y = y` (n×n) does not take `x.T*M` (1×n).
   * `asm=` of `by_rewrite` and `by_rewrite_asm` rewrites a premise of
     the subgoal instead of its conclusion (`rw ... at h` of Lean): its
     number, a pattern of it (`asm="G(m(_, _))"`), the formula, or in a
@@ -471,9 +486,12 @@ proof but the sign that the subgoal is false.
     → C`, where each variable has a premise `Contains(v, S)` with a
     finite `S` (`FiniteSet`, `Range`), by computing it for every
     element (see "Finite models" below).
-  * `by_cas(func="doit", index=0)` applies a computation of SymPy (a
-    function or a method name such as `"expand"`) to the terms in the
-    conclusion of the subgoal.  (`logic_tools.cas_goal`.)
+  * `by_cas(func="doit", index=0, asm=None)` applies a computation of
+    SymPy (a function or a method name such as `"expand"`) to the
+    terms in the conclusion of the subgoal; with `asm=`, to a premise
+    instead (as `asm=` of `by_rewrite`: its number, a pattern such as
+    `asm="[_ >= 0]"`, or in a `Proof` the name of a fact).  It fails
+    if nothing changes.  (`logic_tools.cas_goal`.)
   * `by_induct(rule, var, index=0)` is induction on the bound
     variable named `var` of the subgoal, like `induct` of Isabelle.
     `rule` is an induction axiom with one predicate variable, e.g.
@@ -586,9 +604,19 @@ the assumptions are named `h1`, `h2`, ... (or by `assume`), and
     the fixed variables (which are constants there, so that a lemma
     about `n > 1/e` is not used for `e > 1/n`), and the fixed
     variables are bound again by `∀` (forall introduction).
+    A fact may have its own `∀` (`have("all", "∀x y. [...]", ...)`),
+    and a conclusion `C1 ∧ C2` may be shown from the facts `C1` and
+    `C2`.  If the lemmas do not chain, the error says where: "In p,
+    the lemmas did not chain at the fixed variables a b c; nothing
+    proves ...".
   * `print(proof)` shows the proof as text.
 
 In formulas of a `Proof`, the names of `xs` are the fixed variables.
+The default names `h1`, `h2`, ... follow the order of SymPy's normal
+form, which may differ from the order written (`sym(M) ∧ psd(M)`
+may give `h1: psd(M)`); `print(pf)` or `pf.facts` shows them.  The
+names given by `assume=[...]` follow the order written (since
+0.28.0), so prefer them when there are several assumptions.
 
 ```python
 >>> le_def = Theorem("le_def", "∀A B. mat_le(A, B) ↔ psd(B - A)",

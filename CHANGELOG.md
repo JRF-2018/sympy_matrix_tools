@@ -5,6 +5,41 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.28.0] - 2026-12-06
+
+### Fixed
+- `Proof.show` failed at "chain" when a fact had its own `∀`
+  (`have("all", "∀x y. [...]", ...)`): the lemmas are now chained in
+  the normal form, as the subgoals are.
+- `Proof.show` failed at "structured proof" for a conclusion `C1 ∧ C2`
+  shown from the facts `C1` and `C2`: the statement splits into a
+  subgoal for each part, and each is now closed by its part.
+- When the lemmas of `Proof.show` did not chain, the fallback (auto
+  with the lemmas) never ran, because the chained theorem was
+  verified first as a theorem used.
+- A matrix metavariable takes only matrices of its shape: `?M` of
+  `∀M. M*y = y` (n×n) took `x.T*M` (1×n) in `x.T*M*y`.
+
+### Added
+- A rewrite also finds a product of consecutive factors inside a
+  matrix product that SymPy flattens: `x.T*M*y` in `2*x.T*M*y`, and
+  `(x.T - y.T)*M*(x - y)` in `-(x.T - y.T)*M*(x - y)` (which SymPy
+  makes `(-x.T + y.T)*M*(x - y)`).  It is tried when no subterm
+  matches, with the default `occurrence` and without `at=`.
+- In `parse_formula`, a 1×1 matrix expression in an inequality is its
+  only entry: `[x.T*M*x >= 0]` is `Trace(x.T*M*x) >= 0` (SymPy
+  compares no matrix), shown as `x.T*M*x >= 0`.
+- `by_cas(func, asm=...)` (and `cas_goal(..., asm=...)`) applies the
+  computation to a premise: its number, a pattern, or in a `Proof`
+  the name of a fact.
+- Patterns inside brackets: `"[_ >= 0]"`, `"[?x > 0]"`.
+- When `Proof.show` fails, the error says why: "In p, the lemmas did
+  not chain at the fixed variables a b c; nothing proves ...", or
+  that the chained lemmas did not give the statement.
+- The names given by `Proof(..., assume=[...])` follow the order of
+  the assumptions as written.  (The default names `h1`, `h2`, ... keep
+  SymPy's order, as before.)
+
 ## [0.27.0] - 2026-12-06
 
 ### Added
