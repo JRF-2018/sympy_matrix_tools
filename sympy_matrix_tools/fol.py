@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.32.0' # Time-stamp: <2026-12-06T12:43:52Z>
+__version__ = '0.34.0' # Time-stamp: <2026-12-06T13:47:29Z>
 
 import itertools
 import re
@@ -1029,14 +1029,19 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     def resolve (facts):
         if isinstance(asm, str) and asm in facts:
             cell[0] = facts[asm]
+    def attempt (z, i, a):
+        return rewrite_goal(z, _st(eq), index=i, reverse=reverse,
+                            num=num, occurrence=occurrence,
+                            side=_side(side), at=at, asm=a,
+                            symbols=symbols)
     def proof (z):
         i = _pick(z, cond)
         if i is None:
             return None
-        return _why(rewrite_goal(z, _st(eq), index=i, reverse=reverse,
-                                 num=num, occurrence=occurrence,
-                                 side=_side(side), at=at, asm=cell[0],
-                                 symbols=symbols), at)
+        y = _why(attempt(z, i, cell[0]), at)
+        if y is None and cell[0] is None and _failure[0] is None:
+            _failure[0] = _rewrite_hint(z, i, attempt, _name(eq))
+        return y
     opt = _occ_opt(occurrence)
     opt += _index_opt(index) + _asm_opt(at, asm)
     t = _tactic(proof, "rewrite%s(%s%s%s)" % (
@@ -1101,6 +1106,32 @@ def _occ_opt (occurrence):
     if occurrence is None:
         return ""
     return ", occurrence=%r" % (occurrence,)
+
+
+def _rewrite_hint (z, i, attempt, name):
+    # Why rewrite(name) did not apply to the conclusion of the subgoal
+    # i: where it does apply (a premise, or another subgoal), if
+    # anywhere.
+    try:
+        prems = get_syms_prems_concl(z)[1]
+        sub = prems[i]
+        inner = get_syms_prems_concl(sub)[1]
+        for k, p in enumerate(inner):
+            if attempt(z, i, k) is not None:
+                return ("rewrite(%s) does not apply to the conclusion "
+                        "of the subgoal %d (%s), but to its premise %s; "
+                        "rewrite it with asm=%d (or a pattern of it)."
+                        % (name, i, formula_str(sub), formula_str(p), k))
+        for j in range(len(prems)):
+            if j != i and attempt(z, j, None) is not None:
+                return ("rewrite(%s) does not apply to the subgoal %d "
+                        "(%s), but to the subgoal %d (%s); choose it "
+                        "with index= (or by_each)."
+                        % (name, i, formula_str(sub), j,
+                           formula_str(prems[j])))
+    except Exception:
+        pass
+    return None
 
 
 def _why (y, at):
@@ -1244,6 +1275,8 @@ def _evaluate (e, sub=None):
     explicit matrix before it is compared with others."""
     if sub and e in sub:
         return sub[e]
+    if e == Bot:
+        return false        # ⊥ (¬A is A → ⊥)
     if e.is_Atom or isinstance(e, MatrixBase):
         return e
     if sub and not (e.free_symbols & set(sub)) \

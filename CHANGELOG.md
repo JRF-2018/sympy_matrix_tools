@@ -5,6 +5,20 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.34.0] - 2026-12-06
+
+### Fixed
+- `by_enum` computes `⊥` as false, so a premise `¬(x1 = x2)` (which is
+  `x1 = x2 → ⊥`) cuts the cases like `Ne(x1, x2)`; a subgoal with it
+  was left unproved.
+
+### Added
+- When `by_rewrite` does not apply to the conclusion of the subgoal
+  but to one of its premises (or to another subgoal), the error says
+  so and how to choose it (`asm=2`, or `index=`).  E.g. after `↔` is
+  split, `out(x1, x2) > 0` may be a premise.
+
+
 ## [0.33.0] - 2026-12-06
 
 ### Fixed

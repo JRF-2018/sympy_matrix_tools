@@ -492,7 +492,10 @@ proof but the sign that the subgoal is false.
     the subgoal instead of its conclusion (`rw ... at h` of Lean): its
     number, a pattern of it (`asm="G(m(_, _))"`), the formula, or in a
     `Proof` the name of a fact (`asm="h1"`).  The conditions stay
-    under the original premises.  With `by_rewrite_asm`, the equation
+    under the original premises.  When `by_rewrite` fails on the
+    conclusion but applies to a premise (or to another subgoal), the
+    error says so (`... but to its premise out(x, x1) > 0; rewrite it
+    with asm=2`).  With `by_rewrite_asm`, the equation
     is another premise, and `num` counts the equations among the
     others.
   * `by_rewrite_asm(num=0, index=0, reverse=False, occurrence=None)`
@@ -512,7 +515,14 @@ proof but the sign that the subgoal is false.
   * `by_enum(index=None)` proves a subgoal `∀vs. Contains(v, S) ∧ ...
     → C`, where each variable has a premise `Contains(v, S)` with a
     finite `S` (`FiniteSet`, `Range`), by computing it for every
-    element (see "Finite models" below).
+    element (see "Finite models" below).  `⊥` is false there, so
+    `¬(x1 = x2)` (which is `x1 = x2 → ⊥`) works as `Ne(x1, x2)`.  A
+    function given by an axiom `∀x1 x2. out(x1, x2) = ...` is
+    rewritten first, in the conclusions and in the premises:
+    `by_steps(by_each(by_rewrite(out_def)), by_rewrite(out_def,
+    asm="[out(_, _) > 0]"), by_enum())` (a `↔` splits into two
+    subgoals, one with `out` in a premise); or give `out` as a
+    `Lambda` in `symbols`.
   * `by_cas(func="doit", index=0, asm=None)` applies a computation of
     SymPy (a function or a method name such as `"expand"`) to the
     terms in the conclusion of the subgoal; with `asm=`, to a premise

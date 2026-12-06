@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.32.0' # Time-stamp: <2026-12-06T12:43:52Z>
+__version__ = '0.34.0' # Time-stamp: <2026-12-06T13:47:29Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -553,6 +553,34 @@ def test_relativized_models ():
                                          Eq(a * b, b * a))))
     with pytest.raises(ValueError):
         Theorem("comm_D4", comm, by_enum()).verify()
+
+
+def test_enum_with_negation ():
+    # ¬(x1 = x2) is x1 = x2 → ⊥, which by_enum computes (⊥ is false);
+    # it left a subgoal in 0.33.0.
+    from sympy import Contains, FiniteSet, Ne, Function, Eq, Rational
+    SY = {"Contains": Contains, "FiniteSet": FiniteSet, "Ne": Ne}
+    D = "∀x1 x2. Contains(x1, FiniteSet(0, 1)) ∧ Contains(x2, FiniteSet(0, 1))"
+    for c in ["Ne(x1, x2)", "¬(x1 = x2)"]:
+        assert Theorem("t", D + " → ([(x1 - x2)**2 > 0] ↔ %s)" % c,
+                       by_enum(), symbols=SY).verify()
+    with pytest.raises(ValueError):
+        Theorem("t", D + " → ([(x1 - x2)**2 > 1] ↔ ¬(x1 = x2))",
+                by_enum(), symbols=SY).verify()
+    # A rewrite that applies to a premise, not the conclusion, says so.
+    x1, x2 = symbols("x1 x2")
+    out = Function("out")
+    out_def = Theorem("out_def", ForAll(Lambda((x1, x2), Eq(
+        out(x1, x2), x1 + x2 - 2*x1*x2 - Rational(1, 2)))), axiom=True)
+    SY.update({"out": out})
+    st = D + " → ([out(x1, x2) > 0] ↔ Ne(x1, x2))"
+    with pytest.raises(ValueError, match=r"but to its premise .* asm=2"):
+        Theorem("x", st, by_steps(by_rewrite(out_def), by_enum()),
+                symbols=SY).verify()
+    assert Theorem("x", st, by_steps(
+        by_each(by_rewrite(out_def)),
+        by_rewrite(out_def, asm="[out(_, _) > 0]"), by_enum()),
+                   symbols=SY).verify()
 
 
 def test_choose_subgoals ():

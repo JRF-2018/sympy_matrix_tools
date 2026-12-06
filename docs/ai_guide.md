@@ -557,6 +557,9 @@ Limits to tell the user about:
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split
     `[s > 0] ∨ [s <= 0]` cannot be an axiom (SymPy makes it `True`).
     Write `False` or `⊥` for a conclusion that is a contradiction.
+  * `by_rewrite` rewrites the conclusion of a subgoal; after `↔` is
+    split, the term may be in a premise: use `asm=` (the error tells
+    which premise).  In `by_enum`, `¬(x = y)` works as `Ne(x, y)`.
   * A case split in a `Proof`: `have` the disjunction (`sp`) and each
     case as an implication (`c1: [b > 0] → [a <= b]`, `c2: b = 0 →
     [a <= b]`), then `show(by_auto(), using=["sp", "c1", "c2"])`.  This
