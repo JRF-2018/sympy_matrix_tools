@@ -5,6 +5,17 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.33.0] - 2026-12-06
+
+### Fixed
+- Unification no longer binds a matrix variable to a number variable
+  (or a matrix variable of another shape) when it matches two `∀`.
+  `by_auto(le_tr)` with `le_tr: ∀s t r. [s <= t] ∧ [t <= r] → [s <=
+  r]` on a subgoal with matrix variables (`∀A B x. ...`) stopped with
+  `TypeError: Invalid comparison of non-real _B`; it now proves it.  A
+  term that SymPy refuses there is skipped too.
+
+
 ## [0.32.0] - 2026-12-06
 
 ### Fixed

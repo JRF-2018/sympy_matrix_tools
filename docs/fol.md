@@ -1077,7 +1077,11 @@ would compute an axiom or the theorem away after the conversion.
   * `auto` is not complete; a long proof may need larger `depth` and
     `max_nodes`.  A proof step takes about 0.1 seconds.
   * A candidate step whose instance SymPy refuses, e.g. `[1/x > 0]`
-    with `x := 0` (`zoo > 0` raises `TypeError`), is skipped.
+    with `x := 0` (`zoo > 0` raises `TypeError`), is skipped.  So is
+    unifying `∀A B x. ...` (matrices) with `∀s t r. [s <= t] ∧ ...`
+    (numbers): a matrix variable is bound only to a matrix variable
+    of its shape (before 0.33.0, `by_auto(le_tr)` stopped with
+    `TypeError: Invalid comparison of non-real`).
   * `by_auto(div)` with `div: ∀a b c. [a > b] ∧ [c > 0] → [a/c > b/c]`
     does not find `a/c` in `e*n` (unification does not divide); give
     the terms by `div.instance(a=..., b=..., c=...)`.

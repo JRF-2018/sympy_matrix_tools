@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
+__version__ = '0.33.0' # Time-stamp: <2026-12-06T13:26:42Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -224,9 +224,21 @@ def _unify (s, t, sigma, local):
         sv, tv = s.signature, t.signature
         if len(sv) != len(tv):
             return
+        # A matrix variable is bound only to a matrix variable of its
+        # shape (∀A B x. ... and ∀s t r. [s <= t] differ).
+        if any(getattr(u, 'is_Matrix', False)
+               != getattr(v, 'is_Matrix', False)
+               or (getattr(u, 'is_Matrix', False)
+                   and not (_same_shape(u, v) or _same_shape(v, u)))
+               for u, v in zip(sv, tv)):
+            return
         ds = tuple(make_dummy(v, getattr(v, 'name', 'b')) for v in sv)
-        sb = s.expr.xreplace(dict(zip(sv, ds)))
-        tb = t.expr.xreplace(dict(zip(tv, ds)))
+        try:
+            sb = s.expr.xreplace(dict(zip(sv, ds)))
+            tb = t.expr.xreplace(dict(zip(tv, ds)))
+        except TypeError:
+            # SymPy refuses the term (e.g. a comparison of a matrix).
+            return
         yield from _unify(sb, tb, sigma, local | set(ds))
         return
 

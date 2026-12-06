@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
+__version__ = '0.33.0' # Time-stamp: <2026-12-06T13:26:42Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -605,6 +605,27 @@ def test_rewrite_inside_a_scaled_product ():
     My = Theorem("My", "∀M y. M*y = y", axiom=True, symbols=T)
     assert Theorem("t", "∀M x y. 2*x.T*M*y = 2*x.T*y",
                    by_steps(by_rewrite(My), by_auto()), symbols=T).verify()
+
+
+def test_scalar_rule_with_matrix_variables ():
+    # Unifying ∀A B x. ... with ∀s t r. [s <= t] ∧ ... put a matrix
+    # into an inequality (TypeError: Invalid comparison of non-real
+    # _B) in 0.32.0; such binders do not unify.
+    from sympy import symbols, Trace
+    n = Symbol("n", integer=True, positive=True)
+    s, t, r = symbols("s t r", real=True)
+    S = {"n": n, "s": s, "t": t, "r": r,
+         "A": MatrixSymbol("A", n, n), "B": MatrixSymbol("B", n, n),
+         "M": MatrixSymbol("M", n, n), "x": MatrixSymbol("x", n, 1),
+         "y": MatrixSymbol("y", n, 1)}
+    le_tr = Theorem("le_tr", "∀s t r. [s <= t] ∧ [t <= r] → [s <= r]",
+                    axiom=True, symbols=S)
+    inside_def = Theorem("inside_def", "∀M y. inside(M, y) ↔ "
+                         "[Trace(y.T*M*y) <= 1]", axiom=True, symbols=S)
+    th = Theorem("p", "∀A B x. [Trace(x.T*A*x) <= Trace(x.T*B*x)] ∧ "
+                 "[Trace(x.T*B*x) <= 1] → inside(A, x)",
+                 by_steps(by_rule(inside_def), by_auto(le_tr)), symbols=S)
+    assert th.verify()
 
 
 def test_quadratic_form_inequality ():
