@@ -612,11 +612,11 @@ the assumptions are named `h1`, `h2`, ... (or by `assume`), and
   * `print(proof)` shows the proof as text.
 
 In formulas of a `Proof`, the names of `xs` are the fixed variables.
-The default names `h1`, `h2`, ... follow the order of SymPy's normal
-form, which may differ from the order written (`sym(M) ∧ psd(M)`
-may give `h1: psd(M)`); `print(pf)` or `pf.facts` shows them.  The
-names given by `assume=[...]` follow the order written (since
-0.28.0), so prefer them when there are several assumptions.
+The assumptions are named in the order written (since 0.29.0; before,
+in the order of SymPy's normal form): `sym(M) ∧ psd(M) → ...` gives
+`h1: sym(M)` and `h2: psd(M)`, and so do the names of `assume=[...]`.
+`print(pf)` or `pf.facts` shows them.  (A statement given as a SymPy
+formula, not a string, keeps SymPy's order.)
 
 ```python
 >>> le_def = Theorem("le_def", "∀A B. mat_le(A, B) ↔ psd(B - A)",
@@ -752,8 +752,8 @@ evaluates them to `True` and they vanish.
 **Function variables directly.**  A statement can also bind the
 operation itself and assume the axioms; the parser reads `m(a, b)`
 with a bound `m` as `Apply(m, a, b)`.  `by_rewrite_asm` rewrites by
-the assumed axioms, named `h1`, `h2`, ... as `print(pf)` shows (in
-the order of SymPy, not as written).
+the assumed axioms, named `h1`, `h2`, ... in the order written, as
+`print(pf)` shows.
 
 ```python
 >>> pf = Proof("inv_uniq2", "∀m e inv a b. (∀x y z. m(m(x, y), z) = "
@@ -762,17 +762,17 @@ the order of SymPy, not as written).
 >>> print(pf)
 proof inv_uniq2: ∀m e inv a b. (∀x y z. m(m(x, y), z) = m(x, m(y, z))) ∧ (∀x. m(e, x) = x) ∧ (∀x. m(x, e) = x) ∧ (∀x. m(inv(x), x) = e) ∧ m(a, b) = e → b = inv(a)
   fix m e inv a b
-  assume h1: m(a, b) = e
+  assume h1: ∀x y z. m(m(x, y), z) = m(x, m(y, z))
   assume h2: ∀x. m(e, x) = x
   assume h3: ∀x. m(x, e) = x
   assume h4: ∀x. m(inv(x), x) = e
-  assume h5: ∀x y z. m(m(x, y), z) = m(x, m(y, z))
+  assume h5: m(a, b) = e
 >>> pf.have("p", "m(inv(a), m(a, b)) = b",
-...         by_steps(by_rewrite_asm("h5", reverse=True), by_rewrite_asm("h4"),
-...                  by_rewrite_asm("h2"), by_auto()), using=["h5", "h4", "h2"])
+...         by_steps(by_rewrite_asm("h1", reverse=True), by_rewrite_asm("h4"),
+...                  by_rewrite_asm("h2"), by_auto()), using=["h1", "h4", "h2"])
 >>> pf.have("q", "m(inv(a), m(a, b)) = inv(a)",
-...         by_steps(by_rewrite_asm("h1"), by_rewrite_asm("h3"), by_auto()),
-...         using=["h1", "h3"])
+...         by_steps(by_rewrite_asm("h5"), by_rewrite_asm("h3"), by_auto()),
+...         using=["h5", "h3"])
 >>> pf.show(by_auto(same), using=["p", "q"]).verify()
 True
 

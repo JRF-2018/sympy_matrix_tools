@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
+__version__ = '0.29.0' # Time-stamp: <2026-12-06T10:01:45Z>
 
 import itertools
 import re
@@ -1521,8 +1521,9 @@ class Proof:
     """A structured proof in forward style, like Isar of Isabelle.
 
     The statement ForAll xs. H1 & ... -> C is proved by fixing xs,
-    assuming H1, ... (named h1, h2, ... or by assume) and deriving
-    facts by have(name, formula, by, using) until show(by, using)
+    assuming H1, ... (named h1, h2, ... in the order written, or by
+    assume) and deriving facts by have(name, formula, by, using) until
+    show(by, using)
     derives C.  Each step is a lemma ForAll xs. (used facts -> formula)
     proved by its tactic at once, so a wrong step raises ValueError
     where it is.  show() returns the theorem, whose proof combines the
@@ -1544,10 +1545,8 @@ class Proof:
         self.fixed, prems, self.concl = _peel(statement)
         for v in self.fixed:
             self.symbols[str(v.name)] = v
-        if assume is not None and self.source is not None:
-            # The names of assume= are in the order written.  (The
-            # default names h1, h2, ... keep the order of SymPy, as
-            # before.)
+        if self.source is not None:
+            # The assumptions in the order written (SymPy sorts And).
             prems = _written_order(prems, self.source, self.symbols)
         names = list(assume) if assume is not None \
             else ["h%d" % (i + 1) for i in range(len(prems))]

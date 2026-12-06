@@ -550,9 +550,10 @@ Limits to tell the user about:
     (`Trace(x.T*M*x)`, shown as `x.T*M*x >= 0`).  The axioms about
     numbers then apply to that entry as one term: `[2*x.T*M*x >= 0]`
     is `Trace(2*x.T*M*x) >= 0`, not `2*Trace(x.T*M*x) >= 0`.
-  * The assumptions of a `Proof` are named `h1`, `h2`, ... in SymPy's
-    order, not the order written; check `print(pf)`, or name them by
-    `assume=[...]`, which follows the order written.
+  * The assumptions of a `Proof` are named `h1`, `h2`, ... in the
+    order written (since 0.29.0) when the statement is a string; a
+    statement given as a SymPy formula keeps SymPy's order.  Check
+    `print(pf)`, or name them by `assume=[...]`.
   * `by_cas("expand")` works on the conclusion; for a premise, give
     `asm=` (`by_cas("expand", asm="v")` in a `Proof`, or a pattern
     `asm="[_ >= 0]"`).  It fails if nothing changes.

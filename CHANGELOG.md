@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.29.0] - 2026-12-06
+
+### Changed
+- The assumptions of a `Proof` are named `h1`, `h2`, ... in the order
+  written (they were in the order of SymPy's normal form, which sorts
+  `And`): `"∀e N n. [e > 0] ∧ [N > 1/e] ∧ [n > N] → ..."` gives
+  `h2: N > 1/e` and `h3: n > N` (it gave them the other way round).
+  A statement given as a SymPy formula, not a string, keeps SymPy's
+  order.  Check the names with `print(pf)` if a proof uses them.
+
 ## [0.28.0] - 2026-12-06
 
 ### Fixed
@@ -37,8 +47,8 @@ tagged as `vX.Y.Z` on GitHub.
   not chain at the fixed variables a b c; nothing proves ...", or
   that the chained lemmas did not give the statement.
 - The names given by `Proof(..., assume=[...])` follow the order of
-  the assumptions as written.  (The default names `h1`, `h2`, ... keep
-  SymPy's order, as before.)
+  the assumptions as written.  (The default names `h1`, `h2`, ... kept
+  SymPy's order in 0.28.0; see 0.29.0.)
 
 ## [0.27.0] - 2026-12-06
 

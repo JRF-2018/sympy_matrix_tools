@@ -571,9 +571,13 @@ def test_proof_assume_in_written_order ():
     pf = Proof("p", st, symbols=T, assume=["s", "p", "q"])
     assert str(pf.facts["s"]) == "PredApply(sym, M)"
     assert str(pf.facts["q"]) == "PredApply(psd, -M)"
-    # The default names keep the order of SymPy (as before 0.28.0).
+    # So do the default names (since 0.29.0).
     pf = Proof("p", st, symbols=T)
-    assert set(pf.facts) == {"h1", "h2", "h3"}
+    assert str(pf.facts["h1"]) == "PredApply(sym, M)"
+    assert str(pf.facts["h3"]) == "PredApply(psd, -M)"
+    pf = Proof("p", "∀e N n. [e > 0] ∧ [N > 1/e] ∧ [n > N] → [e > 1/n]")
+    assert [str(pf.facts[h]) for h in ["h1", "h2", "h3"]] == \
+        ["e > 0", "N > 1/e", "n > N"]
 
 
 def test_rewrite_inside_a_scaled_product ():
