@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
+__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
 
 import re
 import functools
@@ -19,7 +19,7 @@ import operator
 from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
-    MatMul, MatAdd, Transpose, Mul, GreaterThan, LessThan, \
+    MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
     StrictGreaterThan, StrictLessThan
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
@@ -2001,6 +2001,23 @@ def _map_terms (z, func):
     return z
 
 
+def trace_entry (e):
+    """The trace of each 1×1 matrix in e as its only entry, computed
+    (X[0, 0].doit()): e.g. Trace(e(i).T*M*e(j)) for unit vectors e(i)
+    given as FunctionMatrix becomes M[i, j] (as a Piecewise on the
+    range of i and j).  SymPy's Trace(X).doit() does not do it for a
+    product.  by_cas("entry") applies it."""
+    return e.replace(
+        lambda u: isinstance(u, Trace) and getattr(u.arg, 'shape', None)
+        == (1, 1),
+        lambda u: u.arg[0, 0].doit())
+
+
+# The computations that cas_goal (by_cas) knows by name, besides the
+# methods of the terms (e.g. "doit", "expand").
+CAS_FUNCTIONS = {"entry": trace_entry}
+
+
 def cas_goal (proofstate, func="doit", index=0, asm=None, symbols=None):
     """Apply a computation of SymPy to the terms in the conclusion of
     the subgoal of the index, e.g. "doit" turns x.T*0*x into 0.  func
@@ -2019,7 +2036,12 @@ def cas_goal (proofstate, func="doit", index=0, asm=None, symbols=None):
     prem 0: P(2*x + 1)
     gl*: P(-x**2 + (x + 1)**2)
     """
-    f = (lambda e: getattr(e, func)()) if isinstance(func, str) else func
+    if isinstance(func, str) and func in CAS_FUNCTIONS:
+        f = CAS_FUNCTIONS[func]
+    elif isinstance(func, str):
+        f = lambda e: getattr(e, func)()
+    else:
+        f = func
     gvs, prems, il = get_syms_prems_concl(proofstate)
     if index < 0:
         index += len(prems)     # from the end, as in Python

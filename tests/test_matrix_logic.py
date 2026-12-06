@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.33.0' # Time-stamp: <2026-12-06T13:26:42Z>
+__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -765,3 +765,68 @@ def test_steps_after_the_proof_are_not_needed (capsys):
                  by_steps(by_rewrite_asm(), by_cas("doit")), symbols=S)
     assert th.verify(verbose=True)
     assert "step 2, cas(doit): not needed" in capsys.readouterr().out
+
+
+def test_bound_variable_in_a_shape ():
+    # ∀k M. ... with M of shape (k + 1)×(k + 1): renaming k did not
+    # rename the shape, and an instance became another statement.
+    k = Symbol("k", integer=True, nonnegative=True)
+    T = {"k": k, "M": MatrixSymbol("M", k + 1, k + 1),
+         "x": MatrixSymbol("x", k + 1, 1), "y": MatrixSymbol("y", k + 1, 1)}
+    with pytest.raises(ValueError, match="in the shape of the matrix"):
+        Theorem("ext_k", "∀k. (∀M. (∀x y. x.T*M*y = ZeroMatrix(1, 1)) → "
+                "M = ZeroMatrix(k + 1, k + 1))", axiom=True, symbols=T)
+    # A free size is fine.
+    n = Symbol("n", integer=True, positive=True)
+    S = {"n": n, "M": MatrixSymbol("M", n, n)}
+    assert Theorem("t", "∀M. M = M", by_auto(), symbols=S).verify()
+
+
+def test_entry_of_unit_vectors ():
+    # by_cas("entry"): Trace(e(i).T*M*e(j)) is M[i, j], with unit
+    # vectors as FunctionMatrix; ext is proved from the entries.
+    from sympy import symbols, FunctionMatrix, KroneckerDelta, Piecewise, \
+        Trace
+    n = Symbol("n", integer=True, positive=True)
+    i, j, k, l, p = symbols("i j k l p", integer=True, nonnegative=True)
+    s, t = symbols("s t", real=True)
+    a, b = symbols("a b")
+    M = MatrixSymbol("M", n, n)
+    unit = Lambda(p, FunctionMatrix(n, 1, Lambda((k, l),
+                                                  KroneckerDelta(k, p))))
+    S = {"n": n, "M": M, "i": i, "j": j, "s": s, "t": t, "a": a, "b": b,
+         "Trace": Trace, "Piecewise": Piecewise, "e": unit,
+         "x": MatrixSymbol("x", n, 1), "y": MatrixSymbol("y", n, 1)}
+    ax = lambda name, f: Theorem(name, f, axiom=True, symbols=S)
+    ent_ext = ax("ent_ext", "∀M. (∀i j. [i < n] ∧ [j < n] → M[i, j] = 0) "
+                 "→ M = ZeroMatrix(n, n)")
+    pw = ax("pw", "∀s t a b. [s <= t] → Piecewise((a, s <= t), (b, True)) "
+            "= a")
+    lt_le = ax("lt_le", "∀i. [i < n] → [i <= n - 1]")
+    pf = Proof("unit_entry", "∀M i j. [i < n] ∧ [j < n] → "
+               "Trace(e(i).T*M*e(j)) = M[i, j]", symbols=S)
+    pf.have("i1", "[i <= n - 1]", by_auto(lt_le), using=["h1"])
+    pf.have("j1", "[j <= n - 1]", by_auto(lt_le), using=["h2"])
+    unit_entry = pf.show(by_steps(
+        by_cas("entry"), by_rewrite(pw, side=by_auto()),
+        by_rewrite(pw, side=by_auto()), by_auto()), using=["i1", "j1"])
+    assert "cas(entry)" in str(pf)
+    pf = Proof("ext", "∀M. (∀x y. x.T*M*y = ZeroMatrix(1, 1)) → "
+               "M = ZeroMatrix(n, n)", symbols=S)
+    ext = pf.show(by_steps(by_rule(ent_ext),
+                           by_rewrite(unit_entry, reverse=True,
+                                      side=by_auto()),
+                           by_rewrite_asm("h1"), by_auto()), using=["h1"])
+    assert ext.verify()
+    # A variable with real=True does not match M[i, j]; the error says
+    # so.
+    a2, b2 = symbols("a b", real=True)
+    S2 = dict(S, a=a2, b=b2)
+    pw2 = Theorem("pw2", "∀s t a b. [s <= t] → Piecewise((a, s <= t), "
+                  "(b, True)) = a", axiom=True, symbols=S2)
+    with pytest.raises(ValueError, match=r"its variable a had no "
+                       r"assumptions \(a: real=True\)"):
+        Theorem("x", "∀M i j. [i <= n - 1] → Piecewise((M[i, j], "
+                "i <= n - 1), (0, True)) = M[i, j]",
+                by_steps(by_rewrite(pw2, side=by_auto()), by_auto()),
+                symbols=S2).verify()

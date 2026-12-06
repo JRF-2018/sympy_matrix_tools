@@ -5,6 +5,26 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.36.0] - 2026-12-06
+
+### Fixed
+- A bound variable in the shape of a matrix, e.g. `∀k M. ...` with `M`
+  of shape `(k + 1)×(k + 1)`, is a `ValueError` when the theorem is
+  made.  Renaming `k` (to `k1`, or to `0` by `instance`) did not rename
+  the shape of `M`, so the statement silently became another one
+  (`M = ZeroMatrix(k1 + 1, k1 + 1)` is `False` by the shapes), e.g. an
+  axiom's instance `∀M. ¬(...)`.  Induction on the size of matrices is
+  not supported.
+
+### Added
+- `by_cas("entry")` (`logic_tools.trace_entry`): the trace of a 1×1
+  matrix as its only entry, computed; with unit vectors as
+  `FunctionMatrix`, `Trace(e(i).T*M*e(j))` becomes `M[i, j]`.
+- When a rewrite fails only because variables of the theorem have
+  assumptions (`real=True`) that a term is not known to satisfy (an
+  entry `M[i, j]`), the error says so.
+
+
 ## [0.35.0] - 2026-12-06
 
 ### Added

@@ -29,14 +29,14 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.35.0' # Time-stamp: <2026-12-06T13:55:57Z>
+__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
 
 import itertools
 import re
 import warnings
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
     MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S, Equality, \
-    Basic
+    Basic, Tuple
 from sympy.assumptions.assume import AppliedPredicate
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy import preorder_traversal
@@ -224,6 +224,29 @@ def _indent (text):
     return "\n".join("  " + l for l in text.split("\n"))
 
 
+def _check_bound_shapes (name, statement):
+    """ValueError if a bound variable is in the shape of a matrix, e.g.
+    ∀k M. ... with M of shape (k + 1)×(k + 1): renaming k (to k1, or
+    to 0 by instance) does not rename the shape of M, so the statement
+    would become another one (M = ZeroMatrix(k1 + 1, k1 + 1) is False
+    by the shapes).  Induction on the size is not supported."""
+    for lam in preorder_traversal(statement):
+        if not isinstance(lam, Lambda):
+            continue
+        sig = set(lam.signature)
+        for m in lam.atoms(MatrixSymbol):
+            vs = sig & Tuple(*m.shape).free_symbols
+            if vs:
+                v = sorted(vs, key=str)[0]
+                raise ValueError(
+                    "%s: the bound variable %s is in the shape of the "
+                    "matrix %s %s, which is not supported: renaming "
+                    "%s does not rename the shape.  Use a size that is "
+                    "not bound (a free symbol n), or make the matrices "
+                    "of each size separately." % (
+                        name, v, m.name, tuple(m.shape), v))
+
+
 class Theorem:
     """A named statement with its proof.
 
@@ -270,6 +293,7 @@ class Theorem:
             self.source = " ".join(statement.split())
             statement = parse_formula(statement, symbols=symbols)
         self.name = name
+        _check_bound_shapes(name, statement)
         # The statement as written, for printing.
         self.given = statement
         self.statement = and_implication_normal_form(statement)
@@ -1029,18 +1053,19 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     def resolve (facts):
         if isinstance(asm, str) and asm in facts:
             cell[0] = facts[asm]
-    def attempt (z, i, a):
-        return rewrite_goal(z, _st(eq), index=i, reverse=reverse,
-                            num=num, occurrence=occurrence,
-                            side=_side(side), at=at, asm=a,
-                            symbols=symbols)
+    def attempt (z, i, a, st=None):
+        return rewrite_goal(z, _st(eq) if st is None else st, index=i,
+                            reverse=reverse, num=num,
+                            occurrence=occurrence, side=_side(side),
+                            at=at, asm=a, symbols=symbols)
     def proof (z):
         i = _pick(z, cond)
         if i is None:
             return None
         y = _why(attempt(z, i, cell[0]), at)
-        if y is None and cell[0] is None and _failure[0] is None:
-            _failure[0] = _rewrite_hint(z, i, attempt, _name(eq))
+        if y is None and _failure[0] is None:
+            _failure[0] = _rewrite_hint(z, i, attempt, _name(eq),
+                                        _st(eq), cell[0])
         return y
     opt = _occ_opt(occurrence)
     opt += _index_opt(index) + _asm_opt(at, asm)
@@ -1108,27 +1133,67 @@ def _occ_opt (occurrence):
     return ", occurrence=%r" % (occurrence,)
 
 
-def _rewrite_hint (z, i, attempt, name):
+def _rewrite_hint (z, i, attempt, name, st, asm):
     # Why rewrite(name) did not apply to the conclusion of the subgoal
-    # i: where it does apply (a premise, or another subgoal), if
-    # anywhere.
+    # i (or to its premise asm): where it does apply (a premise, or
+    # another subgoal), or that it would without the assumptions of
+    # its variables (e.g. a real=True variable and M[i, j], which is
+    # not known to be real).
     try:
         prems = get_syms_prems_concl(z)[1]
         sub = prems[i]
         inner = get_syms_prems_concl(sub)[1]
-        for k, p in enumerate(inner):
-            if attempt(z, i, k) is not None:
-                return ("rewrite(%s) does not apply to the conclusion "
-                        "of the subgoal %d (%s), but to its premise %s; "
-                        "rewrite it with asm=%d (or a pattern of it)."
-                        % (name, i, formula_str(sub), formula_str(p), k))
-        for j in range(len(prems)):
-            if j != i and attempt(z, j, None) is not None:
-                return ("rewrite(%s) does not apply to the subgoal %d "
-                        "(%s), but to the subgoal %d (%s); choose it "
-                        "with index= (or by_each)."
-                        % (name, i, formula_str(sub), j,
-                           formula_str(prems[j])))
+        if asm is None:
+            for k, p in enumerate(inner):
+                if attempt(z, i, k) is not None:
+                    return ("rewrite(%s) does not apply to the "
+                            "conclusion of the subgoal %d (%s), but to "
+                            "its premise %s; rewrite it with asm=%d (or "
+                            "a pattern of it)." % (
+                                name, i, formula_str(sub),
+                                formula_str(p), k))
+            for j in range(len(prems)):
+                if j != i and attempt(z, j, None) is not None:
+                    return ("rewrite(%s) does not apply to the subgoal "
+                            "%d (%s), but to the subgoal %d (%s); choose "
+                            "it with index= (or by_each)."
+                            % (name, i, formula_str(sub), j,
+                               formula_str(prems[j])))
+        vs = get_syms_prems_concl(st)[0]
+        assumed = [v for v in vs if isinstance(v, Symbol)
+                   and not isinstance(v, Wild)
+                   and any(val for val in v.assumptions0.values())]
+        if assumed:
+            def works (drop):
+                plain = st.xreplace({v: Symbol(v.name) for v in drop})
+                return attempt(z, i, asm, and_implication_normal_form(
+                    plain)) is not None
+            if works(assumed):
+                # Keep the assumptions that do not matter.
+                drop = list(assumed)
+                for v in assumed:
+                    if works([w for w in drop if w != v]):
+                        drop.remove(v)
+                def orig (v):
+                    # The main assumptions (the others follow).
+                    d = v.assumptions0
+                    ks = [k for k in ("integer", "positive", "negative",
+                                      "nonnegative", "nonpositive",
+                                      "nonzero", "real") if d.get(k)]
+                    if "integer" in ks or len(ks) > 1:
+                        ks = [k for k in ks if k != "real"]
+                    return ", ".join("%s=True" % k for k in ks) \
+                        or "assumptions"
+                return ("rewrite(%s) would apply if %s %s had no "
+                        "assumptions (%s): a term there is not known to "
+                        "satisfy them (e.g. an entry M[i, j] is not known "
+                        "to be real).  Write such variables of the "
+                        "theorem without assumptions." % (
+                            name, "its variable" if len(drop) == 1
+                            else "its variables",
+                            " ".join(str(v) for v in drop),
+                            "; ".join("%s: %s" % (v, orig(v))
+                                      for v in drop)))
     except Exception:
         pass
     return None

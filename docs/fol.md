@@ -532,7 +532,13 @@ proof but the sign that the subgoal is false.
     terms in the conclusion of the subgoal; with `asm=`, to a premise
     instead (as `asm=` of `by_rewrite`: its number, a pattern such as
     `asm="[_ >= 0]"`, or in a `Proof` the name of a fact).  It fails
-    if nothing changes.  (`logic_tools.cas_goal`.)
+    if nothing changes.  (`logic_tools.cas_goal`.)  `by_cas("entry")`
+    turns the trace of a 1×1 matrix into its only entry, computed
+    (`X[0, 0].doit()`, `logic_tools.trace_entry`): with unit vectors
+    `e = Lambda(p, FunctionMatrix(n, 1, Lambda((k, l), KroneckerDelta(k,
+    p))))` in `symbols`, `Trace(e(i).T*M*e(j))` becomes `M[i, j]` (as a
+    `Piecewise` on the range of `i` and `j`).  SymPy's `doit` does not
+    do this for a product.
   * `by_induct(rule, var, index=0)` is induction on the bound
     variable named `var` of the subgoal, like `induct` of Isabelle.
     `rule` is an induction axiom with one predicate variable, e.g.
@@ -1090,6 +1096,18 @@ would compute an axiom or the theorem away after the conversion.
     `by_cas`, `Theorem.cas` and ledger theorems.
   * `auto` is not complete; a long proof may need larger `depth` and
     `max_nodes`.  A proof step takes about 0.1 seconds.
+  * A bound variable must not be in the shape of a matrix: `∀k M. ...`
+    with `M` of shape `(k + 1)×(k + 1)` is a `ValueError` (since
+    0.36.0).  Renaming `k` (to `k1`, or to `0` by an instance) did not
+    rename the shape of `M`, so the statement became another one (an
+    equation of matrices of different shapes is `False`).  So
+    induction on the size of matrices is not supported; prove the
+    statement for a free size `n` (e.g. by the entries, with
+    `by_cas("entry")`).
+  * A variable of a theorem with assumptions (`real=True`) matches
+    only terms that SymPy knows to satisfy them: an entry `M[i, j]` is
+    not known to be real.  When a rewrite fails for this reason, the
+    error says so; write such variables without assumptions.
   * A candidate step whose instance SymPy refuses, e.g. `[1/x > 0]`
     with `x := 0` (`zoo > 0` raises `TypeError`), is skipped.  So is
     unifying `∀A B x. ...` (matrices) with `∀s t r. [s <= t] ∧ ...`

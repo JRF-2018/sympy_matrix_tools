@@ -486,6 +486,14 @@ Limits to tell the user about:
 
 ## Pitfalls (SymPy 1.14)
 
+  * A bound variable in the shape of a matrix (`∀k M.` with `M` of
+    shape `(k + 1)×(k + 1)`) is an error: there is no induction on the
+    size.  Prove it for a free size `n`, e.g. by the entries:
+    `by_cas("entry")` turns `Trace(e(i).T*M*e(j))` (unit vectors as
+    `FunctionMatrix`) into `M[i, j]`.
+  * Variables of an axiom that should match any term (e.g. an entry
+    `M[i, j]`) need no assumptions; `real=True` would not match it.
+
   * `Eq(Grad(...), ZeroMatrix(...))` evaluates the gradient; pass
     `evaluate=False`.
   * `Grad(f, x)` needs `f` written explicitly in `x`; a symbol defined
