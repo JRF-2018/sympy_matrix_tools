@@ -29,10 +29,11 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
+__version__ = '0.26.0' # Time-stamp: <2026-12-06T04:53:19Z>
 
 import itertools
 import re
+import warnings
 from sympy import Symbol, Lambda, Implies, And, Or, Predicate, \
     MatrixSymbol, Wild, Dummy, sympify, Not, Equivalent, Eq, S, Equality, \
     Basic
@@ -999,7 +1000,7 @@ def _find_subgoal (z, x):
     return None
 
 
-def by_induct (rule, var, index=0):
+def by_induct (rule, var, index=0, joint=None):
     """A step of induction on the bound variable named var of the
     subgoal of the index, like induct of Isabelle.
 
@@ -1008,20 +1009,24 @@ def by_induct (rule, var, index=0):
 
       nat_induct: ∀Phi k. Phi(0) ∧ (∀j. Phi(j) → Phi(j + 1)) → Phi(k)
 
-    The predicate variable is instantiated with Lambda(var, C), where C
+    The variable is the one named var, or else the one whose name is
+    var with a number (k1, as the proofstate renames), or else the only
+    bound variable.  The predicate variable is instantiated with
+    Lambda(var, C), where C
     is the conclusion of the subgoal (with the premises that contain
     var), and the subgoal is resolved with the instance.  The subgoals
     of the base case and of the step remain.
 
-    index may be a list of subgoals, which are proved by one induction
-    on the conjunction of them, e.g. [0, 1] for ∀k. A(k) ∧ B(k), which
-    the proofstate splits into the subgoals ∀k. A(k) and ∀k1. B(k1)
-    (a loop invariant whose step needs both).  The variable of the
-    other subgoals is the one named var, or else the one whose name
-    is var with a number (k1), or else their only bound variable.
-    Otherwise index may be a pattern or a condition (see "Choosing
-    subgoals"); a condition with a number is a tuple, e.g. ("G(_)",
-    -1), since a list is of several subgoals.
+    index chooses the subgoal as in the other tactics (a number, a
+    pattern or a condition; see "Choosing subgoals").  joint is
+    instead a list of subgoals (each chosen as by index), which are
+    proved by one induction on the conjunction of them, e.g. [0, 1]
+    for ∀k. A(k) ∧ B(k), which the proofstate splits into the subgoals
+    ∀k. A(k) and ∀k1. B(k1) (a loop invariant whose step needs both).
+    The variable of each of them is the one named var, or else the
+    one whose name is var with a number (k1), or else its only bound
+    variable.  (index=[0, 1], a list of numbers only, is the
+    older way to write joint=[0, 1].)
     """
     if not isinstance(rule, Theorem):
         rule = Theorem("induction", rule, axiom=True)
@@ -1029,15 +1034,24 @@ def by_induct (rule, var, index=0):
            if any(a.function == v for a in rule.statement.atoms(PredApply))]
     if len(pvs) != 1:
         raise ValueError("%s must have one predicate variable." % rule.name)
-    # A list is of several subgoals; a tuple is a condition, e.g.
-    # ("concl", Equality).
-    joined = isinstance(index, list)
-    idxs = list(index) if joined else [index]
+    if isinstance(index, list) and index \
+       and all(isinstance(i, int) for i in index):
+        warnings.warn("by_induct(index=%r) is deprecated; use joint=%r."
+                      % (index, index), DeprecationWarning, stacklevel=2)
+        if joint is not None:
+            raise ValueError("by_induct: index and joint are both lists.")
+        index, joint = 0, index
+    if joint is not None and index != 0:
+        raise ValueError("by_induct: give index or joint, not both.")
+    joined = joint is not None
+    if joined and not isinstance(joint, (list, tuple)):
+        raise ValueError("by_induct: joint is a list of subgoals.")
+    idxs = list(joint) if joined else [index]
     if all(isinstance(i, int) for i in idxs) and len(set(idxs)) != len(idxs):
         raise ValueError("index has the same subgoal twice.")
     def variable (lvs, first):
         ks = [v for v in lvs if str(v.name) == var]
-        if not ks and not first:
+        if not ks:
             ks = [v for v in lvs if _base_name(str(v.name)) == var] \
                 or (list(lvs) if len(lvs) == 1 else [])
         return ks[0] if len(ks) == 1 else None
@@ -1084,7 +1098,7 @@ def by_induct (rule, var, index=0):
         return z
     return _tactic(proof, "induct(%s, %s%s)"
                    % (rule.name, var,
-                      ", index=%s" % _index_str(idxs) if joined
+                      ", joint=%s" % _index_str(idxs) if joined
                       else _index_opt(index)), [rule])
 
 

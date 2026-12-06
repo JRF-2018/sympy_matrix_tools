@@ -403,8 +403,18 @@ def test_induction_on_a_conjunction ():
     from sympy_matrix_tools.fol import by_induct, by_rewrite_asm
     k, T, nat_induct, ax = _nat()
     st = "∀k. f(k) = F(k) ∧ g(k) = F(k + 1)"
-    ind = by_induct(nat_induct, "k", index=[0, 1])
-    assert ind.desc == "induct(nat_induct, k, index=[0, 1])"
+    ind = by_induct(nat_induct, "k", joint=[0, 1])
+    assert ind.desc == "induct(nat_induct, k, joint=[0, 1])"
+    # The older way, and the subgoals chosen by patterns.
+    with pytest.warns(DeprecationWarning):
+        old = by_induct(nat_induct, "k", index=[0, 1])
+    assert old.desc == ind.desc
+    z0 = make_proofstate(parse_formula(st, symbols=T))
+    assert old(z0) == ind(z0) == by_induct(
+        nat_induct, "k", joint=["g(_) = _", "f(_) = _"])(z0)
+    assert by_induct(nat_induct, "k", index=["g(_) = _", -1])(z0) is not None
+    with pytest.raises(ValueError):
+        by_induct(nat_induct, "k", index=1, joint=[0, 1])
     z = ind(make_proofstate(parse_formula(st, symbols=T)))
     assert [formula_str(p) for p in get_syms_prems_concl(z)[1]] == [
         "f(0) = F(0)", "g(0) = F(1)",

@@ -5,6 +5,19 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.26.0] - 2026-12-06
+
+### Changed
+- `by_induct(rule, var, joint=[0, 1])` proves several subgoals by one
+  induction on their conjunction (each chosen as by `index`, e.g.
+  `joint=["f(_) = _", "g(_) = _"]`); `index` of `by_induct` now
+  chooses one subgoal as in the other tactics, so `["G(_)", -1]` means
+  the same everywhere.  `index=[0, 1]` (a list of numbers only) still
+  works, with a DeprecationWarning; the description shows `joint=`.
+- The variable of `by_induct` may be the renamed one (`k1` for `k`, or
+  the only bound variable) also for one subgoal or the first of
+  `joint`.
+
 ## [0.25.0] - 2026-12-06
 
 ### Changed

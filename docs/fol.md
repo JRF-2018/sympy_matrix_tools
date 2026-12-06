@@ -314,7 +314,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
-| `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `index=[0, 1]` proves `∀k. A ∧ B` by one induction |
+| `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `joint=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
@@ -459,8 +459,10 @@ proof but the sign that the subgoal is false.
     `rule` is an induction axiom with one predicate variable, e.g.
     `∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)`; the
     predicate is instantiated with `Lambda(var, goal)`, and the base
-    case and the step remain as subgoals.  With a list `index=[0, 1]`,
-    the subgoals are proved by one induction on their conjunction:
+    case and the step remain as subgoals.  `index` chooses the subgoal
+    as in the other tactics.  With `joint=[0, 1]` (a list of subgoals,
+    each chosen as by `index`), the subgoals are proved by one
+    induction on their conjunction:
     the proofstate splits `∀k. A(k) ∧ B(k)` into two subgoals, and a
     loop invariant such as `f(k) = F(k) ∧ g(k) = F(k + 1)` needs both
     in the hypothesis of each step.  See Recipe 6 of
@@ -866,9 +868,9 @@ The conditions of the older interface remain: an `index` may also be
     contains `inv(…)`.
 
 A string is a pattern everywhere in these conditions (before 0.25.0, it
-was the name of a symbol, now `("name", ...)`).  `by_induct` takes a
-list of several subgoals, so give a condition with a number there as a
-tuple, `("G(_)", -1)`.
+was the name of a symbol, now `("name", ...)`).  A list or a tuple
+means the same, also in `by_induct`, whose several subgoals of one
+induction are given by `joint=`.
 
 **Rewriting where you point.**  `at=` is the region of a rewrite,
 `occurrence` what is rewritten in it, and `asm=` rewrites a premise

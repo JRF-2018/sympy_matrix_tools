@@ -320,8 +320,9 @@ ValueError: bad: the proof failed. rewrite(s_0) made the subgoal 0 (s(0) = 1) Fa
 **Several sequences at once.**  A loop `f, g = g, f + g` has the
 invariant `f(k) = F(k) ∧ g(k) = F(k + 1)`, and the step of each part
 needs the other.  The proofstate splits `∀k. A ∧ B` into two subgoals;
-`by_induct(rule, var, index=[0, 1])` proves them by one induction on
-their conjunction.
+`by_induct(rule, var, joint=[0, 1])` proves them by one induction on
+their conjunction (the subgoals may also be chosen by patterns,
+`joint=["f(_) = _", "g(_) = _"]`).
 
 ```python
 >>> F, f, g = Function("F"), Function("f"), Function("g")
@@ -334,7 +335,7 @@ their conjunction.
 ...     ("g_step", "∀k. g(k + 1) = f(k) + g(k)")]}
 >>> z = make_proofstate(parse_formula("∀k. f(k) = F(k) ∧ g(k) = F(k + 1)",
 ...                                   symbols=T))
->>> z = by_induct(nat_induct, "k", index=[0, 1])(z)
+>>> z = by_induct(nat_induct, "k", joint=[0, 1])(z)
 >>> print_proofstate(z, pretty=True)
 prem 0: f(0) = F(0)
 prem 1: g(0) = F(1)
