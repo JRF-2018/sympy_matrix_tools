@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 import re
 import functools
@@ -20,13 +20,15 @@ from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
     MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
-    StrictGreaterThan, StrictLessThan
+    StrictGreaterThan, StrictLessThan, Tuple, block_collapse
+from sympy.core.parameters import evaluate
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
-from .matrix_symbol import make_dummy, make_wild
+from .matrix_symbol import make_dummy, make_wild, fresh_symbols, \
+    reshape, occurring_symbols
 from .unif_tools import rename_bound_symbols_uniquely, construct_term
 from .apply import Apply, MatApply, PredApply
-from .hounif import ho_unify, eval_matrix_ops
+from .hounif import ho_unify, eval_matrix_ops, _keeps_assumptions
 
 
 ForAll = Predicate("ForAll")
@@ -137,12 +139,11 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True,
             lam = il.arguments[0]
             lvs = lam.signature
             larg = lam.expr
-            rd = {}
-            for x in lvs:
-                d = make_dummy(x, x.name)
-                vs.append(d)
-                rd[x] = d
-            il = larg.subs(rd)
+            # (A matrix whose shape has a bound variable gets the
+            # shape of its dummy; xreplace replaces it as a whole.)
+            rd = fresh_symbols(lvs, lambda x, o: make_dummy(x, o.name))
+            vs.extend(rd[x] for x in lvs)
+            il = larg.xreplace(rd)
         else:
             break
     prems = sum([(list(a.args) if isinstance(a, And) else [a])
@@ -166,7 +167,7 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True,
     prems = l
 
     r = Implies(And(*prems), il)
-    vs = [x for x in vs if x in r.free_symbols]
+    vs = [x for x in vs if x in occurring_symbols(r)]
     if vs:
         vs = sorted(vs, key=lambda x: x.name)
         r = ForAll(Lambda(tuple(vs), r))
@@ -183,10 +184,8 @@ def make_outer_forall_wild (z):
         return z
     lvs = z.arguments[0].signature
     larg = z.arguments[0].expr
-    d = {}
-    for x in lvs:
-        d[x] = make_wild(x, x.name)
-    return larg.subs(d)
+    d = fresh_symbols(lvs, lambda x, o: make_wild(x, o.name))
+    return larg.xreplace(d)
 
 
 def make_bound_symbols_wild (z, unif=None):
@@ -202,8 +201,8 @@ def make_bound_symbols_wild (z, unif=None):
         f = z.free_symbols & b
         orig_unif = unif
         unif = unif.copy()
-        for x in b:
-            y = make_wild(x, x.name)
+        for x in sorted(b, key=lambda x: isinstance(x, MatrixSymbol)):
+            y = make_wild(reshape(x, unif), x.name)
             unif[x] = y
             if x in f:
                 inv[y] = x if x not in orig_unif else orig_unif[x]
@@ -530,15 +529,37 @@ def _lift_wild (z, symbols, exclude=()):
         return z.func(z.function, *args)
     if z.is_Symbol and z.is_Wild and z not in exclude:
         if z.is_Matrix:
-            return MatApply(*z.shape, Wild(z.name, exclude=z.exclude),
+            # The metavariables in its shape are lifted too (?M of shape
+            # (?k + 1)×(?k + 1) is ?M(x) of shape (?k(x) + 1)×...).
+            shape = [_lift_wild(sympify(n), symbols, exclude=exclude)
+                     for n in z.shape]
+            return MatApply(*shape, Wild(z.name, exclude=z.exclude),
                             *symbols)
         if is_symbol_boolean(z):
             return PredApply(Wild(z.name, exclude=z.exclude), *symbols)
-        return Apply(Wild(z.name, exclude=z.exclude), *symbols)
+        # It keeps the assumptions (?k(x) of a nonnegative k).
+        return Apply(Wild(z.name, exclude=z.exclude, **z.assumptions0),
+                     *symbols)
     if z.is_Atom:
         return z
     inv = {}
     if hasattr(z, 'bound_symbols'):
+        # A bound matrix whose shape has a metavariable (∀M. ... with M
+        # of shape (?k + 1)×(?k + 1)) has the lifted shape.
+        ren = {}
+        b = set(z.bound_symbols)
+        for x in z.bound_symbols:
+            if isinstance(x, MatrixSymbol):
+                ws = [w for w in Tuple(*x.shape).free_symbols
+                      if w.is_Wild and w not in exclude and w not in b]
+                if ws:
+                    ren[x] = reshape(x, {w: _lift_wild(w, symbols, exclude)
+                                         for w in ws})
+        if ren:
+            # Without evaluation: Eq(M, ZeroMatrix(?k + 1, ...)) would
+            # be False until the ZeroMatrix is lifted too (below).
+            with evaluate(False):
+                z = z.xreplace(ren)
         b = set(z.bound_symbols)
         f = z.free_symbols & b
         for x in f:
@@ -564,11 +585,8 @@ def make_proofstate (z, split_prems=False):
         f = f | set(gvs)
         f = [v for v in f if v.is_Wild]
         f = sorted(f, key=lambda x: x.name)
-        d = {}
-        df = []
-        for v in f:
-            d[v] = make_dummy(v, v.name)
-            df.append(d[v])
+        d = fresh_symbols(f, lambda v, o: make_dummy(v, o.name))
+        df = [d[v] for v in f]
         z = z.xreplace(d)
         prems = [y.xreplace(d) for y in prems]
         il = il.xreplace(d)
@@ -603,12 +621,37 @@ def _unif_replace (d, inv):
     return r
 
 
+def _shapes_agree (r, terms, subst):
+    # The fallback methods see neither the shapes nor the assumptions:
+    # the value of a matrix metavariable must have its shape (?N of
+    # shape (?k + 2)×(?k + 2) does not take a 1×1 B with ?k left
+    # unbound), and a metavariable of a nonnegative k does not take -1.
+    for w, v in r.items():
+        if isinstance(w, Wild) and not _keeps_assumptions(w, v):
+            return False
+        if not (getattr(w, 'is_Matrix', False) and hasattr(w, 'shape')) \
+           or isinstance(v, Lambda) or not hasattr(v, 'shape'):
+            continue
+        for a, b in zip(w.shape, v.shape):
+            if (sympify(a).xreplace(r) - b).expand() != 0:
+                return False
+    for z in terms:
+        for m in z.atoms(MatApply):
+            if m.function not in r:
+                continue
+            v = subst(m, r)
+            if not hasattr(v, 'shape'):
+                continue
+            for a, b in zip(m.shape, v.shape):
+                if (subst(sympify(a), r) - b).expand() != 0:
+                    return False
+    return True
+
+
 def _match_or_unify (z1, z2, exclude=()):
-    d = {}
-    inv = {}
-    for v in set(exclude):
-        d[v] = make_dummy(v, v.name)
-        inv[d[v]] = v
+    d = fresh_symbols(list(set(exclude)),
+                      lambda v, o: make_dummy(v, o.name))
+    inv = {y: v for v, y in d.items()}
     z1 = z1.xreplace(d)
     z2 = z2.xreplace(d)
     seen = []
@@ -657,6 +700,8 @@ def _match_or_unify (z1, z2, exclude=()):
         try:
             a, b = subst(z1, r), subst(z2, r)
             if a != b and next(ho_unify(a, b), None) != {}:
+                continue
+            if not _shapes_agree(r, (z1, z2), subst):
                 continue
             r = _unif_replace(r, inv)
         except _SUBST_ERRORS:
@@ -1127,7 +1172,7 @@ def iter_forward_rule (proofstate, rule):
     ws, rprems, rconcl = get_syms_prems_concl(rule)
     if not rprems or not ws:
         return
-    d0 = {w: make_wild(w, "_fw_" + str(w.name)) for w in ws}
+    d0 = fresh_symbols(ws, lambda w, o: make_wild(w, "_fw_" + str(o.name)))
     W = set(d0.values())
     rprems = [p.xreplace(d0) for p in rprems]
     rconcl = rconcl.xreplace(d0)
@@ -1927,15 +1972,16 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
 
     # ws become pattern variables, with names new in the proofstate.
     names = set(str(w.name) for w in fw)
-    d0 = {}
+    wn = {}
     for w in ws:
         n, k = str(w.name), 0
         while "%s_%d" % (n, k) in names:
             k += 1
         names.add("%s_%d" % (n, k))
-        d0[w] = make_wild(w, "%s_%d" % (n, k))
-    l, r = l.subs(d0), r.subs(d0)
-    conds = [c.subs(d0) for c in conds]
+        wn[w] = "%s_%d" % (n, k)
+    d0 = fresh_symbols(ws, lambda w, o: make_wild(w, wn[o]))
+    l, r = l.xreplace(d0), r.xreplace(d0)
+    conds = [c.xreplace(d0) for c in conds]
     pws = set(d0.values())
     heads = {a.args[0] for a in target.atoms(Apply)}
     if at is not None or occurrence in ("any", "all"):
@@ -2015,7 +2061,8 @@ def trace_entry (e):
 
 # The computations that cas_goal (by_cas) knows by name, besides the
 # methods of the terms (e.g. "doit", "expand").
-CAS_FUNCTIONS = {"entry": trace_entry}
+CAS_FUNCTIONS = {"entry": trace_entry,
+                 "block_collapse": block_collapse}
 
 
 def cas_goal (proofstate, func="doit", index=0, asm=None, symbols=None):
@@ -2216,10 +2263,9 @@ def melt_theorem (z, exclude=()):
         prev_dummy = set([v for v in z.free_symbols if v.is_Dummy]) - wd
         z = rename_bound_symbols_uniquely(z, free_dummy=False,
                                           exclude=exclude)
-        d = {}
-        for v in wd:
-            if v.is_Dummy and v not in exclude:
-                d[v] = make_wild(v, v.name)
+        d = fresh_symbols([v for v in wd if v.is_Dummy
+                           and v not in exclude],
+                          lambda v, o: make_wild(v, o.name))
         z = z.xreplace(d)
         z = rename_bound_symbols_uniquely(z, exclude=exclude | prev_dummy)
         return z

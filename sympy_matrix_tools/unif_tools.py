@@ -7,7 +7,7 @@ conditional_apply.
 
 See docs/logic.md.
 """
-__version__ = '0.18.0' # Time-stamp: <2026-12-05T12:15:57Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 import re
 from sympy import preorder_traversal, Eq, Equivalent, And, Implies
@@ -103,6 +103,17 @@ def resolve_mp (impl, conds, variables=(), complete=False, simplify=False):
     return il
 
 
+def _reshape (m, d):
+    # The matrix symbol m with the scalars of d replaced in its shape.
+    if not isinstance(m, MatrixSymbol) or not d:
+        return m
+    sd = {k: v for k, v in d.items() if not isinstance(k, MatrixSymbol)}
+    if sd and any(Basic.has(n, *sd) for n in m.shape
+                  if isinstance(n, Basic)):
+        return m.xreplace(sd)
+    return m
+
+
 def renamed_symbol (z, new_name):
     if z.is_Dummy:
         if hasattr(z, 'as_symbol'):
@@ -160,6 +171,7 @@ def clean_addressed_symbols (z, exclude=()):
                                     str(r)))
     l = sorted(sorted(d.keys(), key=lambda x: d[x][1]),
                key=lambda x: len(d[x][1]))
+    l = sorted(l, key=lambda x: isinstance(x, MatrixSymbol))
     for x in l:
         n = d[x][0]
         nn = _numbered_name(n)
@@ -167,7 +179,7 @@ def clean_addressed_symbols (z, exclude=()):
         while y in names:
             y = next(nn)
         names.add(y)
-        y = renamed_symbol(x, y)
+        y = _reshape(renamed_symbol(x, y), dict(dl))
         dl.append((x, y))
 
     r = [z.xreplace(dict(dl)) for z in zl]
@@ -206,7 +218,12 @@ def _rename_bound_symbols_uniquely (term, addr, unif, exclude=()):
             orig_unif = unif
             unif = unif.copy()
         ba = set()
-        for i, x in enumerate(b):
+        # Scalars first: a matrix whose shape has a bound variable gets
+        # the new name of it in its shape (dependent shapes).
+        order = sorted(range(len(b)),
+                       key=lambda i: isinstance(b[i], MatrixSymbol))
+        for i in order:
+            x = b[i]
             if x in ba:
                 continue
             if x in exclude:
@@ -221,7 +238,8 @@ def _rename_bound_symbols_uniquely (term, addr, unif, exclude=()):
                                (xr,
                                 ",".join([str(j) for j in addr]),
                                 str(i)))
-            unif[x] = y
+            unif[x] = _reshape(y, unif)
+            y = unif[x]
             if x in f:
                 inv[y] = x if x not in orig_unif else orig_unif[x]
     return \
@@ -292,6 +310,7 @@ def rename_bound_symbols_uniquely (term_or_list_of_list,
         a1 = sorted(a1, key=lambda x: x.name)
         a1 = sorted(a1, key=lambda x: 0 if x.is_Wild else 1)
         unif = {}
+        a1 = sorted(a1, key=lambda x: isinstance(x, MatrixSymbol))
         for i, x in enumerate(a1):
             if x in exclude:
                 continue
@@ -301,7 +320,7 @@ def rename_bound_symbols_uniquely (term_or_list_of_list,
             else:
                 xr = x.name
             y = renamed_symbol(x, "%s@[%s]@%s" % (xr, str(i1), str(i)))
-            unif[x] = y
+            unif[x] = _reshape(y, unif)
         r1 = []
         for i2, z in enumerate(l1):
             r2 = _rename_bound_symbols_uniquely(

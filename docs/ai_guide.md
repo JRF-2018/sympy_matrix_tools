@@ -486,11 +486,14 @@ Limits to tell the user about:
 
 ## Pitfalls (SymPy 1.14)
 
-  * A bound variable in the shape of a matrix (`∀k M.` with `M` of
-    shape `(k + 1)×(k + 1)`) is an error: there is no induction on the
-    size.  Prove it for a free size `n`, e.g. by the entries:
-    `by_cas("entry")` turns `Trace(e(i).T*M*e(j))` (unit vectors as
-    `FunctionMatrix`) into `M[i, j]`.
+  * A bound variable may be in the shape of a matrix bound with it
+    (`∀k M.` with `M` of shape `(k + 1)×(k + 1)`): `by_induct` does
+    induction on the size, and `by_cas("block_collapse")` computes the
+    blocks of the step (docs/fol.md, "Induction on the size of
+    matrices").  Start at size 0, and use `by_each` on the base case
+    and the step.  For a free size `n`, a proof by the entries is
+    often shorter: `by_cas("entry")` turns `Trace(e(i).T*M*e(j))`
+    (unit vectors as `FunctionMatrix`) into `M[i, j]`.
   * Variables of an axiom that should match any term (e.g. an entry
     `M[i, j]`) need no assumptions; `real=True` would not match it.
 

@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 import itertools
 import re
@@ -41,7 +41,8 @@ from sympy.assumptions.assume import AppliedPredicate
 from sympy.core.function import AppliedUndef, UndefinedFunction
 from sympy import preorder_traversal
 from .apply import PredApply, Apply, MatApply
-from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy
+from .matrix_symbol import fix_Basic_MatrixSymbol_about_dummy, reshape, \
+    occurring_symbols
 from .unif_tools import rename_bound_symbols_uniquely, renamed_symbol
 from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     melt_theorem, auto, and_implication_normal_form, formula_str, \
@@ -225,26 +226,27 @@ def _indent (text):
 
 
 def _check_bound_shapes (name, statement):
-    """ValueError if a bound variable is in the shape of a matrix, e.g.
-    ∀k M. ... with M of shape (k + 1)×(k + 1): renaming k (to k1, or
-    to 0 by instance) does not rename the shape of M, so the statement
-    would become another one (M = ZeroMatrix(k1 + 1, k1 + 1) is False
-    by the shapes).  Induction on the size is not supported."""
+    """ValueError if a bound variable is in the shape of a matrix that
+    is not bound inside its scope, e.g. ∀k. P(M) with a free M of shape
+    (k + 1)×(k + 1): M would not follow k when k is renamed or
+    instantiated.  A matrix bound there, as in ∀k M. ... or ∀k. (∀M.
+    ...), has a dependent shape, which follows k (since 0.37.0)."""
     for lam in preorder_traversal(statement):
         if not isinstance(lam, Lambda):
             continue
         sig = set(lam.signature)
+        bound = {v for l2 in preorder_traversal(lam)
+                 if isinstance(l2, Lambda) for v in l2.signature}
         for m in lam.atoms(MatrixSymbol):
             vs = sig & Tuple(*m.shape).free_symbols
-            if vs:
+            if vs and m not in bound:
                 v = sorted(vs, key=str)[0]
                 raise ValueError(
                     "%s: the bound variable %s is in the shape of the "
-                    "matrix %s %s, which is not supported: renaming "
-                    "%s does not rename the shape.  Use a size that is "
-                    "not bound (a free symbol n), or make the matrices "
-                    "of each size separately." % (
-                        name, v, m.name, tuple(m.shape), v))
+                    "matrix %s %s, which is not bound with it: write "
+                    "∀%s %s. ... (or bind %s inside), so that its shape "
+                    "follows %s." % (name, v, m.name, tuple(m.shape), v,
+                                     m.name, m.name, v))
 
 
 class Theorem:
@@ -423,7 +425,9 @@ class Theorem:
                     and (not t.is_Symbol or is_symbol_boolean(t))):
                 raise ValueError("%s := %s: %s is a formula." % (k, t, k))
             d[v] = t
-        rest = tuple(v for v in vs if v not in d)
+        # The other variables follow the values in their shapes (M of
+        # shape (k + 1)×(k + 1) with k := 0).
+        rest = tuple(reshape(v, d) for v in vs if v not in d)
         # Rename the other outer variables away from the new terms, so
         # that ∀x y. P(x, y) with x := y is ∀y y1. P(y, y1).
         fv = set().union(*[t.free_symbols for t in d.values()])
@@ -1269,6 +1273,8 @@ def by_induct (rule, var, index=0, joint=None):
     if all(isinstance(i, int) for i in idxs) and len(set(idxs)) != len(idxs):
         raise ValueError("index has the same subgoal twice.")
     def variable (lvs, first):
+        # A matrix is never the variable of the induction (on a number).
+        lvs = [v for v in lvs if not isinstance(v, MatrixSymbol)]
         ks = [v for v in lvs if str(v.name) == var]
         if not ks:
             ks = [v for v in lvs if _base_name(str(v.name)) == var] \
@@ -1294,7 +1300,15 @@ def by_induct (rule, var, index=0, joint=None):
                 xprems = [p.xreplace({ki: k}) for p in xprems]
                 xil = xil.xreplace({ki: k})
             dep = [p for p in xprems if p.has(k)]
-            bodies.append(Implies(And(*dep), xil) if dep else xil)
+            body = Implies(And(*dep), xil) if dep else xil
+            # The variables whose shapes have k (M of shape (k + 1)×
+            # (k + 1)) are bound inside: Phi(k) is ∀M. ... .
+            inner = tuple(v for v in lvs if v != k
+                          and isinstance(v, MatrixSymbol)
+                          and Tuple(*v.shape).has(k) and body.has(v))
+            if inner:
+                body = ForAll(Lambda(inner, body))
+            bodies.append(body)
         inst = rule.instance(**{str(pvs[0].name): Lambda(k, And(*bodies))})
         if not joined:
             return resolve_implications(z, inst.statement, index=ii[0])
@@ -1714,7 +1728,7 @@ class Proof:
                 raise ValueError("No fact named %s." % u)
         hyps = [self.facts[u] for u in used]
         body = Implies(And(*hyps), formula) if hyps else formula
-        vs = tuple(v for v in self.fixed if v in body.free_symbols)
+        vs = tuple(v for v in self.fixed if v in occurring_symbols(body))
         st = ForAll(Lambda(vs, body)) if vs else body
         if hasattr(by, 'resolve'):
             by.resolve(self.facts)      # Names of facts in by_rewrite_asm.
@@ -1779,7 +1793,7 @@ class Proof:
         inner = Theorem("%s.body" % self.name, body,
                         _tactic(chain, "chain", lemmas))
         inner.lemma_of = self.name
-        vs = tuple(v for v in self.fixed if v in body.free_symbols)
+        vs = tuple(v for v in self.fixed if v in occurring_symbols(body))
         closed = Theorem("%s.closed" % self.name,
                          ForAll(Lambda(vs, body)) if vs else body,
                          kind="instance", uses=[inner])

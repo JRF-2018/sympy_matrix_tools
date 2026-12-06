@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.36.0' # Time-stamp: <2026-12-06T14:36:28Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -12,7 +12,8 @@ from sympy_matrix_tools import PredApply, ForAll, make_proofstate, \
     rewrite_goal, cas_goal, formula_str, parse_formula, \
     get_syms_prems_concl
 from sympy_matrix_tools.fol import Theorem, Proof, by_auto, by_rule, \
-    by_rewrite, by_steps, by_cas, by_rewrite_asm
+    by_rewrite, by_steps, by_cas, by_rewrite_asm, by_induct, by_each, \
+    ProofError
 from sympy_matrix_tools.derivation import Derivation, cas, rule
 from sympy_matrix_tools.matrix_tools import mat_expand
 
@@ -768,18 +769,133 @@ def test_steps_after_the_proof_are_not_needed (capsys):
 
 
 def test_bound_variable_in_a_shape ():
-    # ∀k M. ... with M of shape (k + 1)×(k + 1): renaming k did not
-    # rename the shape, and an instance became another statement.
+    # ∀k M. ... with M of shape (k + 1)×(k + 1): renaming and
+    # instantiating k changes the shape of M with it.
     k = Symbol("k", integer=True, nonnegative=True)
-    T = {"k": k, "M": MatrixSymbol("M", k + 1, k + 1),
-         "x": MatrixSymbol("x", k + 1, 1), "y": MatrixSymbol("y", k + 1, 1)}
-    with pytest.raises(ValueError, match="in the shape of the matrix"):
-        Theorem("ext_k", "∀k. (∀M. (∀x y. x.T*M*y = ZeroMatrix(1, 1)) → "
-                "M = ZeroMatrix(k + 1, k + 1))", axiom=True, symbols=T)
-    # A free size is fine.
     n = Symbol("n", integer=True, positive=True)
+    T = {"k": k, "n": n, "M": MatrixSymbol("M", k + 1, k + 1),
+         "x": MatrixSymbol("x", k + 1, 1), "y": MatrixSymbol("y", k + 1, 1)}
+    ext_k = Theorem("ext_k", "∀k. (∀M. (∀x y. x.T*M*y = ZeroMatrix(1, 1))"
+                    " → M = ZeroMatrix(k + 1, k + 1))", axiom=True,
+                    symbols=T)
+    def shapes (th):
+        return {m.shape for m in th.statement.atoms(MatrixSymbol)}
+    assert "¬" not in str(ext_k)
+    assert shapes(ext_k.instance(k=0)) == {(1, 1)}
+    assert {(n, n), (n, 1), (1, n)} >= shapes(ext_k.instance(k=n - 1))
+    # A matrix whose shape has a bound variable must be bound with it.
+    with pytest.raises(ValueError, match="not bound with it"):
+        Theorem("t", "∀k. Q(M)", axiom=True, symbols=T)
+    # A free size is fine.
     S = {"n": n, "M": MatrixSymbol("M", n, n)}
     assert Theorem("t", "∀M. M = M", by_auto(), symbols=S).verify()
+
+
+def test_shapes_in_unification ():
+    # A rule about (k + 1)×(k + 1) matrices (k >= 0) is used only with
+    # the shape it says: P(n - 1, A) for an n×n A, not P(n, A), and a
+    # rule about (k + 2)×(k + 2) ones does not give a 1×1 one.
+    k = Symbol("k", integer=True, nonnegative=True)
+    n = Symbol("n", integer=True, positive=True)
+    T = {"k": k, "n": n, "M": MatrixSymbol("M", k + 1, k + 1),
+         "N": MatrixSymbol("N", k + 2, k + 2),
+         "A": MatrixSymbol("A", n, n), "B": MatrixSymbol("B", 1, 1),
+         "C": MatrixSymbol("C", 3, 3)}
+    R = Theorem("R", "∀k M. P(k, M)", axiom=True, symbols=T)
+    assert Theorem("g", "∀A. P(n - 1, A)", by_auto(R), symbols=T).verify()
+    for f in ("∀A. P(5, A)", "∀A. P(n, A)"):
+        with pytest.raises(ProofError):
+            Theorem("b", f, by_auto(R), symbols=T).verify()
+    R2 = Theorem("R2", "∀k M. Q(M) → P(k, M)", axiom=True, symbols=T)
+    assert Theorem("g2", "∀A. Q(A) → P(n - 1, A)", by_auto(R2),
+                   symbols=T).verify()
+    with pytest.raises(ProofError):
+        Theorem("b2", "∀A. Q(A) → P(n, A)", by_auto(R2),
+                symbols=T).verify()
+    big = Theorem("big", "∀k N. Q(N)", axiom=True, symbols=T)
+    assert Theorem("g3", "∀C. Q(C)", by_auto(big), symbols=T).verify()
+    with pytest.raises(ProofError):
+        Theorem("b3", "∀B. Q(B)", by_auto(big), symbols=T).verify()
+    with pytest.raises(ProofError):
+        Theorem("b4", "∀B. Q(B)", by_rule(big), symbols=T).verify()
+
+
+def test_induction_on_the_size ():
+    # ∀k M. Q(M) for (k + 1)×(k + 1) matrices M, from the 1×1 case and
+    # the step from (k + 1)×(k + 1) to (k + 2)×(k + 2).
+    k = Symbol("k", integer=True, nonnegative=True)
+    T = {"k": k, "M": MatrixSymbol("M", k + 1, k + 1),
+         "N": MatrixSymbol("N", k + 2, k + 2),
+         "B": MatrixSymbol("B", 1, 1)}
+    nat_induct = Theorem("nat_induct", "∀Phi k. Phi(0) ∧ "
+                         "(∀k. Phi(k) → Phi(k + 1)) → Phi(k)", axiom=True,
+                         symbols={"k": k})
+    base = Theorem("base", "∀B. Q(B)", axiom=True, symbols=T)
+    step = Theorem("step", "∀k. (∀M. Q(M)) → (∀N. Q(N))", axiom=True,
+                   symbols=T)
+    th = Theorem("allQ", "∀k M. Q(M)", by_steps(
+        by_induct(nat_induct, "k"), by_auto(base, step)), symbols=T)
+    assert th.verify()
+    # A wrong step (to (k + 3)×(k + 3)) does not do.
+    T3 = dict(T, N=MatrixSymbol("N", k + 3, k + 3))
+    step3 = Theorem("step3", "∀k. (∀M. Q(M)) → (∀N. Q(N))", axiom=True,
+                    symbols=T3)
+    with pytest.raises(ProofError):
+        Theorem("allQ3", "∀k M. Q(M)", by_steps(
+            by_induct(nat_induct, "k"), by_auto(base, step3)),
+                symbols=T).verify()
+
+
+def test_extensionality_by_induction_on_the_size ():
+    # (∀u. c.T*u = 0) → c = 0 for k×1 vectors c, by induction on k: a
+    # 0×1 matrix is zero, and a (k + 1)×1 w is split into blocks
+    # w[:k, :] and w[k:, :], which block_collapse computes.
+    from sympy import BlockMatrix, Identity
+    k = Symbol("k", integer=True, nonnegative=True)
+    w = MatrixSymbol("w", k + 1, 1)
+    Z1 = ZeroMatrix(1, 1)
+    S = {"k": k, "w": w, "v": MatrixSymbol("v", k + 1, 1),
+         "c": MatrixSymbol("c", k, 1), "u": MatrixSymbol("u", k, 1),
+         "e": MatrixSymbol("e", 0, 1),
+         "BlockMatrix": BlockMatrix, "Identity": Identity}
+    ax = lambda name, f: Theorem(name, f, axiom=True, symbols=S)
+    nat_induct = ax("nat_induct", "∀Phi k. Phi(0) ∧ (∀k. Phi(k) → "
+                    "Phi(k + 1)) → Phi(k)")
+    split = ax("split", ForAll(Lambda((k, w), Eq(w, BlockMatrix(
+        [[w[:k, :]], [w[k:, :]]])))))
+    blk_zero = ax("blk_zero", ForAll(Lambda(k, Eq(BlockMatrix(
+        [[ZeroMatrix(k, 1)], [Z1]]), ZeroMatrix(k + 1, 1)))))
+    empty = ax("empty", "∀e. e = ZeroMatrix(0, 1)")
+    tz = ax("tz", ForAll(Lambda((k, w), Implies(Eq(w[k:, :].T, Z1),
+                                                Eq(w[k:, :], Z1)))))
+    pf = Proof("vstep", "∀k w. (∀c. (∀u. c.T*u = ZeroMatrix(1, 1)) → "
+               "c = ZeroMatrix(k, 1)) ∧ (∀v. w.T*v = ZeroMatrix(1, 1)) "
+               "→ w = ZeroMatrix(k + 1, 1)", symbols=S)
+    pf.have("a1", "∀u. w.T*BlockMatrix([[u], [ZeroMatrix(1, 1)]]) = "
+            "ZeroMatrix(1, 1)", by_auto(), using=["h2"])
+    collapse = by_steps(by_rewrite(split, asm=0, at="w"),
+                        by_cas("block_collapse", asm=0), by_auto())
+    u = S["u"]
+    pf.have("a2", ForAll(Lambda(u, Eq(w[:k, :].T*u, Z1))), collapse,
+            using=["a1"])
+    pf.have("t1", Eq(w[:k, :], ZeroMatrix(k, 1)), by_auto(),
+            using=["h1", "a2"])
+    pf.have("b1", Eq(w.T*BlockMatrix([[ZeroMatrix(k, 1)], [Identity(1)]]),
+                     Z1), by_auto(), using=["h2"])
+    pf.have("b2", Eq(w[k:, :].T, Z1), collapse, using=["b1"])
+    pf.have("t2", Eq(w[k:, :], Z1), by_auto(tz), using=["b2"])
+    vstep = pf.show(by_steps(by_rewrite(split, at="w"),
+                             by_rewrite_asm("t1"), by_rewrite_asm("t2"),
+                             by_auto(blk_zero)), using=["t1", "t2"])
+    induct = lambda: by_steps(by_induct(nat_induct, "k"),
+                              by_each(by_auto(empty, vstep)))
+    vext = Theorem("vext", "∀k c. (∀u. c.T*u = ZeroMatrix(1, 1)) → "
+                   "c = ZeroMatrix(k, 1)", induct(), symbols=S)
+    assert vext.verify()
+    assert "nat_induct" in vext.explain()
+    with pytest.raises(ProofError):
+        Theorem("wrong", "∀k c. c = ZeroMatrix(k, 1)", induct(),
+                symbols=S).verify()
 
 
 def test_entry_of_unit_vectors ():

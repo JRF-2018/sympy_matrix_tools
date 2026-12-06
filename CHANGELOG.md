@@ -5,6 +5,40 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.37.0] - 2026-12-07
+
+### Added
+- Induction on the size of matrices: a bound variable may be in the
+  shape of a matrix bound with it (`∀k M.` with `M` of shape
+  `(k + 1)×(k + 1)`).  Renaming and instantiating `k` change the shape
+  of `M` with it, and `by_induct` binds such matrices in the
+  predicate.  A matrix whose shape has a bound variable but which is
+  not bound with it is still a `ValueError`.
+- `by_cas("block_collapse")`: products of block matrices
+  (`BlockMatrix`), also of symbolic sizes.
+- Unification solves `?x.T = t` as `?x = t.T` when SymPy computes the
+  transpose of `t`, e.g. a block row `[p.T, 0]` for `x.T` in
+  `∀x y. x.T*M*y = 0`.
+- An example: extensionality of vectors and of square matrices proved
+  by induction on the size with blocks (docs/fol.md, "Induction on the
+  size of matrices"; tests/test_matrix_logic.py).
+
+### Fixed
+- Unification keeps the shapes of matrix variables: a rule about
+  `(k + 2)×(k + 2)` matrices (`k` nonnegative) was used for a 1×1
+  matrix (with `k = -1`), because a lifted metavariable lost the
+  assumptions of its variable and the fallback matchers of SymPy did
+  not see shapes.  A variable that occurs only in the shapes counts as
+  occurring (SymPy's `free_symbols` of a `MatrixSymbol` leaves them
+  out), so the normal form no longer drops `k` from `∀k M. Q(M)`.
+- A matrix metavariable no longer takes a `Lambda` (a crash of a
+  rewrite into a `MatrixSlice`).
+
+### Changed
+- The `ValueError` of 0.36.0 for a bound variable in the shape of a
+  bound matrix is gone (see Added).
+
+
 ## [0.36.0] - 2026-12-06
 
 ### Fixed

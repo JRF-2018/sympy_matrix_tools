@@ -538,7 +538,9 @@ proof but the sign that the subgoal is false.
     `e = Lambda(p, FunctionMatrix(n, 1, Lambda((k, l), KroneckerDelta(k,
     p))))` in `symbols`, `Trace(e(i).T*M*e(j))` becomes `M[i, j]` (as a
     `Piecewise` on the range of `i` and `j`).  SymPy's `doit` does not
-    do this for a product.
+    do this for a product.  `by_cas("block_collapse")` computes
+    products of block matrices (`BlockMatrix`), also of symbolic
+    sizes (see "Induction on the size of matrices").
   * `by_induct(rule, var, index=0)` is induction on the bound
     variable named `var` of the subgoal, like `induct` of Isabelle.
     `rule` is an induction axiom with one predicate variable, e.g.
@@ -609,6 +611,86 @@ instance psd_unfold[x := P*x]: ∀M P x. psd(M) → nonneg(x.T*P.T*M*P*x)
 True
 
 ```
+
+### Induction on the size of matrices
+
+The shape of a matrix variable may have a bound variable, e.g. `∀k M.
+...` with `M` of shape `(k + 1)×(k + 1)` (since 0.37.0).  Renaming
+`k` and instances (`th.instance(k=0)`) change the shape of `M` with
+it, and unification keeps the shapes: a rule about `(k + 2)×(k + 2)`
+matrices (`k` nonnegative) is not used for a 1×1 one (`k = -1`) or for
+an `n×n` one with `k = n - 2` unless SymPy knows `n - 2` is
+nonnegative.  So `by_induct` does induction on the size; the
+variables whose shapes have `k` are bound in the predicate.
+
+SymPy computes products of block matrices of symbolic sizes
+(`block_collapse`, by `by_cas("block_collapse")`), so the step from
+`k` to `k + 1` splits a matrix into blocks.  Extensionality of vectors
+(tests/test_matrix_logic.py,
+`test_extensionality_by_induction_on_the_size`):
+
+```python
+k = Symbol("k", integer=True, nonnegative=True)
+w = MatrixSymbol("w", k + 1, 1)
+Z1 = ZeroMatrix(1, 1)
+S = {"k": k, "w": w, "v": MatrixSymbol("v", k + 1, 1),
+     "c": MatrixSymbol("c", k, 1), "u": MatrixSymbol("u", k, 1),
+     "e": MatrixSymbol("e", 0, 1),
+     "BlockMatrix": BlockMatrix, "Identity": Identity}
+ax = lambda name, f: Theorem(name, f, axiom=True, symbols=S)
+nat_induct = ax("nat_induct",
+                "∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)")
+split = ax("split", ForAll(Lambda((k, w), Eq(w, BlockMatrix(
+    [[w[:k, :]], [w[k:, :]]])))))
+blk_zero = ax("blk_zero", ForAll(Lambda(k, Eq(BlockMatrix(
+    [[ZeroMatrix(k, 1)], [Z1]]), ZeroMatrix(k + 1, 1)))))
+empty = ax("empty", "∀e. e = ZeroMatrix(0, 1)")    # 0×1
+tz = ax("tz", ForAll(Lambda((k, w), Implies(Eq(w[k:, :].T, Z1),
+                                            Eq(w[k:, :], Z1)))))
+pf = Proof("vstep", "∀k w. (∀c. (∀u. c.T*u = ZeroMatrix(1, 1)) → "
+           "c = ZeroMatrix(k, 1)) ∧ (∀v. w.T*v = ZeroMatrix(1, 1)) "
+           "→ w = ZeroMatrix(k + 1, 1)", symbols=S)
+# h2 at the vector [u; 0], whose top block is then 0 by h1.
+pf.have("a1", "∀u. w.T*BlockMatrix([[u], [ZeroMatrix(1, 1)]]) = "
+        "ZeroMatrix(1, 1)", by_auto(), using=["h2"])
+collapse = by_steps(by_rewrite(split, asm=0, at="w"),
+                    by_cas("block_collapse", asm=0), by_auto())
+u = S["u"]
+pf.have("a2", ForAll(Lambda(u, Eq(w[:k, :].T*u, Z1))), collapse,
+        using=["a1"])
+pf.have("t1", Eq(w[:k, :], ZeroMatrix(k, 1)), by_auto(),
+        using=["h1", "a2"])
+# h2 at [0; 1] for the last entry.
+pf.have("b1", Eq(w.T*BlockMatrix([[ZeroMatrix(k, 1)], [Identity(1)]]),
+                 Z1), by_auto(), using=["h2"])
+pf.have("b2", Eq(w[k:, :].T, Z1), collapse, using=["b1"])
+pf.have("t2", Eq(w[k:, :], Z1), by_auto(tz), using=["b2"])
+vstep = pf.show(by_steps(by_rewrite(split, at="w"),
+                         by_rewrite_asm("t1"), by_rewrite_asm("t2"),
+                         by_auto(blk_zero)), using=["t1", "t2"])
+vext = Theorem("vext", "∀k c. (∀u. c.T*u = ZeroMatrix(1, 1)) → "
+               "c = ZeroMatrix(k, 1)",
+               by_steps(by_induct(nat_induct, "k"),
+                        by_each(by_auto(empty, vstep))), symbols=S)
+vext.verify()           # about 4 seconds
+```
+
+  * Start at size 0 (a 0×1 matrix is zero): SymPy computes
+    `BlockMatrix([[Identity(1)]])` and the like at once, which makes a
+    1×1 base case awkward.
+  * The test vector on the right (`w.T*v`, not `v.T*w`) is the
+    simpler form: the instance `v = [u; 0]` needs no transpose.  On
+    the left it works too: SymPy computes the transpose of a block
+    column to a block row, and unification solves `?x.T = t` as `?x =
+    t.T`.
+  * Extensionality of square matrices, `∀k N. (∀p q. p.T*N*q = 0) → N
+    = ZeroMatrix(k, k)`, goes the same way with 2×2 blocks (the top
+    left by the induction hypothesis, the right column and the bottom
+    row by `vext`, the corner by the 1×1 computation), in about 12
+    seconds.
+  * The base case and the step keep the assumptions of the goal; use
+    `by_each` (or `by_focus`) on them: one `by_auto` over both is much
+    slower.
 
 ### Theorems from a derivation ledger
 
@@ -1096,14 +1178,11 @@ would compute an axiom or the theorem away after the conversion.
     `by_cas`, `Theorem.cas` and ledger theorems.
   * `auto` is not complete; a long proof may need larger `depth` and
     `max_nodes`.  A proof step takes about 0.1 seconds.
-  * A bound variable must not be in the shape of a matrix: `∀k M. ...`
-    with `M` of shape `(k + 1)×(k + 1)` is a `ValueError` (since
-    0.36.0).  Renaming `k` (to `k1`, or to `0` by an instance) did not
-    rename the shape of `M`, so the statement became another one (an
-    equation of matrices of different shapes is `False`).  So
-    induction on the size of matrices is not supported; prove the
-    statement for a free size `n` (e.g. by the entries, with
-    `by_cas("entry")`).
+  * A bound variable may be in the shape of a matrix bound with it
+    (`∀k M.` with `M` of shape `(k + 1)×(k + 1)`, since 0.37.0; see
+    "Induction on the size of matrices").  A matrix whose shape has a
+    bound variable but which is not bound with it (`∀k. Q(M)`) is a
+    `ValueError`.
   * A variable of a theorem with assumptions (`real=True`) matches
     only terms that SymPy knows to satisfy them: an entry `M[i, j]` is
     not known to be real.  When a rewrite fails for this reason, the

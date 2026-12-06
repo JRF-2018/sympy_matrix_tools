@@ -13,14 +13,14 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.33.0' # Time-stamp: <2026-12-06T13:26:42Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
-    MatrixSymbol, MatAdd, MatMul, Transpose, Trace, ZeroMatrix, Identity
+    MatrixSymbol, MatAdd, MatMul, Transpose, Trace, ZeroMatrix, Identity, sympify
 from sympy.logic.boolalg import Boolean
 from .apply import Apply
-from .matrix_symbol import make_dummy
+from .matrix_symbol import make_dummy, fresh_symbols, reshape
 from .unif_tools import construct_term
 
 
@@ -112,6 +112,8 @@ def _ok_value (w, v, local):
     if w.is_Matrix != getattr(v, 'is_Matrix', False) \
        and not isinstance(v, Lambda):
         return False
+    if w.is_Matrix and isinstance(v, Lambda):
+        return False                    # ?M is a matrix, not a function
     if w.is_Matrix and not isinstance(v, Lambda) \
        and not _same_shape(w, v):
         return False
@@ -133,16 +135,26 @@ def _same_shape (w, v):
     return True
 
 
-def _keeps_assumptions (w, v):
+def _keeps_assumptions (w, v, strict=None):
     # A metavariable made from a variable with assumptions, e.g. k
     # with integer=True, nonnegative=True, takes only the values that
-    # SymPy knows to satisfy them: k + 1 but not -1 or j - 1.
-    if isinstance(v, Lambda) or w.is_Matrix or _is_boolean_wild(w):
+    # SymPy knows to satisfy them: k + 1 but not -1 or j - 1.  A lifted
+    # ?k(x) (a value x ↦ t) only refuses a t that SymPy knows to
+    # break them (-1, but Trace(x.T*A*x) for a real one), unless
+    # strict (in a shape).
+    if w.is_Matrix or _is_boolean_wild(w):
         return True
+    if isinstance(v, Lambda):
+        v = v.expr
+        if getattr(v, 'is_Matrix', False) or isinstance(v, Boolean):
+            return True
+        if strict is None:
+            strict = False
     for key, val in w.assumptions0.items():
         if key == 'commutative':
             continue
-        if getattr(v, 'is_' + key, None) != val:
+        b = getattr(v, 'is_' + key, None)
+        if b != val and (strict is not False or b is not None):
             return False
     return True
 
@@ -173,17 +185,55 @@ def _bind (w, v, sigma, local):
         return None
     r = {k: _subst(x, {w: v}) for k, x in sigma.items()}
     r[w] = v
+    if w.is_Matrix and not isinstance(v, Lambda):
+        # The metavariables in the shape of w (?M of shape (?k + 1)×
+        # (?k + 1)) are determined by the shape of v.
+        return _bind_shape(w.shape, v.shape, r, local)
     return r
+
+
+def _bind_shape (ws, vs, sigma, local):
+    # Unify the shape ws (of a metavariable, e.g. (?k + 1, ?k + 1), or
+    # (?k(x) + 1, ...) when lifted) with the shape vs of its value.
+    for a, b in zip(ws, vs):
+        a = _subst(sympify(a), sigma)
+        b = sympify(b)
+        if a == b:
+            continue
+        if not a.has(Wild):
+            if (a - b).expand() == 0:
+                continue
+            return None
+        c, rest = a.as_coeff_Add()      # ?k + 1: ?k := b - 1
+        r = next(iter(_unify(rest, b - c, sigma, local)), None)
+        if r is None:
+            return None
+        sigma = r
+        if (_subst(a, sigma) - b).expand() != 0:
+            return None
+        # The size variable keeps its assumptions strictly: ?k + 2 for
+        # a nonnegative k does not take 1 or j + 1.
+        for w in a.atoms(Wild):
+            if w in sigma and not _keeps_assumptions(w, sigma[w],
+                                                     strict=True):
+                return None
+    return sigma
 
 
 def _solve_pattern (p, t, sigma, local):
     # p = F(a1, ..., an) with distinct symbols ai.
-    xs = tuple(make_dummy(a, a.name if hasattr(a, 'name') else 'x')
-               for a in p.arguments)
-    body = t.xreplace(dict(zip(p.arguments, xs)))
+    dx = fresh_symbols(p.arguments, lambda a, o: make_dummy(
+        a, o.name if hasattr(o, 'name') else 'x'))
+    xs = tuple(dx[a] for a in p.arguments)
+    body = t.xreplace(dx)
     # Symbols in local but not in the arguments must not appear.
-    return _bind(p.function, Lambda(xs, body), sigma,
-                 local - set(p.arguments))
+    r = _bind(p.function, Lambda(xs, body), sigma,
+              local - set(p.arguments))
+    if r is not None and getattr(p, 'is_Matrix', False) \
+       and getattr(t, 'is_Matrix', False):
+        # ?M(x) of shape (?k(x) + 1)×...: the shape of the value.
+        r = _bind_shape(p.shape, t.shape, r, local)
+    return r
 
 
 def _unify (s, t, sigma, local):
@@ -224,23 +274,43 @@ def _unify (s, t, sigma, local):
         sv, tv = s.signature, t.signature
         if len(sv) != len(tv):
             return
-        # A matrix variable is bound only to a matrix variable of its
-        # shape (∀A B x. ... and ∀s t r. [s <= t] differ).
+        # A matrix variable is bound only to a matrix variable (∀A B x.
+        # ... and ∀s t r. [s <= t] differ) of its shape, which may have
+        # the other variables (∀k M. with M of shape (k + 1)×(k + 1)).
         if any(getattr(u, 'is_Matrix', False)
-               != getattr(v, 'is_Matrix', False)
-               or (getattr(u, 'is_Matrix', False)
-                   and not (_same_shape(u, v) or _same_shape(v, u)))
-               for u, v in zip(sv, tv)):
+               != getattr(v, 'is_Matrix', False) for u, v in zip(sv, tv)):
             return
-        ds = tuple(make_dummy(v, getattr(v, 'name', 'b')) for v in sv)
+        sd = fresh_symbols(sv, lambda v, o: make_dummy(
+            v, getattr(o, 'name', 'b')))
+        ds = tuple(sd[v] for v in sv)
+        td = {v: d for v, d in zip(tv, ds)}
+        for u, v, d in zip(sv, tv, ds):
+            if getattr(u, 'is_Matrix', False):
+                w = reshape(v, td)
+                if not (_same_shape(d, w) or _same_shape(w, d)):
+                    return
         try:
-            sb = s.expr.xreplace(dict(zip(sv, ds)))
-            tb = t.expr.xreplace(dict(zip(tv, ds)))
+            sb = s.expr.xreplace(sd)
+            tb = t.expr.xreplace(td)
         except TypeError:
             # SymPy refuses the term (e.g. a comparison of a matrix).
             return
         yield from _unify(sb, tb, sigma, local | set(ds))
         return
+
+    # ?x.T and t: ?x is t.T, when SymPy computes the transpose of t,
+    # e.g. a block row [p.T, 0] for ?x.T is the block column [p; 0].
+    for a, b in ((s, t), (t, s)):
+        if isinstance(a, Transpose) and getattr(b, 'is_Matrix', False) \
+           and not isinstance(b, Transpose) \
+           and (isinstance(a.arg, Wild) or _is_pattern(a.arg)):
+            try:
+                bt = b.T
+            except Exception:
+                continue
+            if not isinstance(bt, Transpose):
+                yield from _unify(a.arg, bt, sigma, local)
+                return
 
     # Offsets of indices, e.g. ?k + 2 and k + 3 (or 2), which are
     # equal as numbers but not as terms.

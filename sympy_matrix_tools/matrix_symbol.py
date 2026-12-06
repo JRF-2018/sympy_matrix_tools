@@ -6,10 +6,10 @@ fix_Basic_MatrixSymbol_about_dummy.
 
 See docs/wild_apply.md.
 """
-__version__ = '0.7.1' # Time-stamp: <2026-10-22T18:04:40Z>
+__version__ = '0.37.0' # Time-stamp: <2026-12-07T15:33:32Z>
 
 from sympy import MatrixSymbol, Wild, Dummy, sympify, \
-    MatrixExpr, WildFunction, Symbol
+    MatrixExpr, WildFunction, Symbol, Tuple
 from sympy.core.basic import Basic, Atom
 from sympy.core.operations import AssocOp
 from sympy.core.assumptions import StdFactKB
@@ -115,6 +115,37 @@ def fix_Basic_MatrixSymbol_about_dummy ():
 #     if _orig_AssocOp__matches_commutative is None:
 #         _orig_AssocOp__matches_commutative = AssocOp._matches_commutative
 #     AssocOp._matches_commutative = _new_AssocOp__matches_commutative
+
+
+def fresh_symbols (vs, make):
+    """A dict {v: make(v', v)} for the symbols vs, where v' is v with the
+    new symbols of the scalars in its shape: a matrix whose shape has
+    a bound variable, e.g. M of shape (k + 1)x(k + 1) in ForAll k M. ...,
+    gets the shape of the new k (dependent shapes).  make(v', v) makes the
+    new symbol (e.g. a Dummy or a Wild) from v' (and v, e.g. for its
+    name).  Use the dict with xreplace,
+    which replaces M as a whole before its shape (subs does not)."""
+    d = {}
+    scalars = [v for v in vs if not isinstance(v, MatrixSymbol)]
+    matrices = [v for v in vs if isinstance(v, MatrixSymbol)]
+    for v in scalars:
+        d[v] = make(v, v)
+    for v in matrices:
+        w = v
+        if d and any(sympify(n).has(*d) for n in v.shape):
+            w = v.xreplace(d)
+        d[v] = make(w, v)
+    return d
+
+
+def reshape (m, d):
+    """The matrix symbol m with the substitution d done in its shape
+    (d of scalars), or m itself."""
+    if isinstance(m, MatrixSymbol) and d \
+       and any(sympify(n).has(*d) for n in m.shape):
+        return m.xreplace({k: v for k, v in d.items()
+                           if not isinstance(k, MatrixSymbol)})
+    return m
 
 
 def make_dummy (expr, name="x", dummy_index=None):
@@ -350,3 +381,18 @@ def _StrPrinter__print_WildMatrixFunction (self, expr):
     return self._print_WildFunction(expr)
 
 StrPrinter._print_WildMatrixFunction = _StrPrinter__print_WildMatrixFunction
+
+
+def occurring_symbols (e):
+    """The free symbols of e, with the symbols in the shapes of its
+    matrix symbols (SymPy leaves them out of free_symbols)."""
+    e = sympify(e)
+    if isinstance(e, MatrixSymbol):
+        return {e} | Tuple(*e.shape).free_symbols
+    if e.is_Atom:
+        return set(e.free_symbols)
+    r = set().union(*[occurring_symbols(a) for a in e.args]) \
+        if e.args else set()
+    if hasattr(e, 'bound_symbols'):
+        r -= set(e.bound_symbols)
+    return r
