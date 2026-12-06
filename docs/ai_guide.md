@@ -557,6 +557,11 @@ Limits to tell the user about:
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split
     `[s > 0] ∨ [s <= 0]` cannot be an axiom (SymPy makes it `True`).
     Write `False` or `⊥` for a conclusion that is a contradiction.
+  * A case split in a `Proof`: `have` the disjunction (`sp`) and each
+    case as an implication (`c1: [b > 0] → [a <= b]`, `c2: b = 0 →
+    [a <= b]`), then `show(by_auto(), using=["sp", "c1", "c2"])`.  This
+    is fast; `show(by_auto(C1, C2), using=["sp", ...])` lets auto
+    search the cases, which may take long.
   * A definition whose conclusion hides its variables (`inside(A,
     sqrt(u)*x)` unfolds to `Trace(u*x.T*A*x) <= 1`) is used forward by
     `by_auto(inside_def, forward=True)`; or give the instance,

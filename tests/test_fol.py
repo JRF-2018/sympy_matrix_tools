@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
+__version__ = '0.32.0' # Time-stamp: <2026-12-06T12:43:52Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -337,6 +337,28 @@ def test_show_with_function_variables ():
     assert th.verified and time.time() - t0 < 5        # 11.6 s in 0.16.0
     # by_auto closes a goal that is one of its rules.
     assert Theorem("again", st, by_auto(th)).verify()
+
+
+def test_show_case_split ():
+    # The lemmas c1, c2 and show all conclude a <= b; the chain tries
+    # the lemma of each fact first (it took minutes in 0.31.0).
+    import time
+    a, b, u = symbols("a b u", real=True)
+    S = {"a": a, "b": b, "u": u}
+    H = "(∀u. [u >= 0] ∧ [u*b <= 1] → [u*a <= 1])"
+    C1 = Theorem("C1", f"∀a b. [b > 0] ∧ {H} → [a <= b]", axiom=True,
+                 symbols=S)
+    C2 = Theorem("C2", f"∀a b. b = 0 ∧ {H} → [a <= b]", axiom=True,
+                 symbols=S)
+    SP = Theorem("SP", "∀s. [s >= 0] → [s > 0] ∨ s = 0", axiom=True,
+                 symbols=S)
+    t0 = time.time()
+    pf = Proof("k", f"∀a b. [b >= 0] ∧ {H} → [a <= b]", symbols=S)
+    pf.have("sp", "[b > 0] ∨ b = 0", by_auto(SP), using=["h1"])
+    pf.have("c1", "[b > 0] → [a <= b]", by_auto(C1), using=["h2"])
+    pf.have("c2", "b = 0 → [a <= b]", by_auto(C2), using=["h2"])
+    th = pf.show(by_auto(safe=SAFE), using=["sp", "c1", "c2"])
+    assert th.verified and time.time() - t0 < 10
 
 
 def test_discharge ():

@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.32.0] - 2026-12-06
+
+### Fixed
+- `Proof.show` with a case split, i.e. facts `sp: [b > 0] ∨ b = 0`,
+  `c1: [b > 0] → [a <= b]`, `c2: b = 0 → [a <= b]` and `show(by_auto(),
+  using=["sp", "c1", "c2"])`, did not end in minutes: when chaining
+  the lemmas, the search tried every lemma that concludes `a <= b`
+  for each subgoal.  Each subgoal is now tried first by the lemma of
+  its fact (the same up to the names of bound variables); this takes
+  about a second.
+
+
 ## [0.31.0] - 2026-12-06
 
 ### Changed

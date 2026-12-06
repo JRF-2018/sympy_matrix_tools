@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.31.0' # Time-stamp: <2026-12-06T11:32:06Z>
+__version__ = '0.32.0' # Time-stamp: <2026-12-06T12:43:52Z>
 
 import itertools
 import re
@@ -1460,10 +1460,23 @@ def by_steps (*tactics):
     return r
 
 
-def _chain (z, rules, budget, stuck=None):
+def _same_up_to_bound (p, q):
+    # p and q are the same formula up to the names of the bound
+    # variables (with no unifier).
+    from .hounif import ho_unify
+    return p == q or any(d == {} for d in itertools.islice(
+        ho_unify(p, q), 10))
+
+
+def _chain (z, rules, budget, stuck=None, targets=()):
     """Prove the subgoals in order, each by an assumption or by one of
     rules (depth first, with backtracking), in at most budget steps.
-    stuck (a list) gets the first subgoal that nothing applies to."""
+    stuck (a list) gets the first subgoal that nothing applies to.
+    targets are pairs (subgoal, rules): a subgoal that is one of them
+    (up to the names of the bound variables) is first tried by its
+    rules only, e.g. the lemma of a Proof whose fact it is, before
+    the search with all the rules (which may be long when lemmas have
+    the same conclusion, as in a case split)."""
     prems = get_syms_prems_concl(z)[1]
     if not prems:
         return z
@@ -1472,13 +1485,15 @@ def _chain (z, rules, budget, stuck=None):
     tried = False
     for z1 in iter_remove_trivial_assumptions(z, index=0):
         tried = True
-        r = _chain(z1, rules, budget - 1, stuck)
+        r = _chain(z1, rules, budget - 1, stuck, targets)
         if r is not None:
             return r
-    for rule in rules:
+    mine = [rule for key, rs in targets
+            if _same_up_to_bound(prems[0], key) for rule in rs]
+    for rule in mine + [rule for rule in rules if rule not in mine]:
         for z1 in iter_resolve_implications(z, rule, index=0):
             tried = True
-            r = _chain(z1, rules, budget - 1, stuck)
+            r = _chain(z1, rules, budget - 1, stuck, targets)
             if r is not None:
                 return r
     if not tried and stuck is not None and not stuck:
@@ -1645,9 +1660,18 @@ class Proof:
         # P(x, y) does not unify.
         rules = [and_implication_normal_form(r)
                  for r in _rules([l.body for l in lemmas])]
+        # The subgoal that each lemma proves, as the facts are used
+        # (hyps → formula), so that its lemma is tried first.
+        targets = []
+        for l, line in zip(lemmas, self.lines):
+            for part in _rules([line[1]]):
+                key = Implies(And(*hyps), part) if hyps else part
+                targets.append((and_implication_normal_form(key),
+                                [and_implication_normal_form(r)
+                                 for r in _rules([l.body])]))
         stuck = []
         def chain (z):
-            return _chain(z, rules, budget, stuck)
+            return _chain(z, rules, budget, stuck, targets)
         inner = Theorem("%s.body" % self.name, body,
                         _tactic(chain, "chain", lemmas))
         inner.lemma_of = self.name

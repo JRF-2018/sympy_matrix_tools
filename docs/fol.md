@@ -633,7 +633,14 @@ the assumptions are named `h1`, `h2`, ... (or by `assume`), and
     variables are bound again by `∀` (forall introduction).
     A fact may have its own `∀` (`have("all", "∀x y. [...]", ...)`),
     and a conclusion `C1 ∧ C2` may be shown from the facts `C1` and
-    `C2`.  If the lemmas do not chain, the error says where: "In p,
+    `C2`.  Each subgoal of the chain is tried first by the lemma of
+    its fact, so lemmas with the same conclusion are cheap: a case
+    split is best written as `have("c1", "[b > 0] → [a <= b]", ...)`,
+    `have("c2", "b = 0 → [a <= b]", ...)` and `show(by_auto(),
+    using=["sp", "c1", "c2"])` with `sp: [b > 0] ∨ b = 0`, where each
+    step is short (a `show` by `by_auto(C1, C2)` from `sp` searches the
+    cases itself, which may take long).
+    If the lemmas do not chain, the error says where: "In p,
     the lemmas did not chain at the fixed variables a b c; nothing
     proves ...".
   * `print(proof)` shows the proof as text.
