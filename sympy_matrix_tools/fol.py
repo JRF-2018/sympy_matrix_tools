@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.29.0' # Time-stamp: <2026-12-06T10:01:45Z>
+__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
 
 import itertools
 import re
@@ -183,6 +183,13 @@ def _run_steps (tactic, z, path, verbose, last):
     steps = getattr(tactic, 'steps', None)
     if steps is not None:
         for i, t in enumerate(steps):
+            if not get_syms_prems_concl(z)[1]:
+                # Proved already, e.g. by SymPy's evaluation after a
+                # rewrite: the rest of the steps are not needed.
+                if verbose:
+                    print("%s: not needed (no subgoals remain)"
+                          % _step_name(path + (i + 1,), t))
+                continue
             y, stuck = _run_steps(t, z, path + (i + 1,), verbose, last)
             if y is None:
                 return None, stuck
@@ -915,7 +922,8 @@ def _side_desc (side):
     return "" if side is None else ", side=%s" % getattr(side, 'desc', '?')
 
 
-def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
+def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
+             forward=False):
     """A proof by the auto tactic with rules (Theorem's or formulas).
 
     A rule whose conclusion is an And or an Equivalent (a definition
@@ -932,6 +940,14 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
     a rewrite.  Otherwise all the subgoals must be proved.  index may
     be a pattern, e.g. index="G(_)" (see "Choosing subgoals" of
     docs/fol.md).
+
+    With forward=True, if the search fails, it is tried again with the
+    rules also used forward: a premise P(t) of a subgoal instantiates
+    a rule ∀ws. P(ws) ∧ ... → Q, whose instance Q' becomes a premise
+    (frule of Isabelle), e.g. inside(A, sqrt(u)*x) gives u*x.T*A*x <= 1
+    by ∀M y. inside(M, y) ↔ [y.T*M*y <= 1], whose conclusion does not
+    show y.  A goal ⊥ with a premise that is an inequality is always
+    tried as the complementary inequality (a <= b for a > b).
     """
     elims = [e for e in (_elim_rule(r, safe) for r in rules)
              if e is not None]
@@ -944,15 +960,16 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
                 return y
         return auto(z, _rules(list(rules) + elims), depth=depth,
                     max_nodes=max_nodes,
-                    safe=[(_st(r), i) for r, i in safe])
-    desc = "auto(%s)" % ", ".join(_name(r) for r in rules)
+                    safe=[(_st(r), i) for r, i in safe], forward=forward)
+    fopt = ["forward=True"] if forward else []
+    desc = "auto(%s)" % ", ".join([_name(r) for r in rules] + fopt)
     cond = index
     if cond is not None:
         whole = proof
         def proof (z):
             i = _pick(z, cond)
             return None if i is None else _focus_step(whole, z, i)
-        desc = "auto(%s)" % ", ".join([_name(r) for r in rules]
+        desc = "auto(%s)" % ", ".join([_name(r) for r in rules] + fopt
                                       + ["index=%s" % _index_str(index)])
     return _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
                    cond)
@@ -1043,6 +1060,11 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
     with symbols.  side, at and asm are as in by_rewrite; with
     asm, the premise asm is rewritten by another premise (and num
     counts the equations among the others)."""
+    if isinstance(num, Theorem):
+        raise TypeError(
+            "by_rewrite_asm rewrites by a premise of the subgoal, but %s "
+            "is a theorem; to rewrite a premise by a theorem, use "
+            "by_rewrite(%s, asm=...)." % (num.name, num.name))
     cond = pattern_cond(index, symbols)
     cell = [num, asm]
     def resolve (facts):
@@ -1415,11 +1437,15 @@ def by_repeat (tactic, max=100):
 
 def by_steps (*tactics):
     """A proof by the tactics applied in order.  It fails if a tactic
-    fails.  The last tactic must solve all the subgoals."""
+    fails.  The last tactic must solve all the subgoals.  The tactics
+    after the subgoals are all proved are not applied (e.g. a by_cas
+    when SymPy has computed the subgoal to True already)."""
     def proof (z):
         for t in tactics:
             if z is None:
                 return None
+            if not get_syms_prems_concl(z)[1]:
+                return z        # proved already; the rest is not needed
             z = t(z)
         return z
     uses = sum([list(getattr(t, 'uses', ())) for t in tactics], [])

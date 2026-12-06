@@ -10,15 +10,17 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
+__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
 
 import re
 import functools
+import itertools
 import operator
 from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
-    MatMul, MatAdd, Transpose, Mul, Trace
+    MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
+    StrictGreaterThan, StrictLessThan
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
 from .matrix_symbol import make_dummy, make_wild
@@ -78,8 +80,48 @@ def is_symbol_boolean (z):
 _eval_matrix = eval_matrix_ops
 
 
-def and_implication_normal_form (il, free_wild=True, free_dummy=True):
-    il = _eval_matrix(il)
+_INEQS = (GreaterThan, LessThan, StrictGreaterThan, StrictLessThan)
+
+
+def _is_ineq (z):
+    return isinstance(z, _INEQS)
+
+
+def _neg_normal (z, premise=False):
+    # Negations in the form of this library: SymPy's Not(X) (e.g. from
+    # Implies(X, false)) is X -> Bot.  A premise ¬R with an inequality
+    # R is the complementary inequality, ¬(a <= b) is a > b, as SymPy's
+    # Not makes it (and SymPy makes a > b & a <= b False); not
+    # elsewhere, so that ccontr (¬¬R -> R) gives the premise ¬R.
+    bot = _bot()
+    if premise and isinstance(z, Implies) and len(z.args) == 2 \
+       and z.args[1] == bot and _is_ineq(z.args[0]):
+        return z.args[0].negated
+    if not z.has(Not):
+        return z
+    def rec (z):
+        if isinstance(z, Not):
+            a = rec(z.args[0])
+            return a.negated if _is_ineq(a) else Implies(a, bot)
+        if isinstance(z, Implies):
+            args = [rec(a) for a in z.args]
+            return z if args == list(z.args) else Implies(*args)
+        if isinstance(z, (And, Or, Equivalent)):
+            args = [rec(a) for a in z.args]
+            return z if args == list(z.args) else z.func(*args)
+        if isinstance(z, AppliedPredicate) and len(z.arguments) == 1 \
+           and isinstance(z.arguments[0], Lambda):
+            lam = z.arguments[0]
+            e = rec(lam.expr)
+            return z if e == lam.expr else \
+                z.function(Lambda(lam.signature, e))
+        return z
+    return rec(z)
+
+
+def and_implication_normal_form (il, free_wild=True, free_dummy=True,
+                                 premise=False):
+    il = _neg_normal(_eval_matrix(il), premise)
     if not isinstance(il, Implies) and not is_ForAll(il):
         return rename_bound_symbols_uniquely(il, free_wild=free_wild,
                                              free_dummy=free_dummy)
@@ -106,7 +148,8 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True):
     prems = sum([(list(a.args) if isinstance(a, And) else [a])
                  for a in prems], [])
     prems = [and_implication_normal_form(x, free_wild=False,
-                                         free_dummy=False) for x in prems]
+                                         free_dummy=False, premise=True)
+             for x in prems]
     # A premise ForAll x. (H -> A & B) is split into ForAll x. (H -> A)
     # and ForAll x. (H -> B).
     l = []
@@ -1071,6 +1114,91 @@ def _remove_trivial_assumptions (x, bounded=None, fw=(), gvs=()):
                 yield nzprems, d
 
 
+def iter_forward_rule (proofstate, rule):
+    """Yield the proofstates where a premise h of a subgoal ∀xs. H → C
+    instantiates the rule ∀ws. P1 ∧ ... → Q by matching one of its
+    premises Pi, with all of ws, and the subgoal becomes ∀xs. H ∧ Q' →
+    C, with the other premises Pj' as new subgoals ∀xs. H → Pj'
+    (frule of Isabelle), for the first subgoal and a premise Pi that
+    applies a predicate.  This uses a definition forward when the
+    conclusion Q' does not show its variables, e.g. inside(A,
+    sqrt(u)*x) gives u*x.T*A*x <= 1 by ∀M y. inside(M, y) → y.T*M*y
+    <= 1."""
+    ws, rprems, rconcl = get_syms_prems_concl(rule)
+    if not rprems or not ws:
+        return
+    d0 = {w: make_wild(w, "_fw_" + str(w.name)) for w in ws}
+    W = set(d0.values())
+    rprems = [p.xreplace(d0) for p in rprems]
+    rconcl = rconcl.xreplace(d0)
+    gvs, prems, il = get_syms_prems_concl(proofstate)
+    seen = []
+    # The first subgoal, and premises that apply the same predicate
+    # (as definitions do), to keep the search small.
+    heads = [(k, p) for k, p in enumerate(rprems)
+             if isinstance(p, PredApply) and not isinstance(p.function, Wild)]
+    if not heads:
+        return
+    for i, x in enumerate(prems[:1]):
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        for h in xprems:
+            if not isinstance(h, PredApply) or h.has(Wild):
+                continue
+            for k, rp in heads:
+                if rp.function != h.function \
+                   or len(rp.arguments) != len(h.arguments):
+                    continue
+                for d in itertools.islice(ho_unify(rp, h), 1):
+                    if not W <= set(d):
+                        continue
+                    try:
+                        q = rconcl.xreplace(d)
+                        others = [p.xreplace(d) for j, p in
+                                  enumerate(rprems) if j != k]
+                    except _SUBST_ERRORS:
+                        continue
+                    if q == True or q in xprems:
+                        continue
+                    main = Implies(And(*xprems, q), xil)
+                    new = [main] + [Implies(And(*xprems), o) for o in others
+                                    if o not in xprems]
+                    if lvs:
+                        new = [ForAll(Lambda(lvs, y)) for y in new]
+                    nprems = prems[0:i] + new + prems[i + 1:]
+                    r = Implies(And(*nprems), il)
+                    if gvs:
+                        r = ForAll(Lambda(gvs, r))
+                    r = and_implication_normal_form(r, free_dummy=False)
+                    if r not in seen:
+                        seen.append(r)
+                        yield r
+
+
+def iter_ineq_contradictions (proofstate):
+    """Yield the proofstates where a subgoal ∀xs. H → ⊥ with an
+    inequality R among H becomes ∀xs. H → R' with the complementary
+    inequality R' (a <= b for a > b): R and R' are False together, as
+    SymPy computes, so they prove ⊥.  With ccontr, this is proof by
+    contradiction about inequalities."""
+    bot = _bot()
+    gvs, prems, il = get_syms_prems_concl(proofstate)
+    for i, x in enumerate(prems):
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        if xil != bot:
+            continue
+        for p in xprems:
+            if not _is_ineq(p):
+                continue
+            y = Implies(And(*xprems), p.negated)
+            if lvs:
+                y = ForAll(Lambda(lvs, y))
+            nprems = prems[0:i] + [y] + prems[i + 1:]
+            r = Implies(And(*nprems), il)
+            if gvs:
+                r = ForAll(Lambda(gvs, r))
+            yield and_implication_normal_form(r, free_dummy=False)
+
+
 def iter_remove_trivial_assumptions (proofstate, index=None, num=None):
 
     gvs, prems, il = get_syms_prems_concl(proofstate)
@@ -1977,7 +2105,8 @@ def _forall_instances (proofstate, safe):
         k += 1
 
 
-def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
+def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
+                forward=False):
     path = path + (proofstate,)
     if not _subgoals(proofstate):
         yield path
@@ -1988,7 +2117,8 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
     r = _safe_step(proofstate, safe)
     if r is not None:
         # Safe steps need no backtracking.
-        yield from _iter_auto(r, rules, depth, seen, budget, path, safe)
+        yield from _iter_auto(r, rules, depth, seen, budget, path, safe,
+                              forward)
         return
     cands = []
     for r in iter_remove_trivial_assumptions(proofstate):
@@ -1998,6 +2128,12 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
             cands.append(r)
     for r in _forall_instances(proofstate, safe):
         cands.append(r)
+    for r in iter_ineq_contradictions(proofstate):
+        cands.append(r)
+    if forward:
+        for rule in rules:
+            for r in iter_forward_rule(proofstate, rule):
+                cands.append(r)
     l = []
     for r in cands:
         if r is not None and r not in seen and r not in l \
@@ -2006,11 +2142,11 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=()):
     l = sorted(l, key=lambda x: len(_subgoals(x)))
     for r in l:
         yield from _iter_auto(r, rules, depth - 1, seen | {proofstate},
-                              budget, path, safe)
+                              budget, path, safe, forward)
 
 
 def iter_auto (proofstate, rules=(), depth=6, max_nodes=2000,
-               trace=False, safe=()):
+               trace=False, safe=(), forward=False):
     """Search proofs by backtracking with iterative deepening.
 
     Each step removes a trivial assumption or resolves a subgoal by
@@ -2024,23 +2160,29 @@ def iter_auto (proofstate, rules=(), depth=6, max_nodes=2000,
     ForAll xs. B, where B can be eliminated by a safe rule (e.g.
     ForAll x. Exists y. L(x, y)), may also be instantiated with new
     metavariables (allE of Isabelle, keeping the assumption) as a
-    step.
+    step.  With forward=True, a rule may also be used forward, from a
+    premise of a subgoal (see iter_forward_rule).
     """
     budget = _Budget(max_nodes)
     for d in range(1, depth + 1):
         for path in _iter_auto(proofstate, rules, d, frozenset(), budget,
-                               safe=safe):
+                               safe=safe, forward=forward):
             yield list(path) if trace else path[-1]
         if budget.n <= 0:
             return
 
 
 def auto (proofstate, rules=(), depth=6, max_nodes=2000, trace=False,
-          safe=()):
-    """Return the first result of iter_auto, or None."""
-    for r in iter_auto(proofstate, rules=rules, depth=depth,
-                       max_nodes=max_nodes, trace=trace, safe=safe):
-        return r
+          safe=(), forward=False):
+    """Return the first result of iter_auto, or None.  With
+    forward=True, the search without rules used forward comes first,
+    and if it fails, the search with them (see iter_forward_rule)."""
+    modes = [False, True] if forward and rules else [False]
+    for fw in modes:
+        for r in iter_auto(proofstate, rules=rules, depth=depth,
+                           max_nodes=max_nodes, trace=trace, safe=safe,
+                           forward=fw):
+            return r
     return None
 
 

@@ -13,11 +13,11 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
+__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
-    MatrixSymbol, MatAdd, MatMul, Transpose
+    MatrixSymbol, MatAdd, MatMul, Transpose, Trace, ZeroMatrix, Identity
 from sympy.logic.boolalg import Boolean
 from .apply import Apply
 from .matrix_symbol import make_dummy
@@ -41,6 +41,10 @@ def eval_matrix_ops (z):
             return z.func(*args).doit(deep=False)
         except Exception:
             pass
+    if isinstance(z, Trace) and isinstance(args[0], (ZeroMatrix, Identity)):
+        # The trace of a constant: Trace(0) >= 0 (e.g. x.T*M*x >= 0 at
+        # x = 0) is 0 >= 0.
+        return Trace(args[0]).doit()
     if all(a is b for a, b in zip(args, z.args)):
         return z
     return construct_term(z.func, *args)

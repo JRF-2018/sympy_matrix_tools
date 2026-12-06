@@ -41,7 +41,19 @@ symbol that stands for a formula needs `boolean=True`.
 
 SymPy's `false` and `Not` are not used for ⊥ and ¬, because SymPy
 evaluates `Implies(A, false)` to `~A` at once.  SymPy's `Or` is used;
-its automatic simplification is classically sound.
+its automatic simplification is classically sound.  Since 0.30.0, a
+`Not(A)` that SymPy makes (e.g. an instance whose conclusion SymPy
+computes to `False`, as `[2 <= 1]`) is read as `A → ⊥`, and `False`
+in a formula string is ⊥ (it was a proposition named `False`).
+
+An inequality is negated as SymPy does: an assumption `¬[a <= b]` is
+the assumption `[a > b]` (SymPy computes `[a > b] ∧ [a <= b]` to
+`False`).  So `by_auto(ccontr, W)` proves `[a <= 0]` by contradiction:
+`ccontr` gives the assumption `[a > 0]` and the goal ⊥, and a goal ⊥
+with an inequality `[a > 0]` among its assumptions may become the goal
+`[a <= 0]` (the complementary inequality) in `auto`.  A case split
+`[s > 0] ∨ [s <= 0]` cannot be an axiom (SymPy computes it to `True`);
+use `ccontr` instead.
 
 
 ## Writing formulas as text
@@ -64,7 +76,11 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
     `FrozenGoal(φ)`, the goal of a proofstate.  In an inequality, a
     1×1 matrix expression is its only entry: `[x.T*M*x >= 0]` is
     `Trace(x.T*M*x) >= 0` (SymPy does not compare matrices), shown as
-    `x.T*M*x >= 0`.
+    `x.T*M*x >= 0`.  The trace is shown when it is not a whole side,
+    e.g. `u*Trace(x.T*M*x) <= 1`, which differs from `u*x.T*M*x <= 1`
+    (`Trace(u*x.T*M*x) <= 1`); `by_cas("doit")` (with `asm=` for an
+    assumption) takes scalars and sums out of the trace, so no axiom
+    is needed for that.  `Trace(0)` is `0`.
   * `symbols={"t": t}` gives the objects for free names, and
     `predicates={"b": Predicate("b")}` applies SymPy predicates instead
     of `PredApply`.
@@ -162,6 +178,16 @@ the tactic `auto` (see [logic.md](logic.md)):
     `exE` or `disjE`), so that its conclusion can be used forward
     (`obtain` of Isabelle).  It is not made for a conclusion whose
     predicate is a variable of the rule, such as `∃y. P(y)` of `exI`.
+  * With `forward=True`, if the search fails, it is tried again with
+    the rules also used forward (`frule` of Isabelle): an assumption
+    `P(t)` of the first subgoal instantiates a rule `∀ws. P(ws) ∧ ...
+    → Q` whose premise applies the same predicate, and the instance
+    of `Q` becomes an assumption (the other premises, new subgoals).
+    This unfolds a definition forward when its conclusion does not
+    show the variables: with `∀M y. inside(M, y) ↔ [y.T*M*y <= 1]`,
+    `inside(A, sqrt(u)*x)` gives `u*x.T*A*x <= 1` (SymPy computes the
+    instance), from which `y` cannot be read back.  It is not the
+    default, because it makes a failing search slower.
   * `depth` limits the length of a proof, and `max_nodes` the number
     of proofstates explored.  A proof search that fails may take time
     until it reaches the limits.

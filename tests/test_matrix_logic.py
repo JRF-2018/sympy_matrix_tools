@@ -651,3 +651,90 @@ def test_cas_on_a_premise ():
     with pytest.raises(ValueError):     # nothing to expand there
         Theorem("t", "∀a b. P(a) ∧ [a - b >= 0] → [a - b >= 0] ∨ Q(b)",
                 by_cas("expand", asm=0), symbols=S).verify()
+
+
+def test_false_and_negations ():
+    # False in a formula is ⊥; SymPy's Not (from Implies(X, false)) is
+    # X → ⊥; a premise ¬[a <= 0] is [a > 0].
+    from sympy import symbols, Not
+    from sympy_matrix_tools.fol import ccontr, Bot
+    a, u = symbols("a u", real=True)
+    S = {"a": a, "u": u}
+    L = Theorem("L", "∀a. ¬(P(a) ∧ Q(a))", axiom=True, symbols=S)
+    assert Theorem("t", "∀a. P(a) ∧ Q(a) → False", by_auto(L),
+                   symbols=S).verify()
+    assert parse_formula("P(a) → False", symbols=S) == \
+        parse_formula("¬P(a)", symbols=S)
+    X = Theorem("X", "∀a u. P(a) → [u*a <= 1]", axiom=True, symbols=S)
+    Xi = X.instance(a=a, u=2/a)             # [2 <= 1] is False
+    assert not Xi.statement.has(Not)
+    assert Theorem("t", "∀a. ¬P(a)", by_auto(Xi), symbols=S).verify()
+    # Proof by contradiction about inequalities.
+    W = Theorem("W", "∀a. [a > 0] ∧ R(a) → [a <= 0]", axiom=True, symbols=S)
+    assert Theorem("t", "∀a. R(a) → [a <= 0]", by_auto(ccontr, W),
+                   symbols=S).verify()
+    V = Theorem("V", "∀a. [a < 1] ∧ R(a) → [a >= 1]", axiom=True, symbols=S)
+    assert Theorem("t", "∀a. R(a) → [a >= 1]", by_auto(ccontr, V),
+                   symbols=S).verify()
+    # The theorem ¬[a > 0] itself keeps its form (it is a <= 0 as a
+    # premise).
+    th = Theorem("t", "∀a. ¬[a > 0]", axiom=True, symbols=S)
+    assert th.statement.has(Bot)
+
+
+def test_forward_rule ():
+    n = Symbol("n", integer=True, positive=True)
+    from sympy import symbols
+    u = symbols("u", real=True)
+    S = {"n": n, "u": u, "A": MatrixSymbol("A", n, n),
+         "M": MatrixSymbol("M", n, n), "x": MatrixSymbol("x", n, 1),
+         "y": MatrixSymbol("y", n, 1)}
+    inside_def = Theorem("inside_def", "∀M y. inside(M, y) ↔ "
+                         "[y.T*M*y <= 1]", axiom=True, symbols=S)
+    for st in ["∀A x u. inside(A, sqrt(u)*x) → "
+               "[(sqrt(u)*x).T*A*(sqrt(u)*x) <= 1]",
+               "∀A x. inside(A, 2*x) → [(2*x).T*A*(2*x) <= 1]"]:
+        with pytest.raises(ValueError):
+            Theorem("t", st, by_auto(inside_def), symbols=S).verify()
+        th = Theorem("t", st, by_auto(inside_def, forward=True), symbols=S)
+        assert th.verify()
+        assert "forward=True" in th.explain()
+
+
+def test_trace_of_a_constant ():
+    # x.T*M*x >= 0 at x = 0 is 0 >= 0 (Trace(0) is evaluated), and
+    # by_cas("doit") takes scalars and sums out of Trace.
+    from sympy import symbols, ZeroMatrix
+    n = Symbol("n", integer=True, positive=True)
+    u = symbols("u", real=True)
+    S = {"n": n, "u": u, "M": MatrixSymbol("M", n, n),
+         "x": MatrixSymbol("x", n, 1)}
+    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [x.T*M*x >= 0]",
+                 by_steps(by_rewrite_asm(), by_auto()), symbols=S)
+    assert th.verify()
+    th = Theorem("t", "∀M x u. [(sqrt(u)*x).T*M*(sqrt(u)*x) <= 1] → "
+                 "[u*x.T*M*x <= 1]", by_auto(), symbols=S)
+    assert th.verify()
+    th = Theorem("t", "∀M x u. [u*x.T*M*x <= 1] → R(u)", axiom=True,
+                 symbols=S)
+    z = make_proofstate(th.statement)
+    from sympy_matrix_tools.fol import by_cas
+    z2 = by_cas("doit", asm=0)(z)
+    assert "u*Trace(x" in str(z2)
+
+
+def test_rewrite_asm_by_a_theorem_is_an_error ():
+    th = Theorem("e", "∀a. f(a) = a", axiom=True)
+    with pytest.raises(TypeError, match=r"by_rewrite\(e, asm=...\)"):
+        by_rewrite_asm(th, asm="qa")
+
+
+def test_steps_after_the_proof_are_not_needed (capsys):
+    # After x = 0, Trace(0) >= 0 is True (0.30.0); the by_cas("doit")
+    # written for 0.29.0 is not applied.
+    n = Symbol("n", integer=True, positive=True)
+    S = {"n": n, "M": MatrixSymbol("M", n, n), "x": MatrixSymbol("x", n, 1)}
+    th = Theorem("t", "∀M x. x = ZeroMatrix(n, 1) → [x.T*M*x >= 0]",
+                 by_steps(by_rewrite_asm(), by_cas("doit")), symbols=S)
+    assert th.verify(verbose=True)
+    assert "step 2, cas(doit): not needed" in capsys.readouterr().out

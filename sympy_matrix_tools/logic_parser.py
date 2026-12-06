@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.28.0' # Time-stamp: <2026-12-06T09:29:25Z>
+__version__ = '0.30.0' # Time-stamp: <2026-12-06T11:06:48Z>
 
 import re
 import itertools
@@ -20,7 +20,7 @@ from sympy.core.relational import Equality, GreaterThan, LessThan, \
     StrictGreaterThan, StrictLessThan
 from sympy.matrices.expressions.trace import Trace
 from sympy.assumptions import AppliedPredicate
-from sympy.logic.boolalg import BooleanAtom
+from sympy.logic.boolalg import BooleanAtom, true
 from sympy.parsing.sympy_parser import parse_expr
 from .apply import Apply, PredApply
 from sympy.logic.boolalg import Boolean
@@ -523,6 +523,10 @@ class _Builder:
                 return env[name]
             if name in self.symbols:
                 return self.symbols[name]
+            if name == 'False':
+                return Bot              # not a proposition named False
+            if name == 'True':
+                return true
             return Symbol(name, boolean=True)
         if t == 'pred':
             name, meta, args = node[1], node[2], node[3]

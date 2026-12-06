@@ -5,6 +5,32 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.30.0] - 2026-12-06
+
+### Fixed
+- `False` in a formula string is ⊥ (it was a proposition named
+  `False`), so `∀a. P(a) ∧ Q(a) → False` follows from `∀a. ¬(P(a) ∧
+  Q(a))`.
+- A `Not(A)` that SymPy makes, e.g. in an instance whose inequality it
+  computes to `False` (`X.instance(u=2/a)` with `[2 <= 1]`), is read
+  as `A → ⊥`, so the instance can be used.
+
+### Added
+- Proof by contradiction about inequalities: an assumption `¬[a <= b]`
+  is `[a > b]` (as SymPy negates it), and in `auto` a goal ⊥ with an
+  inequality among its assumptions may become the complementary
+  inequality.  `by_auto(ccontr, W)` proves `[a <= 0]` from `W: [a > 0]
+  ∧ R(a) → [a <= 0]`.
+- `by_auto(..., forward=True)`: if the search fails, it is tried again
+  with the rules also used forward from the assumptions (`frule` of
+  Isabelle), e.g. `inside(A, sqrt(u)*x)` unfolds by `∀M y. inside(M, y)
+  ↔ [y.T*M*y <= 1]` to `u*x.T*A*x <= 1`, from which `y` cannot be read
+  back (`logic_tools.iter_forward_rule`; `auto(..., forward=True)`).
+- `Trace(0)` and `Trace(Identity(1))` are evaluated (`x.T*M*x >= 0` at
+  `x = 0` is `True`).
+- `by_rewrite_asm(th)` with a theorem `th` says to use
+  `by_rewrite(th, asm=...)` (it raised an unrelated `TypeError`).
+
 ## [0.29.0] - 2026-12-06
 
 ### Changed

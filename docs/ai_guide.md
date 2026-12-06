@@ -550,6 +550,21 @@ Limits to tell the user about:
     (`Trace(x.T*M*x)`, shown as `x.T*M*x >= 0`).  The axioms about
     numbers then apply to that entry as one term: `[2*x.T*M*x >= 0]`
     is `Trace(2*x.T*M*x) >= 0`, not `2*Trace(x.T*M*x) >= 0`.
+  * Proof by contradiction about inequalities: `by_auto(ccontr, W)`
+    proves `[a <= 0]` from a rule `W` that derives `[a <= 0]` from
+    `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split
+    `[s > 0] ∨ [s <= 0]` cannot be an axiom (SymPy makes it `True`).
+    Write `False` or `⊥` for a conclusion that is a contradiction.
+  * A definition whose conclusion hides its variables (`inside(A,
+    sqrt(u)*x)` unfolds to `u*x.T*A*x <= 1`) is used forward by
+    `by_auto(inside_def, forward=True)`; or give the instance,
+    `inside_def.instance(M=A, y=sqrt(u)*x)`.
+  * In `[x.T*M*x >= 0]`, `Trace` shows when it is not a whole side
+    (`u*Trace(x.T*M*x) <= 1` is not `u*x.T*M*x <= 1`, which is
+    `Trace(u*x.T*M*x) <= 1`); `by_cas("doit")` pulls scalars and sums
+    out of the trace.
+  * `by_rewrite_asm(num)` rewrites by a premise; to rewrite a premise
+    by a theorem, write `by_rewrite(th, asm="h1")`.
   * The assumptions of a `Proof` are named `h1`, `h2`, ... in the
     order written (since 0.29.0) when the statement is a string; a
     statement given as a SymPy formula keeps SymPy's order.  Check
