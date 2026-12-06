@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.24.1' # Time-stamp: <2026-12-05T19:57:37Z>
+__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
 
 import re
 import itertools
@@ -541,7 +541,7 @@ def parse_formula (text, symbols=None, predicates=None):
     return _Builder(symbols, predicates).build(tree, {})
 
 
-# Patterns: match=, at= and asm= of the tactics of fol.
+# Patterns: index=, at= and asm= of the tactics of fol.
 
 def _pattern_symbols (z):
     # The names in z for a pattern: symbols, functions (including

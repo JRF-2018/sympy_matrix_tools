@@ -318,7 +318,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
-| `match="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `index` counts among the matches |
+| `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
@@ -385,14 +385,13 @@ SymPy would turn the whole proofstate into `True`, which is not a
 proof but the sign that the subgoal is false.
 
   * The subgoal is chosen by `index`: a number (from 0; a negative
-    one counts from the end, as in Python) or a condition on its
-    form, such as `("concl", Equality)` for the subgoal whose
-    conclusion contains an equation.  Every tactic also takes `match=`, a
-    pattern of the subgoal in the logical notation, e.g.
-    `match="G(_) → _ = inv(_)"`; `index` then counts the subgoals
-    that match (see "Choosing subgoals" below).  The order of the
-    subgoals is that of SymPy's normal form, so a pattern is often
-    steadier than a number.
+    one counts from the end, as in Python), a pattern of the subgoal
+    in the logical notation, e.g. `index="G(_) → _ = inv(_)"`, or a
+    condition on its form, such as `("concl", Equality)` for the
+    subgoal whose conclusion contains an equation; a list
+    `["G(_)", -1]` is the last subgoal that matches (see "Choosing
+    subgoals" below).  The order of the subgoals is that of SymPy's
+    normal form, so a pattern is often steadier than a number.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
     backward, like `rule` of Isabelle.
   * `by_rewrite(eq, index=0, reverse=False, num=0, occurrence=None)`
@@ -411,8 +410,10 @@ proof but the sign that the subgoal is false.
     does a symbol that SymPy does not know to be nonnegative.
   * `at=` of `by_rewrite` and `by_rewrite_asm` is the region to
     rewrite in: the subterms that match a pattern, with `_` for any
-    term, e.g. `at="F(_)"` (`rewrite [in F _]` of SSReflect); the
-    rewrite is inside them (they included), and nowhere else.
+    term, e.g. `at="F(_)"` (`rewrite [in F _]` of SSReflect), or the
+    n-th of them, `at=["F(_)", 1]` (chosen as the subgoals by
+    `index`); the rewrite is inside them (they included), and nowhere
+    else.
     `occurrence` says what is rewritten there (and without `at=`, in
     the whole conclusion or premise):
       - `"one"` (the default): the first instance of `l` (in
@@ -774,8 +775,8 @@ as before.  (Without it, the rewritten subgoal comes last:
 **Choosing subgoals.**  After `by_rewrite(assoc, reverse=True)`
 without `side=`, the conditions come first and the rewritten subgoal
 last.  Instead of counting, choose a subgoal by its form, in the way
-of `match goal` of Coq's Ltac: every tactic takes `match=`, a pattern
-in the notation of `parse_formula`, where
+of `match goal` of Coq's Ltac: the `index` of every tactic may be a
+pattern, a string in the notation of `parse_formula`, where
 
   * `_` is any formula or term (each `_` anew), and `?x` is a
     metavariable, the same at each occurrence;
@@ -793,24 +794,25 @@ in the notation of `parse_formula`, where
     be nested and put anywhere, e.g. `…(G(…(inv(_))))` or `m(…(inv(_)),
     _) = _`.
 
-`index` is then the n-th of the subgoals that match (from 0, negative
-from the end), and `by_each` and `by_enum` take all of them.
+A number with a pattern in a list, `["G(_)", 1]`, is the n-th of the
+subgoals that match (from 0, negative from the end); `by_each` and
+`by_enum` take all of them when there is no number.
 
 ```python
 >>> side = by_auto(clos, e_in, inv_in)
 >>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_rewrite(inv_l, match="_ = b"),
-...              by_rewrite(id_l, match="m(e, b) = b"),
-...              by_each(side, match="G(_)")), symbols=SG)
+...              by_rewrite(inv_l, "_ = b"),
+...              by_rewrite(id_l, "m(e, b) = b"),
+...              by_each(side, "G(_)")), symbols=SG)
 >>> p2.verify()
 True
 >>> print(p2.explain().splitlines()[1])
-  proof: rewrite_rev(assoc); rewrite(inv_l, match='_ = b'); rewrite(id_l, match='m(e, b) = b'); each(auto(clos, e_in, inv_in), match='G(_)')
+  proof: rewrite_rev(assoc); rewrite(inv_l, index='_ = b'); rewrite(id_l, index='m(e, b) = b'); each(auto(clos, e_in, inv_in), 'G(_)')
 >>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
 ...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
-...                       match="G(?x) → _ = ?x"),
+...                       "G(?x) → _ = ?x"),
 ...              by_each(side)), symbols=SG)
 >>> p3.verify()
 True
@@ -847,27 +849,36 @@ as it would leave its scope (the second `G(?x)` is outside `∀c.`).
 `at=` takes `…()` in its pattern (`at="m(_, …(inv(_)))"` is a subterm
 `m(…, …)` whose second argument contains `inv(…)`).
 
-The conditions of the older interface remain, and are combined with
-`match` when both are given: an `index` may be
+The conditions of the older interface remain: an `index` may also be
 
-  * a type, which the subgoal contains (`Equality`), a string, the
-    name of a symbol in it, or a pattern with `Wild`s, which it
-    matches by higher-order unification (`G(inv(?w))` as
-    `PredApply(G, inv(w))`);
+  * a type, which the subgoal contains (`Equality`), or a pattern
+    with `Wild`s, which it matches by higher-order unification
+    (`G(inv(?w))` as `PredApply(G, inv(w))`);
+  * `("name", "b")`: the subgoal has a variable named `b` (or `b3`);
   * `("concl", c)` or `("prem", c)`: its conclusion, or one of its
     premises, meets `c`; `("not", c)`, `("or", [c1, c2])`,
     `("sub", c)` (it or an argument meets `c`); `("match", "...")`
-    is the pattern of `match=`;
-  * a list of conditions, which must all hold, with a number in it
-    for the n-th match: `[("concl", Equality), -1]` is the last
-    subgoal whose conclusion contains an equation.
+    is the same as the pattern `"..."`;
+  * a list (or a tuple) of conditions, which must all hold, with a
+    number in it for the n-th match: `[("concl", Equality), -1]` is
+    the last subgoal whose conclusion contains an equation, and
+    `[("not", "G(_)"), "…(inv(_))"]` the first that is not `G(…)` and
+    contains `inv(…)`.
 
-(`by_induct` takes a list of several subgoals, so give a condition
-there as a tuple or inside the list, or use `match=`.)
+A string is a pattern everywhere in these conditions (before 0.25.0, it
+was the name of a symbol, now `("name", ...)`).  `by_induct` takes a
+list of several subgoals, so give a condition with a number there as a
+tuple, `("G(_)", -1)`.
 
 **Rewriting where you point.**  `at=` is the region of a rewrite,
 `occurrence` what is rewritten in it, and `asm=` rewrites a premise
-instead of the conclusion:
+instead of the conclusion.  `at=` chooses among the subterms, and
+`asm=` among the premises, as `index` does among the subgoals: a
+pattern, `at=["F(_)", 1]` for the second region `F(…)` (in preorder),
+or a condition (`asm` also takes a number, the premise itself, or in a
+`Proof` the name of a fact).  So `index`, `asm`, `at` and `occurrence`
+choose the subgoal, the premise, the region and the occurrences, and
+combine:
 
 ```python
 >>> S2 = dict(SG, F=Function("F"))
@@ -902,6 +913,11 @@ prem 1: ∀x1. (G(x1) ∧ G(m(e, x1))) → G(x1)
 gl*: ∀x2. (G(x2) ∧ G(m(e, x2))) → G(inv(x2))
 
 ```
+
+`at=["F(_)", 2]` would also choose `F(k + 2)` here (the places are in
+SymPy's order of terms: `F(k + 3)`, `F(k + 1)`, `F(k + 2)`; at
+`F(k + 1)` the equation does not match), but the pattern says more
+plainly what is meant.
 
 Without `at=`, the rewrite by `F_step` would replace `F(k + 3)` (by
 `?k := k + 1`) and prove the goal at once.  In the last example, the

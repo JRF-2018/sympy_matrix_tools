@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
+__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
 
 import re
 from sympy.printing.str import StrPrinter
@@ -243,14 +243,19 @@ def simple_match (m, z):
         except Exception:
             return False
     if isinstance(m, str):
-        vs = z.atoms(Symbol) | z.atoms(MatrixSymbol)
-        names = {v.name for v in vs}
-        if m in names:
-            return True
-        names = {re.sub(r'(.*[^01-9])([01-9]+)$', r'\1', s)
-                 for s in names}
-        return m in names
+        return pattern_match(m, z)
     return False
+
+
+def name_match (m, z):
+    # z has a variable named m, or m with a number (b for b3).
+    vs = z.atoms(Symbol) | z.atoms(MatrixSymbol)
+    names = {v.name for v in vs}
+    if m in names:
+        return True
+    names = {re.sub(r'(.*[^01-9])([01-9]+)$', r'\1', s)
+             for s in names}
+    return m in names
 
 
 def subterm_match (m, z):
@@ -297,11 +302,34 @@ def premnum_match (m, z):
     raise ValueError("%s is not a valid relation" % str(rel))
 
 
+def _pattern_pred (text, symbols=None, context=None):
+    # The predicate "matches the pattern text" (in the logical
+    # notation, e.g. "G(_) → _ = _"; see logic_parser.match_pattern): a
+    # formula by match_pattern, a term by term_matcher with the names
+    # of context (or of the term itself).  With context, every
+    # subterm is matched as a term (the regions of at=).
+    from .logic_parser import match_pattern, term_matcher
+    cell = []
+    def pred (z):
+        if context is None and _is_formula(z):
+            return match_pattern(text, z, symbols)
+        if context is None:
+            return term_matcher(text, z, symbols)(z)
+        if not cell:
+            cell.append(term_matcher(text, context, symbols))
+        return cell[0](z)
+    return pred
+
+
 def pattern_match (m, z):
     # m is a pattern in the logical notation, e.g. "G(_) → _ = _"; see
     # logic_parser.match_pattern.
-    from .logic_parser import match_pattern
-    return match_pattern(m, z)
+    return _pattern_pred(m)(z)
+
+
+def pred_match (m, z):
+    # m is a function of z (a compiled pattern).
+    return bool(m(z))
 
 
 def not_match (m, z):
@@ -320,8 +348,42 @@ _formula_match_table = {
     "not": not_match,
     "or": or_match,
     "match": pattern_match,
+    "name": name_match,
+    "pred": pred_match,
     "simple": simple_match
 }
+
+
+def _map_patterns (m, f):
+    # The condition m of formula_match with every pattern string s in
+    # it replaced by ("pred", f(s)).
+    if isinstance(m, str):
+        return ("pred", f(m))
+    if isinstance(m, tuple) and len(m) == 2 \
+       and m[0] in _formula_match_table:
+        k, a = m
+        if k in ("match", "simple") and isinstance(a, str):
+            return ("pred", f(a))
+        if k in ("name", "premnum", "pred", "match", "simple"):
+            return m
+        if k == "or":
+            return ("or", [_map_patterns(b, f) for b in a])
+        return (k, _map_patterns(a, f))
+    if isinstance(m, list):
+        return [_map_patterns(a, f) for a in m]
+    if isinstance(m, tuple):
+        return tuple(_map_patterns(a, f) for a in m)
+    return m
+
+
+def pattern_cond (m, symbols=None, context=None):
+    """The condition m of formula_match (an index) with its pattern
+    strings read with the names symbols (a dict, in addition to those
+    of the formula), and as terms with the names of the formula
+    context if given (for the subterms of it)."""
+    if not symbols and context is None:
+        return m
+    return _map_patterns(m, lambda s: _pattern_pred(s, symbols, context))
 
 def formula_match (m, z):
     if isinstance(m, tuple):
@@ -368,7 +430,10 @@ def get_prems_index (prems, index):
     """The index of the premise (subgoal) chosen by index: a number
     (negative from the end), or a condition of formula_match, with a
     number in a list for the n-th match (from 0, negative from the
-    end), e.g. ("concl", Equality) or [("concl", Equality), -1].
+    end), e.g. ("concl", Equality) or [("concl", Equality), -1].  A
+    string is a pattern in the logical notation (see
+    logic_parser.match_pattern), e.g. "G(_) → _ = _" or ["G(_)", -1];
+    ("name", "b") is a subgoal with a variable named b (or b3).
     None if there is none."""
     m, i = separate_cond_num(index)
     if m is None and i is None:
@@ -1222,9 +1287,9 @@ def _rewrite_places (target, paths, rewrite):
 
 
 def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
-                     ok=lambda u: True):
+                     ok=lambda u: True, symbols=None):
     # Rewrite target by l = r inside the regions that the pattern at
-    # locates (see _at_pred; the whole target if at is None):
+    # chooses (see _at_regions; the whole target if at is None):
     # (new target, conditions) or None, with the reason in
     # _rewrite_failure.  occurrence is "one" (or None): the first
     # instance of l in the regions, at all its occurrences there, or
@@ -1236,8 +1301,7 @@ def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
     if at is None:
         regions = [()]
     else:
-        pred = _at_pred(at, x)
-        regions = [p for p, u, b in _positions(target) if pred(u)]
+        regions = _at_regions(at, x, target, symbols)
         if not regions:
             _rewrite_failure[0] = "%s matches no place." % where
             return None
@@ -1340,45 +1404,35 @@ def _replace_occurrences (z, u, new, occurrence):
     return z
 
 
-def _at_pred (at, x):
-    # The predicate on subterms of the subgoal x for at: a function,
-    # a term with Wild's, or a term pattern in the notation of
-    # parse_formula (e.g. "F(_ + 3)").
-    if at is None or callable(at) and not isinstance(at, Basic):
-        return at
-    from .logic_parser import term_matcher
-    if isinstance(at, tuple):           # (a pattern, symbols)
-        return term_matcher(at[0], x, at[1])
-    if isinstance(at, str):
-        return term_matcher(at, x)
-    pat = at
-    ws = pat.atoms(Wild)
-    def pred (u):
-        if u == pat:
-            return True
-        try:
-            return any(set(d) <= ws for d in ho_unify(pat, u))
-        except Exception:
-            return False
-    return pred
+def _at_regions (at, x, target, symbols=None):
+    # The paths of the subterms of target (in the subgoal x) chosen by
+    # at, as the subgoals by an index (see get_prems_index): a pattern
+    # of the terms in the notation of parse_formula with _ for any
+    # term (e.g. "F(_ + 3)"), a term with Wild's, a condition of
+    # formula_match, with a number in a list or a tuple for the n-th
+    # of them in preorder (e.g. ["F(_)", 1]), or a function from the
+    # subterm to bool.
+    poss = [(p, u) for p, u, b in _positions(target)]
+    if callable(at) and not isinstance(at, Basic):
+        return [p for p, u in poss if at(u)]
+    m, i = separate_cond_num(pattern_cond(at, symbols, context=x))
+    if m is None:
+        raise ValueError("at=%r: a number needs a pattern." % (at,))
+    l = [p for p, u in poss if formula_match(m, u)]
+    if i is None:
+        return l
+    return [l[i]] if -len(l) <= i < len(l) else []
 
 
-def _premise_index (asm, xprems):
-    # The number of the premise chosen by asm among xprems: a number
-    # (negative from the end), a formula (up to the names of bound
-    # variables) or a pattern (see logic_parser.match_pattern).
+def _premise_index (asm, xprems, symbols=None):
+    # The number of the premise chosen by asm among xprems: a formula
+    # (up to the names of bound variables), or as the subgoals by an
+    # index (see get_prems_index): a number (negative from the end), a
+    # pattern (see logic_parser.match_pattern), a condition, ...
     if asm is None:
         return None
-    if isinstance(asm, int):
-        j = asm + len(xprems) if asm < 0 else asm
-        return j if 0 <= j < len(xprems) else None
-    if isinstance(asm, (str, tuple)):     # a pattern (and symbols)
-        from .logic_parser import match_pattern
-        text, syms = asm if isinstance(asm, tuple) else (asm, None)
-        for j, p in enumerate(xprems):
-            if match_pattern(text, p, syms):
-                return j
-        return None
+    if not isinstance(asm, Basic) or asm.has(Wild):
+        return get_prems_index(xprems, pattern_cond(asm, symbols))
     f = and_implication_normal_form(asm, free_dummy=False)
     for j, p in enumerate(xprems):
         if p == f or any(d == {} for d in ho_unify(p, f)):
@@ -1403,7 +1457,8 @@ def _rewritten_subgoal (lvs, xprems, xil, asm, new, conds, side):
 
 
 def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
-                       occurrence=None, side=None, at=None, asm=None):
+                       occurrence=None, side=None, at=None, asm=None,
+                       symbols=None):
     """Yield the proofstates where the conclusion of the subgoal of
     the index is rewritten by the equation eq.
 
@@ -1416,10 +1471,12 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     which side (a function from a formula to bool, if given) says
     that they are proved.  With reverse=True, r is rewritten to l.
 
-    at restricts the rewrite to regions: the subterms that match a
-    term pattern in the notation of parse_formula with _ for any term
-    (e.g. "F(_)"), a term with Wild's, or a function from the subterm
-    to bool; the rewrite is inside them (they included).  occurrence
+    at restricts the rewrite to regions: the subterms chosen as the
+    subgoals by an index (see get_prems_index), e.g. a term pattern in
+    the notation of parse_formula with _ for any term ("F(_)"), with a
+    number for the n-th of them in preorder (["F(_)", 1]), a term with
+    Wild's, or a function from the subterm to bool; the rewrite is
+    inside them (they included).  occurrence
     is "one" (the default, also None): the first instance of l, at
     all its occurrences (in the regions), or a number or a list: those
     occurrences of the first instance (rewrite at n of Coq); "any":
@@ -1428,8 +1485,10 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     and every region must be rewritten.  A subterm with a variable
     bound inside the formula is not rewritten (eliminate the ∀ first).
     asm rewrites a premise of the subgoal instead of its conclusion
-    (rw ... at h of Lean): its number, the premise itself, or a
-    pattern (see logic_parser.match_pattern).
+    (rw ... at h of Lean): the premise itself, or chosen as the
+    subgoals by an index (its number, a pattern such as "G(_)", ...).
+    symbols are names for the patterns (a dict), in addition to those
+    of the subgoal.
 
     The step is an instance of the substitution of equals
     s = t & P(t) -> P(s), with P made by abstracting the occurrences
@@ -1454,7 +1513,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
         return
     x = prems[index]
     lvs, xprems, xil = get_syms_prems_concl(x)
-    j = _premise_index(asm, xprems)
+    j = _premise_index(asm, xprems, symbols)
     if asm is not None and j is None:
         return
     target = xil if j is None else xprems[j]
@@ -1463,7 +1522,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
             target, at, x, occurrence, l, r, conds, ws,
             lambda e: lift_wild(e, gvs + lvs, exclude=fw),
             lambda u: not (u.is_Boolean and not isinstance(u, Equality)
-                           and not isinstance(l, Boolean)))
+                           and not isinstance(l, Boolean)), symbols)
         if r_ is None:
             return
         new = _rewritten_subgoal(lvs, xprems, xil, j, r_[0], r_[1], side)
@@ -1503,7 +1562,8 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
 
 
 def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
-                  occurrence=None, side=None, at=None, asm=None):
+                  occurrence=None, side=None, at=None, asm=None,
+                  symbols=None):
     """Rewrite the conclusion of a subgoal by an equation; see
     iter_rewrite_goal.  num selects the result.  Return None if eq
     does not match.
@@ -1526,7 +1586,8 @@ def rewrite_goal (proofstate, eq, index=0, reverse=False, num=0,
     for i, z in enumerate(iter_rewrite_goal(proofstate, eq, index=index,
                                             reverse=reverse,
                                             occurrence=occurrence,
-                                            side=side, at=at, asm=asm)):
+                                            side=side, at=at, asm=asm,
+                                            symbols=symbols)):
         if i == num:
             return z
     return None
@@ -1554,7 +1615,7 @@ def _is_formula (z):
 
 def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
                                 occurrence=None, side=None, at=None,
-                                asm=None):
+                                asm=None, symbols=None):
     """Rewrite the conclusion of the subgoal of the index by its own
     premise l = r, the num-th equation among its premises (from 0),
     e.g. an induction hypothesis.  num may also be the premise itself
@@ -1596,7 +1657,7 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         return None
     x = prems[index]
     lvs, xprems, xil = get_syms_prems_concl(x)
-    j = _premise_index(asm, xprems)
+    j = _premise_index(asm, xprems, symbols)
     if asm is not None and j is None:
         return None
     target = xil if j is None else xprems[j]
@@ -1630,7 +1691,7 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     if not ws:
         if at is not None or occurrence in ("any", "all"):
             r_ = _region_rewrite(target, at, x, occurrence, l, r, conds,
-                                 set(), lambda e: e)
+                                 set(), lambda e: e, symbols=symbols)
             return None if r_ is None else rebuild([r_[0]] + r_[1])
         nil = _replace_occurrences(target, l, r, occurrence)
         if nil == target:
@@ -1654,7 +1715,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         r_ = _region_rewrite(
             target, at, x, occurrence, l, r, conds, pws,
             lambda e: lift_wild(e, gvs + lvs, exclude=fw),
-            lambda u: _is_formula(u) == _is_formula(l) and u not in heads)
+            lambda u: _is_formula(u) == _is_formula(l) and u not in heads,
+            symbols)
         return None if r_ is None else rebuild([r_[0]] + r_[1])
     for u in _subterms(target):
         # A term (e.g. a pattern variable) rewrites no formula and no

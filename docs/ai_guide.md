@@ -488,14 +488,14 @@ Limits to tell the user about:
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
     `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
-    subgoal by a pattern, `match="m(m(_, _), _) = _"` (or `index=-1`).
-    The subgoals are in SymPy's order, so prefer `match=`,
-    `by_each(tactic, match=...)` and `by_focus(tactic, match=...)` to
-    numbers.  The proofstate renames bound variables (`b` becomes
+    subgoal by a pattern, `index="m(m(_, _), _) = _"` (or `index=-1`).
+    The subgoals are in SymPy's order, so prefer patterns,
+    `by_each(tactic, "G(_)")` and `by_focus(tactic, "...")` to
+    numbers; `["G(_)", -1]` is the last subgoal that matches.  The proofstate renames bound variables (`b` becomes
     `b3`); in a pattern, `b` is any of `b`, `b1`, `b3`, ... (each
     occurrence anew), `b3` is itself, and `?x` is the same term at
-    each occurrence.  `match="_ = _"` is a conclusion that *is* an
-    equation; `match="…(_ = _)"` one that *contains* one, and `…()`
+    each occurrence.  `"_ = _"` is a conclusion that *is* an
+    equation; `"…(_ = _)"` one that *contains* one, and `…()`
     nests: `…(G(…(inv(_))))`.
   * A rewrite takes the first instance of the equation and all its
     occurrences (`rw` of Lean).  To rewrite inside a region only,

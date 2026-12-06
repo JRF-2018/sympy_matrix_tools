@@ -5,6 +5,30 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.25.0] - 2026-12-06
+
+### Changed
+- `match=` of the tactics is removed: `index` takes the pattern itself,
+  e.g. `by_rewrite(inv_l, index="_ = b")`, `by_each(side, "G(_)")`,
+  and `["G(_)", -1]` for the last subgoal that matches.  A string is a
+  pattern everywhere in the conditions of `formula_match` (inside
+  lists, tuples, `("concl", ...)`, ...); the name of a symbol, which a
+  string meant before, is now `("name", "b")`.
+- `at=` chooses its regions among the subterms as `index` chooses the
+  subgoal: a pattern, the n-th of them (`at=["F(_)", 1]`, in
+  preorder), or a condition (`[("not", "F(_)"), "m(_, _)"]`).  `asm=`
+  chooses the premise in the same way (`asm=["G(_)", 1]`), besides a
+  formula or the name of a fact.  So `index`, `asm`, `at` and
+  `occurrence` choose the subgoal, the premise, the region and the
+  occurrences, and combine.
+- `logic_tools.rewrite_goal`, `iter_rewrite_goal` and
+  `rewrite_goal_by_assumption` take `symbols` for the names in the
+  patterns of `at` and `asm` (instead of a pair `(text, symbols)`).
+
+### Added
+- `logic_tools.pattern_cond`, `name_match`; the conditions
+  `("name", ...)` and `("pred", function)` of `formula_match`.
+
 ## [0.24.1] - 2026-12-06
 
 ### Fixed

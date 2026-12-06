@@ -250,9 +250,9 @@ Each `*_implications` function has an `iter_*` version that yields all
 the results, and takes `index` (which subgoal) and `num` (which
 result); they may be numbers or conditions such as a type or a
 predicate (see `formula_match`, and "Choosing subgoals" of
-[fol.md](fol.md) for the forms of the conditions, including
-`("match", "G(_) → _ = _")`, a pattern in the logical notation;
-`logic_parser.match_pattern`).  `print_proofstate(ps, pretty=True)`
+[fol.md](fol.md) for the forms of the conditions, including a string
+such as `"G(_) → _ = _"`, a pattern in the logical notation;
+`logic_parser.match_pattern`; `("name", "b")` is a variable named `b`).  `print_proofstate(ps, pretty=True)`
 and `formula_str` show formulas in the logical notation, and
 `parse_formula` reads that notation back (see [fol.md](fol.md)).
 The tactics of [fol.md](fol.md) (`by_rule`, `by_rewrite`, `by_cas`,

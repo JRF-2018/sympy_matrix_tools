@@ -119,7 +119,7 @@ def test_resolve_implications (capfd):
     W = Wild("W", boolean=True)
     U = Wild("U", boolean=True)
     impE = Implies(And(Implies(U, V), U, Implies(V, W)), W)
-    z = eresolve_implications(z, impE, elim_index=["U", "V"])
+    z = eresolve_implications(z, impE, elim_index=[("name", "U"), ("name", "V")])
     # *X7Y4*
     z = try_remove_trivial_assumptions(z)
     # *X7Y5*
@@ -143,7 +143,7 @@ def test_resolve_implications (capfd):
     W = Wild("W", boolean=True)
     U = Wild("U", boolean=True)
     impE = Implies(And(Implies(U, V), U, Implies(V, W)), W)
-    z = dresolve_implications(z, impE, elim_index=[Implies(U, V), "U", "V"])
+    z = dresolve_implications(z, impE, elim_index=[Implies(U, V), ("name", "U"), ("name", "V")])
     # *X8Y5*
     z = try_remove_trivial_assumptions(z, index=[("prem", PredApply), 0])
     z = try_remove_trivial_assumptions(z)

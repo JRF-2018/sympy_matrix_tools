@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.24.0' # Time-stamp: <2026-12-05T19:44:39Z>
+__version__ = '0.25.0' # Time-stamp: <2026-12-06T04:43:32Z>
 
 import itertools
 import re
@@ -49,7 +49,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
-    formula_match
+    formula_match, pattern_cond
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -706,30 +706,6 @@ def _index_opt (index, default=0):
     return ", index=%s" % _index_str(index)
 
 
-def _cond (index, match):
-    # index restricted to the subgoals that match the pattern match:
-    # the index-th of them (a number), or all of them (None).
-    if match is None:
-        return index
-    if index is None:
-        return ("match", match)
-    m, i = separate_cond_num(index)
-    l = list(m or []) + [("match", match)]
-    if i is not None:
-        l.append(i)
-    return tuple(l)
-
-
-def _match_opt (index, match, default=0):
-    # The options index and match for a description.
-    if match is None:
-        return _index_opt(index, default)
-    opt = ", match=%r" % match
-    if index is not None and index != default:
-        opt += ", index=%s" % _index_str(index)
-    return opt
-
-
 def _asm_opt (at, asm):
     opt = ""
     if at is not None:
@@ -777,43 +753,40 @@ def _focus_step (tactic, z, i):
     return and_implication_normal_form(rs, free_dummy=False)
 
 
-def by_focus (tactic, index=0, match=None):
+def by_focus (tactic, index=0):
     """The tactic applied to one subgoal alone, chosen by index (a
-    number, or a condition such as ("concl", Equality); see "Choosing
-    subgoals" of docs/fol.md), like on_goal of Lean.  The subgoals
-    that the tactic leaves take its place; e.g. by_focus(by_steps(...),
-    -1) works on the last subgoal while the others stay as they are.
-    match is a pattern of the subgoal (see "Choosing subgoals"), e.g.
-    by_focus(by_auto(...), match="_ = inv(_)").
+    number, a pattern such as "_ = inv(_)", or a condition such as
+    ("concl", Equality); see "Choosing subgoals" of docs/fol.md), like
+    on_goal of Lean.  The subgoals that the tactic leaves take its
+    place; e.g. by_focus(by_steps(...), -1) works on the last subgoal
+    while the others stay as they are.
     """
-    cond = _cond(index, match)
     def proof (z):
-        i = _pick(z, cond)
+        i = _pick(z, index)
         return None if i is None else _focus_step(tactic, z, i)
-    opt = _match_opt(index, match)[2:] if match is not None \
-        else _index_str(index)
     return _forward(_tactic(proof, "focus(%s, %s)" % (
-        getattr(tactic, 'desc', '?'), opt),
-        getattr(tactic, 'uses', ()), cond), tactic)
+        getattr(tactic, 'desc', '?'), _index_str(index)),
+        getattr(tactic, 'uses', ()), index), tactic)
 
 
-def by_each (tactic, index=None, match=None):
+def by_each (tactic, index=None):
     """The tactic applied to every subgoal alone (or to every one
-    that matches the condition index), where it works, like any_goals
-    of Lean; it fails if it works nowhere.  E.g.
+    that matches index, a pattern or a condition), where it works,
+    like any_goals of Lean; it fails if it works nowhere.  E.g.
     by_each(by_auto(clos, e_in)) proves the side conditions that it
-    can, and by_each(by_rewrite(id_l)) rewrites every subgoal where
-    id_l applies.  match is a pattern of the subgoals, e.g.
-    by_each(by_auto(clos), match="G(_)")."""
-    cond = _cond(index, match)
+    can, by_each(by_auto(clos), "G(_)") those of the form G(...), and
+    by_each(by_rewrite(id_l)) rewrites every subgoal where id_l
+    applies.  An index with a number chooses one subgoal."""
     def proof (z):
         prems = get_syms_prems_concl(z)[1]
-        if cond is None:
+        m, n = separate_cond_num(index)
+        if index is None:
             targets = list(prems)
+        elif n is not None:
+            i = get_prems_index(prems, index)
+            targets = [] if i is None else [prems[i]]
         else:
-            m, n = separate_cond_num(cond)
-            targets = [x for x in prems if formula_match(m, x)] \
-                if m else []
+            targets = [x for x in prems if formula_match(m, x)]
         done = False
         for x in targets:
             i = _find_subgoal(z, x)
@@ -824,8 +797,6 @@ def by_each (tactic, index=None, match=None):
                 z, done = y, True
         return z if done else None
     opt = "" if index is None else ", %s" % _index_str(index)
-    if match is not None:
-        opt += ", match=%r" % match
     return _forward(_tactic(proof, "each(%s%s)" % (
         getattr(tactic, 'desc', '?'), opt),
         getattr(tactic, 'uses', ())), tactic)
@@ -842,8 +813,7 @@ def _side_desc (side):
     return "" if side is None else ", side=%s" % getattr(side, 'desc', '?')
 
 
-def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
-             match=None):
+def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None):
     """A proof by the auto tactic with rules (Theorem's or formulas).
 
     A rule whose conclusion is an And or an Equivalent (a definition
@@ -857,9 +827,9 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
 
     With index, only the subgoal of the index is proved (and removed);
     the others remain, e.g. the main subgoal after the conditions of
-    a rewrite.  Otherwise all the subgoals must be proved.  So does
-    match, a pattern of the subgoal (with index, the index-th of the
-    subgoals that match).
+    a rewrite.  Otherwise all the subgoals must be proved.  index may
+    be a pattern, e.g. index="G(_)" (see "Choosing subgoals" of
+    docs/fol.md).
     """
     elims = [e for e in (_elim_rule(r, safe) for r in rules)
              if e is not None]
@@ -874,26 +844,24 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
                     max_nodes=max_nodes,
                     safe=[(_st(r), i) for r, i in safe])
     desc = "auto(%s)" % ", ".join(_name(r) for r in rules)
-    cond = _cond(0 if index is None and match is not None else index, match)
+    cond = index
     if cond is not None:
         whole = proof
         def proof (z):
             i = _pick(z, cond)
             return None if i is None else _focus_step(whole, z, i)
-        opts = [] if match is None else ["match=%r" % match]
-        if index is not None and (match is None or index != 0):
-            opts.append("index=%s" % _index_str(index))
-        desc = "auto(%s)" % ", ".join([_name(r) for r in rules] + opts)
+        desc = "auto(%s)" % ", ".join([_name(r) for r in rules]
+                                      + ["index=%s" % _index_str(index)])
     return _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
                    cond)
 
 
-def by_rule (th, index=0, num=0, match=None):
+def by_rule (th, index=0, num=0):
     """A step that resolves the subgoal of the index with the theorem
     th (backward reasoning, rule of Isabelle).  It may leave subgoals,
-    so use it in by_steps.  match is a pattern of the subgoal (see
+    so use it in by_steps.  index may be a pattern of the subgoal (see
     "Choosing subgoals" of docs/fol.md)."""
-    cond = _cond(index, match)
+    cond = index
     def proof (z):
         k = num
         i = _pick(z, cond)
@@ -904,12 +872,12 @@ def by_rule (th, index=0, num=0, match=None):
             if y is not None:
                 return y
         return None
-    return _tactic(proof, "rule(%s%s)" % (_name(th), _match_opt(index, match)),
+    return _tactic(proof, "rule(%s%s)" % (_name(th), _index_opt(index)),
                    [th], cond)
 
 
 def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
-                side=None, match=None, at=None, asm=None, symbols=None):
+                side=None, at=None, asm=None, symbols=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by the equation theorem eq (see logic_tools.rewrite_goal).  All
     occurrences of the first subterm that matches are rewritten, or
@@ -922,19 +890,22 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     ones that it does not prove remain.  A negative index counts from
     the end.
 
-    match is a pattern of the subgoal (see "Choosing subgoals" of
-    docs/fol.md).  at is the region to rewrite in, a pattern of the
-    subterms, with _ for any term, e.g. at="F(_)" (or a term with
-    Wild's).  occurrence is "one" (the default): the first instance of
+    index may be a pattern of the subgoal, e.g. "_ = inv(_)" (see
+    "Choosing subgoals" of docs/fol.md).  at is the region to rewrite
+    in, chosen among the subterms as the subgoal by index: a pattern
+    of the terms, with _ for any term, e.g. at="F(_)", with a number
+    for the n-th of them, e.g. at=["F(_)", 1], a condition, or a term
+    with Wild's.  occurrence is "one" (the default): the first instance of
     the equation, at all its occurrences, or a number or a list of
     them; "any": every instance, each by its own instance of eq;
     "all": the same, but all must be rewritten.  asm
     rewrites a premise of the subgoal instead of its conclusion (rw
-    ... at h of Lean): its number, a pattern of it (e.g. asm="G(_)"),
-    the formula, or in a Proof the name of a fact (e.g. asm="h3").
-    symbols are names for the patterns in addition to those of the
+    ... at h of Lean): chosen as the subgoal by index (its number, a
+    pattern of it, e.g. asm="G(_)", ...), the formula, or in a Proof
+    the name of a fact (e.g. asm="h3").  symbols are names for the
+    patterns (of index, at and asm) in addition to those of the
     subgoal."""
-    cond = _cond(index, match)
+    cond = pattern_cond(index, symbols)
     cell = [asm]
     def resolve (facts):
         if isinstance(asm, str) and asm in facts:
@@ -945,10 +916,10 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
             return None
         return _why(rewrite_goal(z, _st(eq), index=i, reverse=reverse,
                                  num=num, occurrence=occurrence,
-                                 side=_side(side), at=_at(at, symbols),
-                                 asm=_asm(cell[0], symbols)), at)
+                                 side=_side(side), at=at, asm=cell[0],
+                                 symbols=symbols), at)
     opt = _occ_opt(occurrence)
-    opt += _match_opt(index, match) + _asm_opt(at, asm)
+    opt += _index_opt(index) + _asm_opt(at, asm)
     t = _tactic(proof, "rewrite%s(%s%s%s)" % (
         "_rev" if reverse else "", _name(eq), opt, _side_desc(side)),
         [eq] + list(getattr(side, 'uses', ())), cond)
@@ -957,7 +928,7 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
 
 
 def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
-                    symbols=None, side=None, match=None, at=None, asm=None):
+                    symbols=None, side=None, at=None, asm=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by its own premise, the num-th equation among its premises, e.g.
     an induction hypothesis (see
@@ -967,10 +938,10 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
     also be the premise itself (the premises are numbered in the
     order of the normal form): a formula, or a string, which is the
     name of a fact in a Proof (e.g. "h6") or else a formula parsed
-    with symbols.  side, match, at and asm are as in by_rewrite; with
+    with symbols.  side, at and asm are as in by_rewrite; with
     asm, the premise asm is rewritten by another premise (and num
     counts the equations among the others)."""
-    cond = _cond(index, match)
+    cond = pattern_cond(index, symbols)
     cell = [num, asm]
     def resolve (facts):
         if isinstance(num, str) and num in facts:
@@ -989,13 +960,13 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
                                                reverse=reverse,
                                                occurrence=occurrence,
                                                side=_side(side),
-                                               at=_at(at, symbols),
-                                               asm=_asm(cell[1], symbols)),
+                                               at=at, asm=cell[1],
+                                               symbols=symbols),
                     at)
     arg = num if isinstance(num, (int, str)) else formula_str(num)
     t = _tactic(proof, "rewrite%s_asm(%s%s%s%s%s)" % (
         "_rev" if reverse else "", arg, _occ_opt(occurrence),
-        _match_opt(index, match),
+        _index_opt(index),
         _asm_opt(at, asm), _side_desc(side)),
         list(getattr(side, 'uses', ())), cond)
     t.resolve = resolve
@@ -1017,17 +988,6 @@ def _why (y, at):
     return y
 
 
-def _at (at, symbols):
-    # A pattern string of at or asm with the names symbols (in
-    # addition to those of the subgoal) for logic_tools.
-    if isinstance(at, str) and symbols:
-        return (at, symbols)
-    return at
-
-
-_asm = _at
-
-
 def _find_subgoal (z, x):
     # The index of the subgoal x of z, up to the names of the bound
     # variables, or None.
@@ -1039,7 +999,7 @@ def _find_subgoal (z, x):
     return None
 
 
-def by_induct (rule, var, index=0, match=None):
+def by_induct (rule, var, index=0):
     """A step of induction on the bound variable named var of the
     subgoal of the index, like induct of Isabelle.
 
@@ -1059,7 +1019,9 @@ def by_induct (rule, var, index=0, match=None):
     (a loop invariant whose step needs both).  The variable of the
     other subgoals is the one named var, or else the one whose name
     is var with a number (k1), or else their only bound variable.
-    match is a pattern of the subgoal (see "Choosing subgoals").
+    Otherwise index may be a pattern or a condition (see "Choosing
+    subgoals"); a condition with a number is a tuple, e.g. ("G(_)",
+    -1), since a list is of several subgoals.
     """
     if not isinstance(rule, Theorem):
         rule = Theorem("induction", rule, axiom=True)
@@ -1070,9 +1032,7 @@ def by_induct (rule, var, index=0, match=None):
     # A list is of several subgoals; a tuple is a condition, e.g.
     # ("concl", Equality).
     joined = isinstance(index, list)
-    if joined and match is not None:
-        raise ValueError("match is for one subgoal; index is a list.")
-    idxs = list(index) if joined else [_cond(index, match)]
+    idxs = list(index) if joined else [index]
     if all(isinstance(i, int) for i in idxs) and len(set(idxs)) != len(idxs):
         raise ValueError("index has the same subgoal twice.")
     def variable (lvs, first):
@@ -1125,7 +1085,7 @@ def by_induct (rule, var, index=0, match=None):
     return _tactic(proof, "induct(%s, %s%s)"
                    % (rule.name, var,
                       ", index=%s" % _index_str(idxs) if joined
-                      else _match_opt(index, match)), [rule])
+                      else _index_opt(index)), [rule])
 
 
 def _finite_domain (v, prems):
@@ -1246,14 +1206,14 @@ def _enum_proves (x, max_cases):
         return False
 
 
-def by_enum (index=None, max_cases=100000, match=None):
+def by_enum (index=None, max_cases=100000):
     """A step that proves a subgoal ∀vs. (Contains(v, S) ∧ ... ∧ H) → C
     over finite sets S (FiniteSet, Range) by computing it with SymPy
     for every element of the sets (a finite conjunction).  A subgoal
     with no variables is computed as it is.  With index None, every
     subgoal that it proves is removed, and it fails if there is none;
-    otherwise only the subgoal of the index.  With match (a pattern),
-    the subgoals that match it (or the index-th of them).
+    otherwise only the subgoal of the index, or with a pattern or a
+    condition without a number, the subgoals that match it.
 
     It proves the axioms of a finite model, e.g. those left by an
     instance of a discharged theorem (see discharge).  SymPy's
@@ -1261,13 +1221,13 @@ def by_enum (index=None, max_cases=100000, match=None):
     the trusted base, as with by_cas."""
     def proof (z):
         gvs, prems, il = get_syms_prems_concl(z)
-        if index is None and match is None:
+        m, n = separate_cond_num(index)
+        if index is None:
             idx = range(len(prems))
-        elif index is None:
-            idx = [i for i, x in enumerate(prems)
-                   if formula_match(("match", match), x)]
+        elif n is None:
+            idx = [i for i, x in enumerate(prems) if formula_match(m, x)]
         else:
-            i = get_prems_index(prems, _cond(index, match))
+            i = get_prems_index(prems, index)
             if i is None:
                 return None
             idx = [i]
@@ -1281,24 +1241,22 @@ def by_enum (index=None, max_cases=100000, match=None):
             rs = ForAll(Lambda(gvs, rs))
         return and_implication_normal_form(rs, free_dummy=False)
     opt = "" if index is None else "index=%s" % _index_str(index)
-    if match is not None:
-        opt = ", ".join(([opt] if opt else []) + ["match=%r" % match])
-    return _tactic(proof, "enum(%s)" % opt, [], _cond(index, match))
+    return _tactic(proof, "enum(%s)" % opt, [], index)
 
 
-def by_cas (func="doit", index=0, match=None):
+def by_cas (func="doit", index=0):
     """A step that applies a computation of SymPy (a function or a
     method name such as "doit" or "expand") to the terms in the
     conclusion of the subgoal of the index (see
-    logic_tools.cas_goal).  It fails if nothing changes.  match is a
-    pattern of the subgoal."""
-    cond = _cond(index, match)
+    logic_tools.cas_goal).  It fails if nothing changes.  index may be
+    a pattern of the subgoal."""
+    cond = index
     def proof (z):
         i = _pick(z, cond)
         return None if i is None else cas_goal(z, func, index=i)
     name = func if isinstance(func, str) else getattr(func, '__name__',
                                                        str(func))
-    return _tactic(proof, "cas(%s%s)" % (name, _match_opt(index, match)), [],
+    return _tactic(proof, "cas(%s%s)" % (name, _index_opt(index)), [],
                    cond)
 
 

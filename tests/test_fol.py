@@ -577,7 +577,7 @@ def test_choose_subgoals ():
 
 
 def test_patterns ():
-    # match= (a subgoal), at= (a subterm) and asm= (a premise) as
+    # index= (a subgoal), at= (a subterm) and asm= (a premise) as
     # patterns in the logical notation.
     from sympy import Function
     from sympy_matrix_tools import parse_formula, make_proofstate, \
@@ -602,19 +602,19 @@ def test_patterns ():
     side = by_auto(clos, e_in, inv_in)
     t = Theorem("p", goal, by_steps(
         by_rewrite(assoc, reverse=True),
-        by_rewrite(inv_l, match="_ → m(_, _) = _"),
-        by_each(side, match="G(_)"),
-        by_rewrite(id_l, match="_ = b"),
-        by_auto(clos, e_in, inv_in, match="G(_)")), symbols=S)
+        by_rewrite(inv_l, index="_ → m(_, _) = _"),
+        by_each(side, index="G(_)"),
+        by_rewrite(id_l, index="_ = b"),
+        by_auto(clos, e_in, inv_in, index="G(_)")), symbols=S)
     assert t.verify()
     ex = t.explain()
-    assert "rewrite(inv_l, match='_ → m(_, _) = _')" in ex
-    assert "each(auto(clos, e_in, inv_in), match='G(_)')" in ex
+    assert "rewrite(inv_l, index='_ → m(_, _) = _')" in ex
+    assert "each(auto(clos, e_in, inv_in), 'G(_)')" in ex
     z = by_rewrite(assoc, reverse=True)(
         make_proofstate(parse_formula(goal, symbols=S)))
-    assert by_rewrite(inv_l, match="_ = e")(z) is None
+    assert by_rewrite(inv_l, index="_ = e")(z) is None
     # The index-th of the subgoals that match.
-    z2 = by_focus(by_auto(clos, e_in, inv_in), match="G(_)", index=1)(z)
+    z2 = by_focus(by_auto(clos, e_in, inv_in), ["G(_)", 1])(z)
     p2 = [formula_str(x) for x in get_syms_prems_concl(z2)[1]]
     assert len(p2) == 3 and not any(x.endswith("→ G(b1)") for x in p2)
     assert any(x.endswith("→ G(a)") for x in p2)
@@ -653,8 +653,6 @@ def test_patterns ():
             using=["h1"])
     th = pf.show(by_auto(), using=["h2", "h3"])
     assert th.verify() and "axioms: id_l0" in th.explain()
-    with pytest.raises(ValueError):
-        by_induct(F_step, "k", index=[0, 1], match="_")
 
 
 def test_pattern_names ():
@@ -678,9 +676,9 @@ def test_pattern_names ():
     clos, e_in, inv_in, assoc, id_l, id_r, inv_l, inv_r = _rel_group(S)
     side = by_auto(clos, e_in, inv_in)
     t = Theorem("p", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b", by_steps(
-        by_rewrite(assoc, reverse=True), by_rewrite(inv_l, match="_ = b"),
-        by_each(side, match="G(_)"), by_rewrite(id_l, match="m(e, b) = b"),
-        by_auto(clos, e_in, inv_in, match="G(b)")), symbols=S)
+        by_rewrite(assoc, reverse=True), by_rewrite(inv_l, index="_ = b"),
+        by_each(side, index="G(_)"), by_rewrite(id_l, index="m(e, b) = b"),
+        by_auto(clos, e_in, inv_in, index="G(b)")), symbols=S)
     assert t.verify()
     # at= after the renaming of k.
     k = Symbol("k", integer=True, nonnegative=True)
@@ -745,8 +743,8 @@ def test_pattern_somewhere ():
                                       symbols=S))
     z3 = by_rewrite(id_l, at="m(_, …(inv(_)))")(z)
     assert "P(m(e, x), inv(x))" in formula_str(get_syms_prems_concl(z3)[1][0])
-    assert by_rewrite(id_l, match="…(inv(_))")(z) is not None
-    assert by_rewrite(id_l, match="…(inv(e))")(z) is None
+    assert by_rewrite(id_l, index="…(inv(_))")(z) is not None
+    assert by_rewrite(id_l, index="…(inv(e))")(z) is None
 
 
 def test_rewrite_at_places ():
@@ -815,3 +813,46 @@ def test_rewrite_at_places ():
     assert "occurrence='all'" in by_rewrite(id_l, at="m(_, _)",
                                             occurrence="all").desc
     assert by_repeat(by_rewrite(id_l)).desc == "repeat(rewrite(id_l0))"
+
+
+def test_index_specs ():
+    # index=, at= and asm= take the same specifications: a pattern
+    # string, a condition, with a number in a list for the n-th; a
+    # name is ("name", "b").
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_tools import get_prems_index
+    m, Fn = Function("m"), Function("F")
+    S = {"m": m, "F": Fn, "e": Symbol("e")}
+    def res (eq, z, **kw):
+        y = by_rewrite(eq, **kw)(z)
+        return None if y is None else \
+            formula_str(get_syms_prems_concl(y)[1][0])
+    mxy = Theorem("mxy", "∀x y. m(x, y) = n(x)", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula("P(F(m(a, b)), F(m(c, d)), m(a, b))",
+                                      symbols=S))
+    assert res(mxy, z, at=["F(_)", 1]) == "P(F(m(a, b)), F(n(c)), m(a, b))"
+    assert res(mxy, z, at=("F(_)", -1)) == "P(F(m(a, b)), F(n(c)), m(a, b))"
+    assert res(mxy, z, at=["F(_)", 2]) is None
+    assert res(mxy, z, at=[("not", "F(_)"), "m(_, _)", -1]) == \
+        "P(F(m(a, b)), F(m(c, d)), n(a))"
+    with pytest.raises(ValueError):
+        by_rewrite(mxy, at=1)(z)
+    assert "at=['F(_)', 1]" in by_rewrite(mxy, at=["F(_)", 1]).desc
+    # asm= as an index of the premises.
+    id_l = Theorem("id_l0", "∀a. m(e, a) = a", axiom=True, symbols=S)
+    z = make_proofstate(parse_formula(
+        "∀x. G(m(e, x)) ∧ G(m(e, e)) → H(x)", symbols=S))
+    ys = [res(id_l, z, asm=["G(m(e, _))", i]) for i in (0, 1)]
+    assert sum("G(e)" in y and "G(m(e, x))" in y for y in ys) == 1
+    assert sum("G(x)" in y and "G(m(e, e))" in y for y in ys) == 1
+    assert res(id_l, z, asm=["G(m(e, _))", 2]) is None
+    # A string in a list or a tuple is a pattern too; a name is
+    # ("name", ...).
+    gs = [parse_formula(t, symbols=S) for t in
+          ["∀b3. G(b3)", "∀a. H(a)", "G(e)"]]
+    assert get_prems_index(gs, ["G(_)", -1]) == 2
+    assert get_prems_index(gs, ("name", "b")) == 0
+    assert get_prems_index(gs, [("name", "a"), "H(_)"]) == 1
+    assert get_prems_index(gs, ("concl", "H(_)")) == 1
