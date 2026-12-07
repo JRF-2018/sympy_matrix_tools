@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.39.0' # Time-stamp: <2026-12-07T04:19:02Z>
+__version__ = '0.39.1' # Time-stamp: <2026-12-07T06:46:04Z>
 
 import itertools
 import re
@@ -700,8 +700,25 @@ class Theorem:
                 b = Theorem("%s.%s" % (name, a.name), a.given, by_auto(p))
                 b.lemma_of = name
                 bridges.append(b)
-        th = Theorem(name, self.given,
-                     by_steps(by_rule(d), by_each(by_auto(*bridges))))
+        if d.statement == true:
+            # SymPy has made (A1 & ... & An) -> self True: self is one
+            # of the axioms (or their conjunction).
+            proof = by_auto(*bridges)
+        else:
+            # Modus ponens: each subgoal (the conclusion of self may be
+            # split, an And) is resolved with d.  When resolution does
+            # not apply (e.g. a variable of d only in its premises, as
+            # in A -> (∀x. R(x) -> B)), auto does it.
+            step = by_each(by_rule(d))
+            try:
+                ok = step(make_proofstate(self.statement)) is not None
+            except Exception:
+                ok = False
+            if ok:
+                proof = by_steps(step, by_each(by_auto(*bridges)))
+            else:
+                proof = by_auto(d, *bridges)
+        th = Theorem(name, self.given, proof)
         th.source = self.source
         th.display = self.display
         th.cut_of = (self, [(a.name, p.name) for a, p in pairs])

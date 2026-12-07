@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.39.1] - 2026-12-07
+
+### Fixed
+- `Theorem.cut` failed when the conclusion of the theorem is split
+  into subgoals (e.g. `P(a) ∧ Q(a)` or `R(a) → P(a) ∧ Q(a)`), so
+  cutting several axioms failed for such theorems: modus ponens is
+  applied to every subgoal now.  When resolution does not apply (e.g.
+  `∀x. R(x) → P(a)`, where `x` is only in the premises of the
+  discharged theorem), `by_auto` does it.  A theorem whose statement
+  is the axiom itself (`A → A` is `True` in SymPy) can be cut too.
+
+
 ## [0.39.0] - 2026-12-07
 
 ### Added

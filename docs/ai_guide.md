@@ -485,6 +485,7 @@ Limits to tell the user about:
     prove the theorem again: `th.cut(ext, ext_e)` replaces the axiom
     by the theorem, and its `explain()` lists the axioms of `ext_e`
     instead of `ext` (docs/fol.md, "Replacing an axiom by a theorem").
+    Several axioms: `th.cut({ext: ext_e, ax: ax_thm})`.
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

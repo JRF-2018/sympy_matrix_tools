@@ -1196,7 +1196,8 @@ two ways:
     `∀` when `over` is empty), and modus ponens; `proved` may also be
     more general than the axiom (it must give it by `by_auto`, checked
     when the result is verified).  `th.cut({a1: p1, a2: p2})` replaces
-    several axioms at once.
+    several axioms at once, as `th.cut(a1, p1).cut(a2, p2)` does one
+    after another.
 
 So a theorem proved from an axiom (e.g. `ext` stated as an axiom) need
 not be proved again when the axiom is proved later: `explain()` of the

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.39.0' # Time-stamp: <2026-12-07T04:19:02Z>
+__version__ = '0.39.1' # Time-stamp: <2026-12-07T06:46:04Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -426,6 +426,21 @@ def test_cut ():
         step.cut(base, bad).verify()
     with pytest.raises(ValueError):
         step.cut(base)
+    # Several axioms, by a dict or one by one, for conclusions that are
+    # split into subgoals, implications, under a ∀, or an axiom itself.
+    a = Theorem("a", "P(a)", axiom=True)
+    b = Theorem("b", "Q(a)", axiom=True)
+    all_q = Theorem("all_q", "∀x. Q(x)", axiom=True)
+    for g in ["P(a) ∧ Q(a)", "R(a) → P(a) ∧ Q(a)",
+              "∀x. R(x) → P(a) ∧ Q(a)"]:
+        t = Theorem("t", g, by_auto(a, b))
+        for r in [t.cut({a: pa_thm, b: all_q}),
+                  t.cut(a, pa_thm).cut(b, all_q)]:
+            assert r.verify()
+            assert sorted(u.name for u in r.dependencies()
+                          if u.kind == "axiom") == ["all_q", "pa"]
+    same = Theorem("same", "P(a)", by_auto(a))
+    assert same.cut(a, pa_thm).verify()
 
 
 def test_models_with_functions ():
