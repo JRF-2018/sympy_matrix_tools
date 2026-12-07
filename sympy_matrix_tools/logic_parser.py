@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.40.0' # Time-stamp: <2026-12-07T16:21:28Z>
+__version__ = '0.41.0' # Time-stamp: <2026-12-07T16:48:46Z>
 
 import re
 import itertools
@@ -20,7 +20,7 @@ from sympy.core.relational import Equality
 from sympy.assumptions import AppliedPredicate
 from sympy.logic.boolalg import BooleanAtom, true
 from sympy.parsing.sympy_parser import parse_expr
-from .apply import Apply, PredApply
+from .apply import Apply, PredApply, MatApply
 from sympy.logic.boolalg import Boolean
 from .logic_tools import ForAll, FrozenGoal, is_symbol_boolean
 from .hounif import ho_unify
@@ -775,6 +775,19 @@ def _subterms_bound (t, bound):
         yield from _subterms_bound(a, bound)
 
 
+def _head_len (e):
+    # The number of the arguments of the application e before those
+    # it is applied to (the predicate or function, and the shape of a
+    # MatApply), or None if e is not an application.
+    if isinstance(e, MatApply):
+        return 3
+    if isinstance(e, Apply):
+        return 1
+    if isinstance(e, AppliedUndef):
+        return 0
+    return None
+
+
 def _subterms_bound_path (t, bound, path=()):
     # _subterms_bound with the path of each subterm.
     yield t, bound, path
@@ -840,6 +853,19 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
         yield from _pm(q, t.expr, sigma, ws, restrict,
                        bound | frozenset(t.variables))
         return
+    h = _head_len(p)
+    if h is not None and p.func == t.func and len(p.args) == h + 1 \
+       and isinstance(p.args[h], (Somewhere, SomewhereFormula)) \
+       and len(t.args) >= h:
+        # Q(…(a)): the arguments of Q, however many, contain a (and
+        # Q(…(a, b)) a and b at distinct places).
+        for d in _pm_args(list(p.args[:h]), list(t.args[:h]), sigma, ws,
+                          restrict, bound):
+            places = [(u, b, (i,) + q) for i, a in enumerate(t.args[h:])
+                      for u, b, q in _subterms_bound_path(a, bound)]
+            yield from _pm_apart(list(p.args[h].args), places, [], d, ws,
+                                 restrict)
+        return
     if p.func != t.func or len(p.args) != len(t.args):
         return
     if p.func in (Add, Mul, And, Or) and len(t.args) <= 5:
@@ -874,7 +900,9 @@ def match_pattern (text, z, symbols=None):
     …(G(…(inv(_)))).  It looks also under binders, but a metavariable
     ?x may not take a term with a variable bound there.  …(p, q, ...)
     contains instances of all of them at distinct places (none inside
-    another), with the same values for the metavariables.
+    another), with the same values for the metavariables.  An
+    application whose only argument is …(), as Q(…(a)), is Q applied
+    to arguments, however many, that contain a (Q(c, m(a)) too).
 
     z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
     D matches if D matches C and Q1, ..., Qm match distinct premises

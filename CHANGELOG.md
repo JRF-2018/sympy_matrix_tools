@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.41.0] - 2026-12-08
+
+### Added
+- Patterns: an application whose only argument is `…()`, such as
+  `Q(…(a))`, is `Q` applied to arguments, however many, that contain
+  `a` (it matches `Q(c, m(a))`); `Q(…(a, b))` has `a` and `b` at
+  distinct places in them.  Also for functions (`m(…(a))`) and bound
+  function variables.  With one argument it is `…(p)` as before.
+
+
 ## [0.40.0] - 2026-12-08
 
 ### Added

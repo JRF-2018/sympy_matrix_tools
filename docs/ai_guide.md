@@ -541,6 +541,7 @@ Limits to tell the user about:
     nests: `…(G(…(inv(_))))`.  `"…(a, b)"` contains both (at
     distinct places); narrow an `at=` by the shape around it
     (`"k(…(a, b))"`), as `…()` matches the whole term too.
+    `"Q(…(a))"` is `Q` with `a` in its arguments, however many.
   * A rewrite takes the first instance of the equation and all its
     occurrences (`rw` of Lean).  To rewrite inside a region only,
     give `at="F(_)"`; for every instance, `occurrence="any"` or

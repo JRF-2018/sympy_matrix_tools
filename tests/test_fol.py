@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.40.0' # Time-stamp: <2026-12-07T16:21:28Z>
+__version__ = '0.41.0' # Time-stamp: <2026-12-07T16:48:46Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -892,6 +892,37 @@ def test_pattern_somewhere_several ():
         "∀x. Q(f(a, c)) ∧ S(f(a, b)) → T(x)"))
     y = by_rewrite(eq2, asm="…(a, b)")(z)
     assert "S(g(a, b))" in formula_str(get_syms_prems_concl(y)[1][0])
+
+
+def test_pattern_in_the_arguments ():
+    # Q(…(a)): Q applied to arguments, however many, that contain a;
+    # also functions, bound function variables (Apply), and at=.
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, term_matcher
+    m = Function("m")
+    z = parse_formula("P(b) ∧ Q(c, m(a, d)) → R(a)")
+    for t, want in [
+            ("Q(…(a)) → _", True), ("Q(…(b)) → _", False),
+            ("Q(…(a, c)) → _", True), ("Q(…(c, c)) → _", False),
+            ("Q(…(m(_, _))) → _", True), ("Q(…(m(…(a, d)))) → _", True),
+            ("Q(_, m(…(d))) → _", True), ("m(…(d))", False),
+            ("R(…(a))", True), ("P(…(b)) → _", True),
+            ("Q(…(?x)) → R(?x)", True), ("Q(…(?x)) → R(?x) ∧ _", False)]:
+        assert match_pattern(t, z) == want, t
+    a, d = Symbol("a"), Symbol("d")
+    f = term_matcher("m(…(a))", z)
+    assert f(m(a, d)) and f(m(d, m(a))) and not f(m(d, d))
+    z = parse_formula("∀f. f(a, b) = c → P(f(a, d))")
+    assert match_pattern("f(…(b)) = _ → _", z)
+    assert match_pattern("P(f(…(d)))", z)
+    eq = Theorem("eq_gh", "∀x. g(x) = h(x)", axiom=True)
+    z = make_proofstate(parse_formula("P(m(g(a), g(b)), k(g(a), g(c)))",
+                                      symbols={"m": m}))
+    y = by_rewrite(eq, at="m(…(a))", occurrence="any")(z)
+    assert formula_str(get_syms_prems_concl(y)[1][0]) \
+        == "P(m(h(a), h(b)), k(g(a), g(c)))"
 
 
 def test_rewrite_at_places ():

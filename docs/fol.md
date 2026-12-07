@@ -1069,6 +1069,23 @@ the shape around it: in `P(m(f(a), f(b)), k(f(a) + f(b)))`,
 `at="k(…(a, b))"` is `k(…)` alone, and `at="m(…(a), …(b))"` is
 `m(…)` alone.
 
+**In the arguments.**  An application whose only argument is `…()`,
+such as `Q(…(a))`, is `Q` applied to arguments, however many, that
+contain `a` somewhere: it matches `Q(c, m(a))` as well as `Q(m(a))`
+(`Q(_, …(a))` would say which argument).  `Q(…(a, b))` is `Q` with
+`a` and `b` at distinct places in its arguments, and `m(…(a))` is the
+same for a function.  `…(Q, a)` also matches `Q(c, m(a))` (the
+predicate `Q` is an argument of the `PredApply` inside), but there
+`a` need not be an argument of `Q`.
+
+```python
+>>> g = parse_formula("P(b) ∧ Q(c, m(a, d)) → R(a)", symbols=SG)
+>>> [match_pattern(p, g) for p in ["Q(…(a)) → _", "Q(…(b)) → _", "Q(…(a, c)) → _",
+...                                "Q(…(m(…(d)))) → _", "Q(…(?x)) → R(?x)"]]
+[True, False, True, True, True]
+
+```
+
 The conditions of the older interface remain: an `index` may also be
 
   * a type, which the subgoal contains (`Equality`), or a pattern
