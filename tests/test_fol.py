@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.42.0' # Time-stamp: <2026-12-07T17:49:34Z>
+__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -946,6 +946,32 @@ def test_pattern_equation_head ():
     z = parse_formula("a = b ∨ c = d")
     assert match_pattern("…(=, =)", z) and match_pattern("…(=, d)", z)
     assert not match_pattern("…(=, =, =)", z)
+
+
+def test_rewrite_at_formulas ():
+    # at= takes formula patterns too, as index and asm= do: the
+    # subformulas of that form (inside a predicate, an →, an =).
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import FormulaSyntaxError
+    eq = Theorem("eq_fg1", "∀x. f(x) = g(x)", axiom=True)
+    z = make_proofstate(parse_formula(
+        "(P(f(a)) → Q(f(b))) → R(f(c)) ∧ f(d) = e"))
+    def res (**kw):
+        y = by_rewrite(eq, occurrence="any", **kw)(z)
+        return None if y is None else \
+            [formula_str(p) for p in get_syms_prems_concl(y)[1]]
+    main = "(P(f(a)) → Q(f(b))) → R(f(c))"
+    assert res(asm=0, at="P(_)")[1] == "(P(g(a)) → Q(f(b))) → f(d) = e"
+    assert res(asm=0, at="Q(_)")[1] == "(P(f(a)) → Q(g(b))) → f(d) = e"
+    assert res(asm=0, at="P(_) → _")[1] \
+        == "(P(g(a)) → Q(g(b))) → f(d) = e"
+    assert res(at="_ = e") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
+    assert res(at="…(=)") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
+    assert res(at="R(_)") is None
+    assert res(at="f(_)") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
+    with pytest.raises(FormulaSyntaxError):
+        res(at="→ R(_)")
 
 
 def test_rewrite_at_places ():

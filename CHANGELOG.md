@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.43.0] - 2026-12-08
+
+### Added
+- `at=` takes formula patterns too, as `index` and `asm=` do: the
+  subformulas of that form are the regions, e.g. `at="P(_)"` (inside
+  a predicate `P(…)`), `at="P(_) → _"` or `at="_ = e"`.  Before, the
+  pattern was read as a term (`P(_)` a function, which matched no
+  predicate, and `→` a syntax error).  `at="→ …"` is an error (`→ C`
+  is for choosing a subgoal or a premise).
+- `region_matcher` in `logic_parser`.
+
+
 ## [0.42.0] - 2026-12-08
 
 ### Changed

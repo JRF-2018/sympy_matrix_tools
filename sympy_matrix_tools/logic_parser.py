@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.42.0' # Time-stamp: <2026-12-07T17:49:34Z>
+__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
 
 import re
 import itertools
@@ -1029,6 +1029,39 @@ def term_pattern (text, z, symbols=None):
     F(_pat__1_ + 3)
     """
     return _pattern_builder(z, symbols).term(text, {})
+
+
+def region_matcher (text, z, symbols=None):
+    """The predicate "a subterm or a subformula matches the pattern
+    text", for the regions of at= in the formula z: a formula pattern
+    (e.g. "P(_)", "P(_) → _", "_ = e", "…(P(_))") matches a subformula
+    of that form, and a term pattern (e.g. "F(k + 2)") is as in
+    term_matcher.
+
+    >>> from sympy_matrix_tools import parse_formula
+    >>> z = parse_formula("P(f(a)) → Q(f(b))")
+    >>> f = region_matcher("P(_)", z)
+    >>> [f(u) for u in (z, z.args[0], z.args[1])]
+    [False, True, False]
+    """
+    if _LEADING_IMP.match(text):
+        raise FormulaSyntaxError(
+            "at=%r: → C is for choosing a subgoal or a premise (index, "
+            "asm=), not a region." % text)
+    b = _pattern_builder(z, symbols)
+    try:
+        tree = _parse_pattern(text)
+        formula = b.is_formula_node(tree, {})
+    except FormulaSyntaxError:
+        formula = False
+    if not formula:
+        return term_matcher(text, z, symbols)
+    pat = b.build(tree, {})
+    ws = pat.atoms(Wild)
+    def pred (u):
+        return u == pat or next(_pm(pat, u, {}, ws, b.restrict),
+                                None) is not None
+    return pred
 
 
 def term_matcher (text, z, symbols=None):

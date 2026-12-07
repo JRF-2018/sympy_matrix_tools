@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
+__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
 
 import re
 import functools
@@ -364,8 +364,9 @@ def _pattern_pred (text, symbols=None, context=None):
     # notation, e.g. "G(_) → _ = _"; see logic_parser.match_pattern): a
     # formula by match_pattern, a term by term_matcher with the names
     # of context (or of the term itself).  With context, every
-    # subterm is matched as a term (the regions of at=).
-    from .logic_parser import match_pattern, term_matcher
+    # subterm or subformula is matched by region_matcher (the regions
+    # of at=).
+    from .logic_parser import match_pattern, term_matcher, region_matcher
     cell = []
     def pred (z):
         if context is None and _is_formula(z):
@@ -373,7 +374,7 @@ def _pattern_pred (text, symbols=None, context=None):
         if context is None:
             return term_matcher(text, z, symbols)(z)
         if not cell:
-            cell.append(term_matcher(text, context, symbols))
+            cell.append(region_matcher(text, context, symbols))
         return cell[0](z)
     return pred
 

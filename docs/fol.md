@@ -473,7 +473,9 @@ proof but the sign that the subgoal is false.
     term, e.g. `at="F(_)"` (`rewrite [in F _]` of SSReflect), or the
     n-th of them, `at=["F(_)", 1]` (chosen as the subgoals by
     `index`); the rewrite is inside them (they included), and nowhere
-    else.
+    else.  The pattern may also be of a formula, as in `index`: the
+    subformulas of that form, e.g. `at="P(_)"` (inside `P(…)`),
+    `at="P(_) → _"` or `at="_ = e"`.
     `occurrence` says what is rewritten there (and without `at=`, in
     the whole conclusion or premise):
       - `"one"` (the default): the first instance of `l` (in
@@ -1125,7 +1127,8 @@ induction are given by `joint=`.
 `occurrence` what is rewritten in it, and `asm=` rewrites a premise
 instead of the conclusion.  `at=` chooses among the subterms, and
 `asm=` among the premises, as `index` does among the subgoals: a
-pattern, `at=["F(_)", 1]` for the second region `F(…)` (in preorder),
+pattern of a term or of a formula (`at="P(_)"` is inside `P(…)`, a
+predicate), `at=["F(_)", 1]` for the second region `F(…)` (in preorder),
 or a condition (`asm` also takes a number, the premise itself, or in a
 `Proof` the name of a fact).  So `index`, `asm`, `at` and `occurrence`
 choose the subgoal, the premise, the region and the occurrences, and
