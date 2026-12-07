@@ -5,6 +5,21 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.40.0] - 2026-12-08
+
+### Added
+- Patterns: `…(p, q, ...)` is a formula or a term that contains
+  instances of all of `p`, `q`, ... at distinct places (none inside
+  another), in any order, with a metavariable `?x` the same in all
+  (e.g. `index="…(a, b)"`, a subgoal that mentions both `a` and `b`).
+  It has the same meaning in `index`, `asm=` and `at=`; narrow an
+  `at=` by the shape around it (`at="k(…(a, b))"`).  A bare `?x` in
+  it is a term if `?x` is a term in another of them.
+
+### Fixed
+- `…(a, b)` raised `AttributeError` (the text was read as a tuple).
+
+
 ## [0.39.1] - 2026-12-07
 
 ### Fixed

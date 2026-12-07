@@ -991,7 +991,8 @@ pattern, a string in the notation of `parse_formula`, where
   * `…(p)` (or `...(p)`) is a formula or a term that contains an
     instance of `p` somewhere, like `context` of Coq's Ltac; it may
     be nested and put anywhere, e.g. `…(G(…(inv(_))))` or `m(…(inv(_)),
-    _) = _`.
+    _) = _`; `…(p, q, ...)` contains instances of all of them at
+    distinct places.
 
 A number with a pattern in a list, `["G(_)", 1]`, is the n-th of the
 subgoals that match (from 0, negative from the end); `by_each` and
@@ -1047,6 +1048,26 @@ The premises of a pattern are among the premises of the subgoal.
 as it would leave its scope (the second `G(?x)` is outside `∀c.`).
 `at=` takes `…()` in its pattern (`at="m(_, …(inv(_)))"` is a subterm
 `m(…, …)` whose second argument contains `inv(…)`).
+
+**Several at once.**  `…(p, q, ...)` is a formula or a term that
+contains instances of `p`, `q`, ... at distinct places (none inside
+another), in any order; a metavariable `?x` is the same in all of
+them.  So `"…(a, b)"` is a subgoal that mentions both `a` and `b`
+(`"…(a) ∧ …(b)"` is not: it is a conclusion that is an `∧`).
+
+```python
+>>> [match_pattern(p, f) for p in ["…(?x = e, P(inv(?x)))", "…(inv(_), inv(_))",
+...                                "…(P(_), e)"]]
+[True, False, True]
+
+```
+
+As `at=` rewrites in every subterm that its pattern matches, and
+`…(a)` matches every subterm that contains `a` (the whole term too),
+`at="…(a, b)"` is the whole term if it contains both; say where by
+the shape around it: in `P(m(f(a), f(b)), k(f(a) + f(b)))`,
+`at="k(…(a, b))"` is `k(…)` alone, and `at="m(…(a), …(b))"` is
+`m(…)` alone.
 
 The conditions of the older interface remain: an `index` may also be
 

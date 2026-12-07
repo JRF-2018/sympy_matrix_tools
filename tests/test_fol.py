@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.39.1' # Time-stamp: <2026-12-07T06:46:04Z>
+__version__ = '0.40.0' # Time-stamp: <2026-12-07T16:21:28Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -843,6 +843,55 @@ def test_pattern_somewhere ():
     assert "P(m(e, x), inv(x))" in formula_str(get_syms_prems_concl(z3)[1][0])
     assert by_rewrite(id_l, index="…(inv(_))")(z) is not None
     assert by_rewrite(id_l, index="…(inv(e))")(z) is None
+
+
+def test_pattern_somewhere_several ():
+    # …(p, q, ...): instances of all of them at distinct places (none
+    # inside another), in any order, ?x the same in all; in index,
+    # asm= and at= alike.
+    from sympy import Function
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, term_matcher
+    m, inv = Function("m"), Function("inv")
+    S = {"m": m, "inv": inv, "e": Symbol("e")}
+    z = parse_formula("∀a b. G(a) ∧ G(b) → m(a, b) = inv(e)", symbols=S)
+    for t, want in [
+            ("…(a, b)", True), ("…(b, a)", True), ("…(a, e)", True),
+            ("…(a, a)", False),                 # a is there once
+            ("…(m(_, _), inv(_))", True),
+            ("…(m(a, _), a)", False),           # a is inside m(a, b)
+            ("…(?x, ?x)", False),
+            ("…(m(?x, _), ?x)", False), ("…(?x, m(?x, _))", False),
+            ("G(_) ∧ …(a, b) → _", False),      # no premise has both
+            ("…(G(a), G(b)) → _", False)]:
+        assert match_pattern(t, z) == want, t
+    z = parse_formula("∀a. m(a, inv(a)) = e", symbols=S)
+    assert match_pattern("…(inv(?x), ?x)", z)
+    assert not match_pattern("…(m(?x, _), inv(?x))", z)   # nested
+    a, b = Symbol("a"), Symbol("b")
+    f = term_matcher("…(a, b)", z)
+    assert f(m(a, inv(b))) and not f(m(a, a)) and not f(a)
+    # The tactics.
+    eq = Theorem("eq_fg", "∀x. f(x) = g(x)", axiom=True)
+    z = make_proofstate(parse_formula(
+        "P(m(f(a), f(b)), k(f(a) + f(b)), f(a), f(b))", symbols=S))
+    def res (**kw):
+        y = by_rewrite(eq, occurrence="any", **kw)(z)
+        return formula_str(get_syms_prems_concl(y)[1][0])
+    assert res(at="…(a, b)") == "P(m(g(a), g(b)), k(g(a) + g(b)), g(a), g(b))"
+    assert res(at="k(…(a, b))") == "P(m(f(a), f(b)), k(g(a) + g(b)), f(a), f(b))"
+    assert res(at="m(…(a), …(b))") \
+        == "P(m(g(a), g(b)), k(f(a) + f(b)), f(a), f(b))"
+    eq2 = Theorem("eq_fg2", "∀x y. f(x, y) = g(x, y)", axiom=True)
+    z = make_proofstate(parse_formula("Q(f(a, c)) ∧ R(f(b, c)) ∧ S(f(a, b))"))
+    y = by_rewrite(eq2, index="…(a, b)")(z)
+    assert [formula_str(p) for p in get_syms_prems_concl(y)[1]] \
+        == ["Q(f(a, c))", "R(f(b, c))", "S(g(a, b))"]
+    z = make_proofstate(parse_formula(
+        "∀x. Q(f(a, c)) ∧ S(f(a, b)) → T(x)"))
+    y = by_rewrite(eq2, asm="…(a, b)")(z)
+    assert "S(g(a, b))" in formula_str(get_syms_prems_concl(y)[1][0])
 
 
 def test_rewrite_at_places ():

@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.35.0' # Time-stamp: <2026-12-06T13:55:57Z>
+__version__ = '0.40.0' # Time-stamp: <2026-12-07T16:21:28Z>
 
 import re
 import itertools
@@ -225,16 +225,19 @@ class _Parser:
             return r
         k, v = self.peek()
         if k == 'SOME':
-            # …(p) of a pattern: p somewhere in the formula.  p is a
+            # …(p) of a pattern: p somewhere in the formula, and
+            # …(p, q, ...) all of them at distinct places.  Each is a
             # formula or a term; the text is kept to read it as a term.
             self.take()
             self.take('LPAREN')
-            raw = ",".join(self.raw_until_close('(', ')'))
-            try:
-                tree = _Parser(raw).parse()
-            except FormulaSyntaxError:
-                tree = None
-            return ('some', raw, tree)
+            raws = self.raw_until_close('(', ')')
+            trees = []
+            for raw in raws:
+                try:
+                    trees.append(_Parser(raw).parse())
+                except FormulaSyntaxError:
+                    trees.append(None)
+            return ('some', raws, trees)
         if k == 'LPAREN':
             self.take()
             r = self.formula()
@@ -341,22 +344,23 @@ def _props (node):
         return set().union(*[_props(a) for a in node[1]])
     if t in ('not', 'frozen'):
         return _props(node[1])
-    if t == 'some' and node[2] is not None:
-        return _props(node[2])
+    if t == 'some':
+        return set().union(*[_props(a) for a in node[2] if a is not None])
     return set()
 
 
 class Somewhere (Function):
     """…(p) in a term of a pattern: a term that contains an instance of
-    p (see match_pattern)."""
-    nargs = 1
+    p, and …(p, q, ...) instances of all of them at distinct places
+    (see match_pattern)."""
 
 
 class SomewhereFormula (Boolean):
     """…(p) in a pattern where a formula is: a formula that contains
-    an instance of p (a formula or a term; see match_pattern)."""
-    def __new__ (cls, p):
-        return Basic.__new__(cls, p)
+    an instance of p (a formula or a term; see match_pattern), and
+    …(p, q, ...) instances of all of them at distinct places."""
+    def __new__ (cls, *ps):
+        return Basic.__new__(cls, *ps)
 
 
 _Q_CALL = re.compile(r'(?<![A-Za-z0-9_.])Q\s*\(')
@@ -547,10 +551,22 @@ class _Builder:
         if t == 'some':
             if not self.pattern:
                 raise FormulaSyntaxError("…() is for patterns: %r" % node[1])
-            raw, tree = node[1], node[2]
-            if tree is not None and self.is_formula_node(tree, env):
-                return SomewhereFormula(self.build(tree, env))
-            return SomewhereFormula(self.term(raw, env))
+            ps = []
+            for k, (raw, tree) in enumerate(zip(node[1], node[2])):
+                if tree is not None and tree[0] == 'prop' and tree[2]:
+                    # A bare ?x is the term ?x if ?x is a term elsewhere,
+                    # e.g. …(m(?x, _), ?x).
+                    others = node[1][:k] + node[1][k + 1:]
+                    if (tree[1], False) in self.wilds or any(
+                            re.search(r'\?%s\b' % re.escape(tree[1]), o)
+                            for o in others):
+                        ps.append(self.term(raw, env))
+                        continue
+                if tree is not None and self.is_formula_node(tree, env):
+                    ps.append(self.build(tree, env))
+                else:
+                    ps.append(self.term(raw, env))
+            return SomewhereFormula(*ps)
         if t == 'sympy':
             local = dict(self.symbols)
             local.update(env)
@@ -759,6 +775,33 @@ def _subterms_bound (t, bound):
         yield from _subterms_bound(a, bound)
 
 
+def _subterms_bound_path (t, bound, path=()):
+    # _subterms_bound with the path of each subterm.
+    yield t, bound, path
+    if isinstance(t, Lambda):
+        b = bound | frozenset(t.variables)
+        yield from _subterms_bound_path(t.expr, b, path + (1,))
+        return
+    if t.is_Atom:
+        return
+    for i, a in enumerate(t.args):
+        yield from _subterms_bound_path(a, bound, path + (i,))
+
+
+def _pm_apart (qs, places, used, sigma, ws, restrict):
+    # The unifiers of the patterns qs with subterms among places at
+    # distinct places: none of them inside another (or the same).
+    if not qs:
+        yield sigma
+        return
+    for u, b, path in places:
+        if any(path[:len(v)] == v or v[:len(path)] == path for v in used):
+            continue
+        for d in _pm(qs[0], u, sigma, ws, restrict, b):
+            yield from _pm_apart(qs[1:], places, used + [path], d, ws,
+                                 restrict)
+
+
 def _scope_ok (d, bound):
     # A metavariable ?x (the same at each occurrence) may not take a
     # term with a variable bound inside the formula: it would leave
@@ -780,9 +823,14 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
                 yield d
         return
     if isinstance(p, (Somewhere, SomewhereFormula)):
-        q = p.args[0]
-        for u, b in _subterms_bound(t, bound):
-            yield from _pm(q, u, sigma, ws, restrict, b)
+        if len(p.args) == 1:
+            q = p.args[0]
+            for u, b in _subterms_bound(t, bound):
+                yield from _pm(q, u, sigma, ws, restrict, b)
+            return
+        places = list(_subterms_bound_path(t, bound))
+        yield from _pm_apart(list(p.args), places, [], sigma, ws,
+                             restrict)
         return
     if isinstance(p, Lambda):
         if not isinstance(t, Lambda) \
@@ -824,7 +872,9 @@ def match_pattern (text, z, symbols=None):
     …(p) (or ...(p)) is a formula or a term that contains an instance
     of p somewhere (context of Coq's Ltac); it may be nested, e.g.
     …(G(…(inv(_)))).  It looks also under binders, but a metavariable
-    ?x may not take a term with a variable bound there.
+    ?x may not take a term with a variable bound there.  …(p, q, ...)
+    contains instances of all of them at distinct places (none inside
+    another), with the same values for the metavariables.
 
     z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
     D matches if D matches C and Q1, ..., Qm match distinct premises
@@ -850,6 +900,8 @@ def match_pattern (text, z, symbols=None):
     >>> match_pattern("_ = _", z), match_pattern("…(_ = _)", z)
     (False, True)
     >>> match_pattern("…(P(…(inv(_))))", z), match_pattern("…(inv(e))", z)
+    (True, False)
+    >>> match_pattern("…(?x = e, P(inv(?x)))", z), match_pattern("…(e, e)", z)
     (True, False)
     """
     from .logic_tools import get_syms_prems_concl
