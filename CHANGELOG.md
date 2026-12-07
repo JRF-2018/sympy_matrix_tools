@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.44.0] - 2026-12-08
+
+### Added
+- `at=("in", outer, inner)`: the regions of `inner` inside those of
+  `outer`, each given as `at=` takes it (a pattern, a list with a
+  number counted there, or another `("in", ...)`), as `[X in P _]` of
+  SSReflect: `at=("in", "Q(_)", ["m(_, _)", 1])` is the second
+  `m(…, …)` inside `Q(…)`.  A list stays "and" of one place.
+
+
 ## [0.43.0] - 2026-12-08
 
 ### Added

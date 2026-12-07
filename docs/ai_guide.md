@@ -547,7 +547,8 @@ Limits to tell the user about:
   * A rewrite takes the first instance of the equation and all its
     occurrences (`rw` of Lean).  To rewrite inside a region only,
     give `at="F(_)"` (or of a formula, `at="P(_)"` or
-    `at="P(_) → _"`); for every instance, `occurrence="any"` or
+    `at="P(_) → _"`; inside another region, `at=("in", "Q(_)",
+    ["m(_, _)", 1])`); for every instance, `occurrence="any"` or
     `by_repeat(by_rewrite(eq))`; for some occurrences, a number or a
     list.  Write `at="F(k + 2)"` for the term itself; `_` unifies
     with offsets, so `F(_ + 2)` finds `F(k + 3)` too.  A subterm

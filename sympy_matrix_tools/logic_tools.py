@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
+__version__ = '0.44.0' # Time-stamp: <2026-12-07T19:02:55Z>
 
 import re
 import functools
@@ -1599,8 +1599,21 @@ def _at_regions (at, x, target, symbols=None):
     # of the terms in the notation of parse_formula with _ for any
     # term (e.g. "F(_ + 3)"), a term with Wild's, a condition of
     # formula_match, with a number in a list or a tuple for the n-th
-    # of them in preorder (e.g. ["F(_)", 1]), or a function from the
-    # subterm to bool.
+    # of them in preorder (e.g. ["F(_)", 1]), a function from the
+    # subterm to bool, or ("in", outer, inner) for the regions of inner
+    # inside those of outer (each of them given in these ways).
+    if isinstance(at, tuple) and len(at) == 3 and at[0] == "in":
+        # ("in", outer, inner): inside each region of outer, the
+        # regions of inner (counted there), as [X in P _] of SSReflect.
+        l = []
+        for p in _at_regions(at[1], x, target, symbols):
+            u = target
+            for i in p:
+                u = u.args[i]
+            for q in _at_regions(at[2], x, u, symbols):
+                if p + q not in l:
+                    l.append(p + q)
+        return l
     poss = [(p, u) for p, u, b in _positions(target)]
     if callable(at) and not isinstance(at, Basic):
         return [p for p, u in poss if at(u)]

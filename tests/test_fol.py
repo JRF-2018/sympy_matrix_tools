@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
+__version__ = '0.44.0' # Time-stamp: <2026-12-07T19:02:55Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -972,6 +972,32 @@ def test_rewrite_at_formulas ():
     assert res(at="f(_)") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
     with pytest.raises(FormulaSyntaxError):
         res(at="→ R(_)")
+
+
+def test_rewrite_at_in ():
+    # at=("in", outer, inner): the regions of inner inside those of
+    # outer, counted there; nested.  A list is "and" of one place.
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    eq = Theorem("eq_fg3", "∀x. f(x) = g(x)", axiom=True)
+    z = make_proofstate(parse_formula(
+        "(P(m(f(a), f(b))) → Q(m(f(c), f(d)))) → R(m(f(e), f(h)))"))
+    def res (**kw):
+        y = by_rewrite(eq, occurrence="any", **kw)(z)
+        return None if y is None else \
+            formula_str(get_syms_prems_concl(y)[1][0])
+    tail = " → R(m(f(e), f(h)))"
+    assert res(asm=0, at=("in", "P(_) → _", ["m(_, _)", 1])) \
+        == "(P(m(f(a), f(b))) → Q(m(g(c), g(d))))" + tail
+    assert res(asm=0, at=("in", "P(_) → _", "m(_, _)")) \
+        == "(P(m(g(a), g(b))) → Q(m(g(c), g(d))))" + tail
+    assert res(asm=0, at=("in", ("in", "P(_) → _", "Q(_)"), ["f(_)", 1])) \
+        == "(P(m(f(a), f(b))) → Q(m(f(c), g(d))))" + tail
+    assert res(asm=0, at=("in", "Q(_)", ["m(_, _)", 1])) is None
+    assert res(asm=0, at=("in", "R(_)", "m(_, _)")) is None
+    assert res(asm=0, at=["P(_) → _", "m(_, _)", 1]) is None
+    assert res(at=("in", "R(_)", ["f(_)", -1])) \
+        == "(P(m(f(a), f(b))) → Q(m(f(c), f(d)))) → R(m(f(e), g(h)))"
 
 
 def test_rewrite_at_places ():

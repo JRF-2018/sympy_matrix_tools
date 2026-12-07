@@ -475,7 +475,12 @@ proof but the sign that the subgoal is false.
     `index`); the rewrite is inside them (they included), and nowhere
     else.  The pattern may also be of a formula, as in `index`: the
     subformulas of that form, e.g. `at="P(_)"` (inside `P(…)`),
-    `at="P(_) → _"` or `at="_ = e"`.
+    `at="P(_) → _"` or `at="_ = e"`.  `at=("in", outer, inner)` is
+    the regions of `inner` inside those of `outer` (`[X in P _]` of
+    SSReflect), each given in these ways and counted there:
+    `at=("in", "Q(_)", ["m(_, _)", 1])` is the second `m(…, …)` inside
+    `Q(…)`.  (A list is "and", of one place: `["P(_) → _", "m(_, _)"]`
+    is a place that is both, so nothing.)
     `occurrence` says what is rewritten there (and without `at=`, in
     the whole conclusion or premise):
       - `"one"` (the default): the first instance of `l` (in
