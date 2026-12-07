@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.44.0' # Time-stamp: <2026-12-07T19:02:55Z>
+__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
 
 import re
 import functools
@@ -1476,7 +1476,7 @@ def _rewrite_places (target, paths, rewrite):
 
 
 def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
-                     ok=lambda u: True, symbols=None):
+                     ok=lambda u: True, symbols=None, regions=None):
     # Rewrite target by l = r inside the regions that the pattern at
     # chooses (see _at_regions; the whole target if at is None):
     # (new target, conditions) or None, with the reason in
@@ -1487,7 +1487,9 @@ def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
     # equation, from the inside out; "all": the same, but every place
     # and every region must be rewritten.
     where = "at=%r" % (at,) if at is not None else "the rewrite"
-    if at is None:
+    if regions is not None:
+        pass
+    elif at is None:
         regions = [()]
     else:
         regions = _at_regions(at, x, target, symbols)
@@ -1626,6 +1628,96 @@ def _at_regions (at, x, target, symbols=None):
     return [l[i]] if -len(l) <= i < len(l) else []
 
 
+_TURNSTILE = re.compile(r'⊢|\|-')
+
+
+def at_by_shape (at):
+    """Whether at= chooses the subgoal by its shape (its outer pattern
+    has ⊢: "⊢ C", "X ⊢", "X ⊢ C"), and so looks at the whole
+    subgoal, its premises too, unless asm= is given."""
+    if isinstance(at, tuple) and len(at) == 3 and at[0] == "in":
+        return at_by_shape(at[1])
+    if isinstance(at, str):
+        return bool(_TURNSTILE.search(at))
+    if isinstance(at, list):
+        return any(isinstance(a, str) and _TURNSTILE.search(a)
+                   for a in at)
+    return False
+
+
+def _shape_regions (at, x, t, top, symbols=None):
+    # [()] if the subgoal x matches the pattern with ⊢ (as by index)
+    # and t is the whole of it (top), else [].
+    if not top:
+        raise ValueError("at=%r: ⊢ is the arrow of the subgoal; only "
+                         "the outer pattern of at= may have it." % (at,))
+    m, i = separate_cond_num(pattern_cond(at, symbols))
+    l = [()] if formula_match(m, x) else []
+    if i is None:
+        return l
+    return [l[i]] if -len(l) <= i < len(l) else []
+
+
+def _regions_in (at, x, t, top, symbols=None):
+    # The regions of at in t (paths): t is Tuple(*premises,
+    # conclusion) of the subgoal x if top, or a part of it.  A pattern
+    # with ⊢ chooses the subgoal by its shape (_shape_regions);
+    # others are as _at_regions; ("in", outer, inner) nests them.
+    if isinstance(at, tuple) and len(at) == 3 and at[0] == "in":
+        l = []
+        for p in _regions_in(at[1], x, t, top, symbols):
+            sub = _at_path(t, p)
+            for q in _regions_in(at[2], x, sub, top and p == (), symbols):
+                if p + q not in l:
+                    l.append(p + q)
+        return l
+    if at_by_shape(at):
+        return _shape_regions(at, x, t, top, symbols)
+    return _at_regions(at, x, t, symbols)
+
+
+def _whole_regions (at, x, xprems, xil, symbols=None, skip=None):
+    # (Tuple(*xprems, xil), the regions of at in it) for an at= by
+    # shape without asm=; the premise of the number skip (the
+    # equation of rewrite_goal_by_assumption) is left out.
+    t = Tuple(*xprems, xil)
+    regions = _regions_in(at, x, t, True, symbols)
+    if skip is not None:
+        l = []
+        for p in regions:
+            if p == ():
+                l.extend((k,) for k in range(len(t.args)) if k != skip)
+            elif p[0] != skip:
+                l.append(p)
+        regions = l
+    return t, regions
+
+
+def at_subgoal (proofstate, at, symbols=None):
+    """The number of the first subgoal of proofstate where at= (by
+    shape, see at_by_shape) chooses a region, or None: the subgoal of
+    a rewrite with at= by shape and no index."""
+    prems = get_syms_prems_concl(proofstate)[1]
+    for i, x in enumerate(prems):
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        if _whole_regions(at, x, xprems, xil, symbols)[1]:
+            return i
+    return None
+
+
+def _rewritten_whole (lvs, xprems, xil, new, conds, side):
+    # The subgoals that replace ∀lvs. xprems → xil when Tuple(*xprems,
+    # xil) becomes new (premises and conclusion rewritten), and the
+    # conditions under the original premises.
+    nps, nil = list(new.args[:-1]), new.args[-1]
+    main = Implies(And(*nps), nil) if nps else nil
+    cs = [Implies(And(*xprems), c) for c in conds] if xprems \
+        else list(conds)
+    cs = _unproved([ForAll(Lambda(lvs, c)) if lvs else c for c in cs],
+                   side)
+    return [ForAll(Lambda(lvs, main)) if lvs else main] + cs
+
+
 def _premise_index (asm, xprems, symbols=None):
     # The number of the premise chosen by asm among xprems: a formula
     # (up to the names of bound variables), or as the subgoals by an
@@ -1633,6 +1725,9 @@ def _premise_index (asm, xprems, symbols=None):
     # pattern (see logic_parser.match_pattern), a condition, ...
     if asm is None:
         return None
+    if at_by_shape(asm if not isinstance(asm, tuple) else list(asm)):
+        raise ValueError("asm=%r: ⊢ is the arrow of the subgoal, not "
+                         "for a premise." % (asm,))
     if not isinstance(asm, Basic) or asm.has(Wild):
         return get_prems_index(xprems, pattern_cond(asm, symbols))
     f = and_implication_normal_form(asm, free_dummy=False)
@@ -1788,14 +1883,26 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
         return
     target = xil if j is None else xprems[j]
     if at is not None or occurrence in ("any", "all"):
+        whole = asm is None and at_by_shape(at)
+        regions = None
+        if whole:
+            target, regions = _whole_regions(at, x, xprems, xil, symbols)
+            if not regions:
+                _rewrite_failure[0] = "at=%r matches no place." % (at,)
+                return
         r_ = _region_rewrite(
             target, at, x, occurrence, l, r, conds, ws,
             lambda e: lift_wild(e, gvs + lvs, exclude=fw),
             lambda u: not (u.is_Boolean and not isinstance(u, Equality)
-                           and not isinstance(l, Boolean)), symbols)
+                           and not isinstance(l, Boolean))
+            and not isinstance(u, Tuple), symbols, regions)
         if r_ is None:
             return
-        new = _rewritten_subgoal(lvs, xprems, xil, j, r_[0], r_[1], side)
+        if whole:
+            new = _rewritten_whole(lvs, xprems, xil, r_[0], r_[1], side)
+        else:
+            new = _rewritten_subgoal(lvs, xprems, xil, j, r_[0], r_[1],
+                                     side)
         nprems = prems[0:index] + new + prems[index + 1:]
         rs = Implies(And(*nprems), il) if nprems else il
         if gvs:
@@ -1961,21 +2068,37 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     others = [p for k, p in enumerate(xprems) if k != j]
     if isinstance(num, Boolean):
         f = and_implication_normal_form(num, free_dummy=False)
-        eqs = [_equation_premise(p) for p in others
+        eqs = [(p, _equation_premise(p)) for p in others
                if p == f or any(d == {} for d in ho_unify(p, f))]
-        eqs = [q for q in eqs if q is not None]
+        eqs = [q for q in eqs if q[1] is not None]
         if not eqs:
             return None
-        ws, conds, e = eqs[0]
+        ep, (ws, conds, e) = eqs[0]
     else:
-        eqs = [q for q in (_equation_premise(p) for p in others)
-               if q is not None]
+        eqs = [(p, q) for p, q in ((p, _equation_premise(p))
+                                   for p in others) if q is not None]
         if num >= len(eqs):
             return None
-        ws, conds, e = eqs[num]
+        ep, (ws, conds, e) = eqs[num]
     l, r = (e.rhs, e.lhs) if reverse else (e.lhs, e.rhs)
+    whole = asm is None and at is not None and at_by_shape(at)
+    regions = None
+    if whole:
+        # The premises and the conclusion, but not the equation used.
+        target, regions = _whole_regions(at, x, xprems, xil, symbols,
+                                         skip=list(xprems).index(ep))
+        if not regions:
+            _rewrite_failure[0] = "at=%r matches no place." % (at,)
+            return None
 
     def rebuild (new):
+        if whole:
+            new = _rewritten_whole(lvs, xprems, xil, new[0], new[1:], side)
+            nprems = prems[0:index] + new + prems[index + 1:]
+            rs = Implies(And(*nprems), il) if nprems else il
+            if gvs:
+                rs = ForAll(Lambda(gvs, rs))
+            return and_implication_normal_form(rs, free_dummy=False)
         new = _rewritten_subgoal(lvs, xprems, xil, j, new[0], new[1:], side)
         nprems = prems[0:index] + new + prems[index + 1:]
         rs = Implies(And(*nprems), il) if nprems else il
@@ -1987,7 +2110,9 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     if not ws:
         if at is not None or occurrence in ("any", "all"):
             r_ = _region_rewrite(target, at, x, occurrence, l, r, conds,
-                                 set(), lambda e: e, symbols=symbols)
+                                 set(), lambda e: e, symbols=symbols,
+                                 ok=lambda u: not isinstance(u, Tuple),
+                                 regions=regions)
             return None if r_ is None else rebuild([r_[0]] + r_[1])
         nil = _replace_occurrences(target, l, r, occurrence)
         if nil == target and occurrence in (None, "one"):
@@ -2015,8 +2140,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         r_ = _region_rewrite(
             target, at, x, occurrence, l, r, conds, pws,
             lambda e: lift_wild(e, gvs + lvs, exclude=fw),
-            lambda u: _is_formula(u) == _is_formula(l) and u not in heads,
-            symbols)
+            lambda u: _is_formula(u) == _is_formula(l) and u not in heads
+            and not isinstance(u, Tuple), symbols, regions)
         return None if r_ is None else rebuild([r_[0]] + r_[1])
     for u in _subterms(target):
         # A term (e.g. a pattern variable) rewrites no formula and no

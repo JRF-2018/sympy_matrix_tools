@@ -5,6 +5,36 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.45.0] - 2026-12-08
+
+### Added
+- Patterns: `⊢` (or `|-`) is the arrow of the subgoal.  `X ⊢ C`
+  matches a subgoal with a premise `X` and the conclusion `C`, `⊢ C`
+  the conclusion alone, and `X ⊢` a subgoal with a premise `X` (e.g.
+  `index="(P(_) → Q(_)) ⊢"`); `∀x y. X ⊢ C` names the bound
+  variables.  It is never an `→` inside the subgoal.
+- `at=` by shape: an `at=` whose outer pattern has `⊢` (`"⊢ C"`,
+  `"X ⊢"`, `"X ⊢ C"`, or the outer of `("in", ...)`) chooses the
+  subgoal by its shape, as `index` does.  The region is the whole
+  subgoal, so the rewrite goes into the premises too, without `asm=`:
+  in `(P(a) → Q(b)) → R(c)`, `at=("in", "⊢ R(_)", "P(_)")` is `P(a)`
+  and `at=("in", "(P(_) → Q(_)) ⊢", "R(_)")` is `R(c)`.
+  `by_rewrite_asm` leaves its equation alone.  `⊢` in `asm=` or in an
+  inner pattern is an error.
+- Without `index`, `by_rewrite` and `by_rewrite_asm` with such an
+  `at=` choose the first subgoal where it applies (`index` now
+  defaults to `None`, the first subgoal otherwise, as before).
+- `logic_tools.at_by_shape` and `at_subgoal`.
+
+### Changed
+- `→ C` and `∀x y. → C` in patterns (0.42.0) are now `⊢ C` and
+  `∀x y. ⊢ C`; an `→` at the start or the end of a pattern is an
+  error.
+- In patterns, `→` is an implication: a pattern `P → C` without `⊢`
+  matches the subgoal as `P ⊢ C` (as before), and also a premise or a
+  conclusion `P → C`.
+
+
 ## [0.44.0] - 2026-12-08
 
 ### Added

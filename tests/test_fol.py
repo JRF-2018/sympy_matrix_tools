@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.44.0' # Time-stamp: <2026-12-07T19:02:55Z>
+__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -687,13 +687,14 @@ def test_patterns ():
     f = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)",
                       symbols=S)
     assert match_pattern("_ = inv(_)", f)
-    # No → is about the premises too; → C about the conclusion alone.
-    assert match_pattern("_ = e", f) and not match_pattern("→ _ = e", f)
-    assert match_pattern("→ _ = inv(_)", f)
-    assert match_pattern("∀x y. → y = inv(x)", f)
-    assert not match_pattern("∀x y. → y = x", f)
+    # No ⊢ is about the premises too; ⊢ C about the conclusion alone.
+    assert match_pattern("_ = e", f) and not match_pattern("⊢ _ = e", f)
+    assert match_pattern("⊢ _ = inv(_)", f)
+    assert match_pattern("∀x y. ⊢ y = inv(x)", f)
+    assert not match_pattern("∀x y. |- y = x", f)
+    assert match_pattern("G(?x) ∧ m(?x, _) = e ⊢ _ = inv(?x)", f)
+    assert not match_pattern("G(?x) ∧ m(_, ?x) = e ⊢ _ = inv(?x)", f)
     assert match_pattern("G(?x) ∧ m(?x, _) = e → _ = inv(?x)", f)
-    assert not match_pattern("G(?x) ∧ m(_, ?x) = e → _ = inv(?x)", f)
     # Distinct premises.
     assert match_pattern("G(_) ∧ G(_) → _", f)
     assert not match_pattern("G(_) ∧ G(_) ∧ G(_) → _", f)
@@ -936,10 +937,10 @@ def test_pattern_equation_head ():
     from sympy_matrix_tools.logic_parser import match_pattern
     z = parse_formula("∀a. G(a) ∧ m(a, a) = e → P(a) ∨ a = e")
     for t, want in [
-            ("…(=)", True), ("→ …(=)", True), ("…(=, a)", True),
-            ("…(=, =)", False), ("…(=) → _", True), ("_ = _", True),
-            ("→ _ = _", False), ("G(_)", True), ("→ G(_)", False),
-            ("∀x. → P(x) ∨ x = e", True), ("∀x. → x = e", False)]:
+            ("…(=)", True), ("⊢ …(=)", True), ("…(=, a)", True),
+            ("…(=, =)", False), ("…(=) ⊢", True), ("_ = _", True),
+            ("⊢ _ = _", False), ("G(_)", True), ("⊢ G(_)", False),
+            ("∀x. ⊢ P(x) ∨ x = e", True), ("∀x. ⊢ x = e", False)]:
         assert match_pattern(t, z) == want, t
     z = parse_formula("∀a. G(a) → P(a)")
     assert not match_pattern("…(=)", z)
@@ -970,8 +971,14 @@ def test_rewrite_at_formulas ():
     assert res(at="…(=)") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
     assert res(at="R(_)") is None
     assert res(at="f(_)") == ["(P(f(a)) → Q(f(b))) → g(d) = e", main]
+    # ⊢ with asm= is an error (it is the arrow of the subgoal); without
+    # asm=, it chooses by shape (test_rewrite_at_shape).  → C is not ⊢ C.
+    with pytest.raises(ValueError):
+        res(asm=0, at="⊢ R(_)")
     with pytest.raises(FormulaSyntaxError):
         res(at="→ R(_)")
+    with pytest.raises(ValueError):
+        res(asm="P(_) ⊢")
 
 
 def test_rewrite_at_in ():
@@ -998,6 +1005,68 @@ def test_rewrite_at_in ():
     assert res(asm=0, at=["P(_) → _", "m(_, _)", 1]) is None
     assert res(at=("in", "R(_)", ["f(_)", -1])) \
         == "(P(m(f(a), f(b))) → Q(m(f(c), f(d)))) → R(m(f(e), g(h)))"
+
+
+def test_rewrite_at_shape ():
+    # An at= with ⊢ (the arrow of the subgoal) in its outer pattern
+    # chooses the subgoal by its shape, as index does, and its region is
+    # the whole subgoal, the premises too.  "X ⊢" is a premise X.  The
+    # → inside the subgoal is never ⊢.  Without index it chooses the
+    # subgoal.
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        get_syms_prems_concl, formula_str
+    from sympy_matrix_tools.logic_parser import match_pattern, \
+        FormulaSyntaxError
+    eq = Theorem("eq_fg4", "∀x. f(x) = g(x)", axiom=True)
+    def res (z, tac):
+        y = tac(z)
+        return None if y is None else \
+            [formula_str(p) for p in get_syms_prems_concl(y)[1]]
+    z = make_proofstate(parse_formula("(P(f(a)) → Q(f(b))) → R(f(c))"))
+    rw = lambda at, **kw: res(z, by_rewrite(eq, occurrence="any", at=at,
+                                            **kw))
+    assert rw(("in", "⊢ R(_)", "P(_)")) == ["(P(g(a)) → Q(f(b))) → R(f(c))"]
+    assert rw(("in", "(P(_) → Q(_)) ⊢", "R(_)")) \
+        == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
+    assert rw(("in", "P(_) → Q(_) |-", "R(_)")) \
+        == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
+    assert rw("⊢ R(_)") == ["(P(g(a)) → Q(g(b))) → R(g(c))"]
+    assert rw(("in", "⊢ Q(_)", "P(_)")) is None    # the conclusion is R
+    assert rw(("in", "P(_) ⊢", "R(_)")) is None    # no premise P(…)
+    assert rw(("in", "R(_) ⊢", "P(_)")) is None    # no premise R(…)
+    # Inside it, → is an implication (a region).
+    assert rw(("in", ("in", "⊢ R(_)", "P(_) → _"), "Q(_)")) \
+        == ["(P(f(a)) → Q(g(b))) → R(f(c))"]
+    assert rw(("in", "⊢ R(_)", ["f(_)", 1])) \
+        == ["(P(f(a)) → Q(g(b))) → R(f(c))"]
+    # Without index, the first subgoal where at= applies.
+    z = make_proofstate(parse_formula(
+        "(S(f(e)) → T(f(e))) ∧ ((P(f(a)) → Q(f(b))) → R(f(c)))"))
+    assert rw(("in", "⊢ R(_)", "P(_)")) \
+        == ["S(f(e)) → T(f(e))", "(P(g(a)) → Q(f(b))) → R(f(c))"]
+    assert rw(("in", "⊢ R(_)", "P(_)"), index=0) is None
+    assert rw("f(_)") == ["S(f(e)) → T(g(e))",
+                          "(P(f(a)) → Q(f(b))) → R(f(c))"]
+    # By a premise: the equation itself is not rewritten.
+    z = make_proofstate(parse_formula(
+        "∀a. f(a) = g(a) ∧ (P(f(a)) → Q(f(a))) → R(f(a))"))
+    assert res(z, by_rewrite_asm(0, at="⊢ R(_)", occurrence="any")) \
+        == ["∀a. (f(a) = g(a) ∧ (P(g(a)) → Q(g(a)))) → R(g(a))"]
+    # In index: "X ⊢" is a premise X; "X → Y" without ⊢ is the subgoal
+    # X ⊢ Y, or a premise or the conclusion X → Y.
+    z1 = parse_formula("∀a. P(a) → Q(a)")
+    z2 = parse_formula("∀a. (P(a) → Q(a)) → R(a)")
+    pm = lambda t: [match_pattern(t, w) for w in (z1, z2)]
+    assert pm("(P(_) → Q(_)) ⊢") == [False, True]
+    assert pm("P(_) ⊢") == [True, False]
+    assert pm("P(_) → _") == [True, True]
+    assert pm("P(_) → R(_)") == [False, False]
+    assert pm("⊢ Q(_)") == [True, False]
+    assert match_pattern("∀x. (P(x) → Q(x)) ⊢ R(x)", z2)
+    assert not match_pattern("∀x. (P(x) → Q(x)) ⊢ Q(x)", z2)
+    for t in ["→ R(_)", "P(_) →", "⊢ P(_) ⊢"]:
+        with pytest.raises(FormulaSyntaxError):
+            match_pattern(t, z2)
 
 
 def test_rewrite_at_places ():

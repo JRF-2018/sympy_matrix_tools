@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.39.1' # Time-stamp: <2026-12-07T06:46:04Z>
+__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
 
 import itertools
 import re
@@ -51,7 +51,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
-    formula_match, pattern_cond, proofstate_str
+    formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -912,6 +912,18 @@ def _pick (z, index):
     return get_prems_index(get_syms_prems_concl(z)[1], index)
 
 
+def _pick_at (z, cond, index, at, asm, symbols=None):
+    # The subgoal of a rewrite: by index if given; else, for an at=
+    # by shape without asm=, the first subgoal where it applies (or
+    # the first subgoal).
+    if index is None and asm is None and at is not None \
+       and at_by_shape(at):
+        i = at_subgoal(z, at, symbols)
+        if i is not None:
+            return i
+    return _pick(z, cond)
+
+
 def _index_str (c):
     # An index (a number or a condition of formula_match) as text.
     if isinstance(c, type):
@@ -1115,7 +1127,7 @@ def by_rule (th, index=0, num=0):
                    [th], cond)
 
 
-def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
+def by_rewrite (eq, index=None, reverse=False, num=0, occurrence=None,
                 side=None, at=None, asm=None, symbols=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by the equation theorem eq (see logic_tools.rewrite_goal).  All
@@ -1143,8 +1155,16 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     pattern of it, e.g. asm="G(_)", ...), the formula, or in a Proof
     the name of a fact (e.g. asm="h3").  symbols are names for the
     patterns (of index, at and asm) in addition to those of the
-    subgoal."""
-    cond = pattern_cond(index, symbols)
+    subgoal.
+
+    An at= whose outer pattern has ⊢ (or |-), the arrow of the
+    subgoal ("⊢ C", "X ⊢", "X ⊢ C", or ("in", that, inner)), chooses
+    the subgoal by its shape, as index does; its region is the whole
+    subgoal, the premises too, which are rewritten without asm=.  E.g.
+    at=("in", "⊢ R(_)", "P(_)") is P(…) in a subgoal whose conclusion
+    is R(…), in a premise or not.  Without index, such an at= chooses
+    the first subgoal where it applies."""
+    cond = pattern_cond(0 if index is None else index, symbols)
     cell = [asm]
     def resolve (facts):
         if isinstance(asm, str) and asm in facts:
@@ -1155,7 +1175,7 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
                             occurrence=occurrence, side=_side(side),
                             at=at, asm=a, symbols=symbols)
     def proof (z):
-        i = _pick(z, cond)
+        i = _pick_at(z, cond, index, at, cell[0], symbols)
         if i is None:
             return None
         y = _why(attempt(z, i, cell[0]), at)
@@ -1172,7 +1192,7 @@ def by_rewrite (eq, index=0, reverse=False, num=0, occurrence=None,
     return t
 
 
-def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
+def by_rewrite_asm (num=0, index=None, reverse=False, occurrence=None,
                     symbols=None, side=None, at=None, asm=None):
     """A step that rewrites the conclusion of the subgoal of the index
     by its own premise, the num-th equation among its premises, e.g.
@@ -1185,13 +1205,15 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
     name of a fact in a Proof (e.g. "h6") or else a formula parsed
     with symbols.  side, at and asm are as in by_rewrite; with
     asm, the premise asm is rewritten by another premise (and num
-    counts the equations among the others)."""
+    counts the equations among the others).  An at= by shape (see
+    by_rewrite) rewrites the other premises too, and without index
+    chooses the subgoal."""
     if isinstance(num, Theorem):
         raise TypeError(
             "by_rewrite_asm rewrites by a premise of the subgoal, but %s "
             "is a theorem; to rewrite a premise by a theorem, use "
             "by_rewrite(%s, asm=...)." % (num.name, num.name))
-    cond = pattern_cond(index, symbols)
+    cond = pattern_cond(0 if index is None else index, symbols)
     cell = [num, asm]
     def resolve (facts):
         if isinstance(num, str) and num in facts:
@@ -1203,7 +1225,7 @@ def by_rewrite_asm (num=0, index=0, reverse=False, occurrence=None,
         if isinstance(n, str):
             from .logic_parser import parse_formula
             n = cell[0] = parse_formula(n, symbols=symbols)
-        i = _pick(z, cond)
+        i = _pick_at(z, cond, index, at, cell[1], symbols)
         if i is None:
             return None
         return _why(rewrite_goal_by_assumption(z, index=i, num=n,

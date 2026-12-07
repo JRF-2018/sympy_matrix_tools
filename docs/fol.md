@@ -444,12 +444,13 @@ proof but the sign that the subgoal is false.
 
   * The subgoal is chosen by `index`: a number (from 0; a negative
     one counts from the end, as in Python), a pattern of the subgoal
-    in the logical notation, e.g. `index="G(_) → _ = inv(_)"` (`"→ _ =
-    inv(_)"` for its conclusion alone; with no `→` a pattern is about
-    the conclusion or a premise), or a
+    in the logical notation, e.g. `index="G(_) ⊢ _ = inv(_)"` (`⊢`, or
+    `|-`, is the arrow of the subgoal; `"⊢ _ = inv(_)"` is about its
+    conclusion alone, and with no `⊢` a pattern is about the conclusion
+    or a premise), or a
     condition on its form, such as `("concl", Equality)` for the
     subgoal whose conclusion contains an equation; a list
-    `["→ G(_)", -1]` is the last subgoal that matches (see "Choosing
+    `["⊢ G(_)", -1]` is the last subgoal that matches (see "Choosing
     subgoals" below).  The order of the subgoals is that of SymPy's
     normal form, so a pattern is often steadier than a number.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
@@ -993,12 +994,17 @@ pattern, a string in the notation of `parse_formula`, where
     `b3` after a rewrite), so a name `b` without a number at its end
     is any of `b`, `b1`, `b3`, ... in the subgoal, each occurrence
     anew (like a `_` for those symbols); `b3` is `b3` itself;
-  * `P1 ∧ P2 → C` matches a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C`
-    matches `D` and `P1`, `P2` match distinct premises among the `H`s
-    in any order (the others are ignored); `→ C` (an `→` with no
-    premise) is about the conclusion alone, and `C` alone matches the
-    conclusion or one of the premises; `∀x y. ...` names the bound
-    variables `vs` in order (`∀x y. → C` is about the conclusion);
+  * `⊢` (or `|-`) is the arrow of the subgoal: `P1 ∧ P2 ⊢ C` matches
+    a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C` matches `D` and `P1`,
+    `P2` match distinct premises among the `H`s in any order (the
+    others are ignored); `⊢ C` is about the conclusion alone, and `X
+    ⊢` is a subgoal with a premise `X`.  A pattern without `⊢` matches
+    the conclusion or one of the premises, and an implication `P → C`
+    also the subgoal as `P ⊢ C`; so `"(P(_) → Q(_)) ⊢"` is a subgoal
+    with a premise `P(…) → Q(…)`, while `"P(_) → _"` is a subgoal
+    with a premise `P(…)` or one with a premise (or conclusion) `P(…)
+    → …`.  `∀x y. ...` names the bound variables `vs` in order
+    (`∀x y. ⊢ C`);
   * `…(p)` (or `...(p)`) is a formula or a term that contains an
     instance of `p` somewhere, like `context` of Coq's Ltac; it may
     be nested and put anywhere, e.g. `…(G(…(inv(_))))` or `m(…(inv(_)),
@@ -1015,17 +1021,17 @@ subgoals that match (from 0, negative from the end); `by_each` and
 >>> side = by_auto(clos, e_in, inv_in)
 >>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_rewrite(inv_l, "→ _ = b"),
-...              by_rewrite(id_l, "→ m(e, b) = b"),
-...              by_each(side, "→ G(_)")), symbols=SG)
+...              by_rewrite(inv_l, "⊢ _ = b"),
+...              by_rewrite(id_l, "⊢ m(e, b) = b"),
+...              by_each(side, "⊢ G(_)")), symbols=SG)
 >>> p2.verify()
 True
 >>> print(p2.explain().splitlines()[1])
-  proof: rewrite_rev(assoc); rewrite(inv_l, index='→ _ = b'); rewrite(id_l, index='→ m(e, b) = b'); each(auto(clos, e_in, inv_in), '→ G(_)')
+  proof: rewrite_rev(assoc); rewrite(inv_l, index='⊢ _ = b'); rewrite(id_l, index='⊢ m(e, b) = b'); each(auto(clos, e_in, inv_in), '⊢ G(_)')
 >>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
 ...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
-...                       "G(?x) → _ = ?x"),
+...                       "G(?x) ⊢ _ = ?x"),
 ...              by_each(side)), symbols=SG)
 >>> p3.verify()
 True
@@ -1033,31 +1039,34 @@ True
 ```
 
 After the first rewrite, the main subgoal is `∀a3 b3. ... →
-m(m(inv(a3), a3), b3) = b3`, and `"→ _ = b"` finds it (`→` for its
+m(m(inv(a3), a3), b3) = b3`, and `"⊢ _ = b"` finds it (`⊢` for its
 conclusion; `"_ = b"` would also take a premise).  As each `b` is
-anew, `"→ m(e, b) = b"` would also match `m(e, b1) = b2`; to say "the
-same", use a metavariable: `"G(?x) → _ = ?x"` above is the subgoal
+anew, `"⊢ m(e, b) = b"` would also match `m(e, b1) = b2`; to say "the
+same", use a metavariable: `"G(?x) ⊢ _ = ?x"` above is the subgoal
 whose conclusion has on the right a term that one of its premises
 says is in `G`.
 
-**Where, and is or contains.**  A pattern with no `→` is about the
+**Where, and is or contains.**  A pattern with no `⊢` is about the
 whole subgoal: `"_ = _"` is a subgoal of which the conclusion or a
 premise *is* an equation, and `"…(_ = _)"` (or `"…(=)"`) one of which
-the conclusion or a premise *contains* an equation.  With `→` in
-front it is about the conclusion alone: `"→ _ = _"` is a subgoal whose
-conclusion is an equation, and `"→ …(_ = _)"` one whose conclusion
+the conclusion or a premise *contains* an equation.  With `⊢` in
+front it is about the conclusion alone: `"⊢ _ = _"` is a subgoal whose
+conclusion is an equation, and `"⊢ …(_ = _)"` one whose conclusion
 contains one, e.g. `a = e ∨ P(a)` (as the condition `("concl",
-Equality)` below does).  The premises of a pattern `P → C` are among
-the premises of the subgoal.  (Before 0.42.0 a pattern with no `→`
-was about the conclusion alone; write `→` in front for that.)
+Equality)` below does).  The premises of a pattern `P ⊢ C` are among
+the premises of the subgoal.  An `→` in a pattern is an implication
+(which may be the subgoal itself, a premise, or inside them); an `→`
+at the start or the end of a pattern is an error, as is `⊢` twice.
+(Before 0.42.0 a pattern with no `→` was about the conclusion alone;
+from 0.42.0 to 0.44.0, `→ C` was what `⊢ C` is now.)
 
 ```python
 >>> from sympy_matrix_tools.logic_parser import match_pattern
 >>> f = parse_formula("∀a. G(a) ∧ (∀c. G(c) → G(inv(c))) → a = e ∨ P(inv(a))",
 ...                   symbols=SG)
->>> [match_pattern(p, f) for p in ["_ = _", "…(_ = _)", "→ …(=)", "…(P(…(inv(_))))"]]
+>>> [match_pattern(p, f) for p in ["_ = _", "…(_ = _)", "⊢ …(=)", "…(P(…(inv(_))))"]]
 [False, True, True, True]
->>> [match_pattern(p, f) for p in ["G(_)", "→ G(_)", "…(inv(c))", "→ …(inv(c))"]]
+>>> [match_pattern(p, f) for p in ["G(_)", "⊢ G(_)", "…(inv(c))", "⊢ …(inv(c))"]]
 [True, False, True, False]
 >>> [match_pattern(p, f) for p in ["…(G(inv(c))) → _", "…(G(inv(?x))) ∧ G(?x) → _"]]
 [True, False]
@@ -1190,6 +1199,38 @@ be an instance of `s = t ∧ P(t) → P(s)` (under `∀c` it needs
 `∀c. s(c) = t(c)` and the premises in that context).  Eliminate the
 `∀` first (with `by_rule`, or `instance` in a `Proof`); `"all"`
 fails on such a subterm.
+
+**Choosing by shape, premises too.**  An `at=` whose outer pattern has
+`⊢` (`"⊢ C"`, `"X ⊢"`, `"X ⊢ C"`, or the outer of `("in", ...)`)
+chooses the subgoal by its shape, as `index` does.  Its region is then
+the whole subgoal, premises included, and the rewrite goes where the
+inner pattern lands, in a premise or the conclusion, without `asm=`.
+`⊢` is only the arrow of the subgoal, never an `→` inside it.
+Without `index`, such an `at=` chooses the first subgoal where it
+applies.
+
+```python
+>>> fg = Theorem("fg", "∀x. f(x) = g(x)", axiom=True)
+>>> zs = make_proofstate(parse_formula("(S(f(e)) → T(f(e))) ∧ "
+...                                    "((P(f(a)) → Q(f(b))) → R(f(c)))"))
+>>> for place in [("in", "⊢ R(_)", "P(_)"), ("in", "(P(_) → Q(_)) ⊢", "R(_)"),
+...               ("in", "⊢ T(_)", "S(_)")]:
+...     zr = by_rewrite(fg, at=place)(zs)
+...     print([formula_str(g) for g in get_syms_prems_concl(zr)[1]])
+['S(f(e)) → T(f(e))', '(P(g(a)) → Q(f(b))) → R(f(c))']
+['S(f(e)) → T(f(e))', '(P(f(a)) → Q(f(b))) → R(g(c))']
+['S(g(e)) → T(f(e))', '(P(f(a)) → Q(f(b))) → R(f(c))']
+>>> by_rewrite(fg, at=("in", "⊢ Q(_)", "P(_)"))(zs) is None
+True
+
+```
+
+The first is `P(…)` in the subgoal whose conclusion is `R(…)` (here in
+a premise), the second `R(…)` in the subgoal with a premise `P(…) →
+Q(…)`.  No subgoal has the conclusion `Q(…)`, so the last fails.
+Inside the region, an `→` is an implication: `("in", "⊢ R(_)", "P(_)
+→ _")` is that premise.  With `asm=`, `at=` stays inside that premise,
+and `⊢` there is an error.
 
 **Finite models.**  The instance of a discharged theorem is printed as
 written: the axioms of the model that remain, then the theorem.  On a

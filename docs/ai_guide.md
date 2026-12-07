@@ -530,16 +530,18 @@ Limits to tell the user about:
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
     `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
-    subgoal by a pattern, `index="→ m(m(_, _), _) = _"` (or `index=-1`).
+    subgoal by a pattern, `index="⊢ m(m(_, _), _) = _"` (or `index=-1`).
     The subgoals are in SymPy's order, so prefer patterns,
-    `by_each(tactic, "→ G(_)")` and `by_focus(tactic, "...")` to
-    numbers; `["→ G(_)", -1]` is the last subgoal that matches.  A
-    pattern `→ C` is about the conclusion alone; with no `→` it is
-    about the conclusion or a premise (since 0.42.0).  The proofstate renames bound variables (`b` becomes
+    `by_each(tactic, "⊢ G(_)")` and `by_focus(tactic, "...")` to
+    numbers; `["⊢ G(_)", -1]` is the last subgoal that matches.  In a
+    pattern, `⊢` (or `|-`) is the arrow of the subgoal: `⊢ C` is about
+    the conclusion alone, `X ⊢` about a premise, `X ⊢ C` both; with
+    no `⊢` it is about the conclusion or a premise, and `→` is an
+    implication (`"(P(_) → Q(_)) ⊢"` has a premise `P → Q`).  The proofstate renames bound variables (`b` becomes
     `b3`); in a pattern, `b` is any of `b`, `b1`, `b3`, ... (each
     occurrence anew), `b3` is itself, and `?x` is the same term at
-    each occurrence.  `"→ _ = _"` is a conclusion that *is* an
-    equation; `"→ …(_ = _)"` (or `"→ …(=)"`) one that *contains* one, and `…()`
+    each occurrence.  `"⊢ _ = _"` is a conclusion that *is* an
+    equation; `"⊢ …(_ = _)"` (or `"⊢ …(=)"`) one that *contains* one, and `…()`
     nests: `…(G(…(inv(_))))`.  `"…(a, b)"` contains both (at
     distinct places); narrow an `at=` by the shape around it
     (`"k(…(a, b))"`), as `…()` matches the whole term too.
@@ -548,7 +550,10 @@ Limits to tell the user about:
     occurrences (`rw` of Lean).  To rewrite inside a region only,
     give `at="F(_)"` (or of a formula, `at="P(_)"` or
     `at="P(_) → _"`; inside another region, `at=("in", "Q(_)",
-    ["m(_, _)", 1])`); for every instance, `occurrence="any"` or
+    ["m(_, _)", 1])`; by the shape of the subgoal, premises too,
+    `at=("in", "⊢ R(_)", "P(_)")` or `at=("in", "(P(_) → Q(_)) ⊢",
+    "R(_)")`, which also chooses the subgoal when `index` is not
+    given); for every instance, `occurrence="any"` or
     `by_repeat(by_rewrite(eq))`; for some occurrences, a number or a
     list.  Write `at="F(k + 2)"` for the term itself; `_` unifies
     with offsets, so `F(_ + 2)` finds `F(k + 3)` too.  A subterm

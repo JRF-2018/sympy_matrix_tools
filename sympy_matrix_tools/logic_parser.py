@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.43.0' # Time-stamp: <2026-12-07T17:58:01Z>
+__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
 
 import re
 import itertools
@@ -752,24 +752,45 @@ def _imp_parts (node):
 _pattern_cache = {}
 
 
-# → at the start of a pattern, or after its ∀x y. (which names the
-# bound variables).
-_LEADING_IMP = re.compile(
-    r'(\s*(?:(?:∀|\bALL\b|\bforall\b)[\sA-Za-z0-9_,]*\.)?)\s*(→|->)')
+# ⊢ (or |-) in a pattern is the arrow of the subgoal: X ⊢ C, ⊢ C,
+# X ⊢ and ∀x y. X ⊢ C.
+_TURNSTILE = re.compile(r'⊢|\|-')
+_LEADING_FORALL = re.compile(
+    r'\s*(?:∀|\bALL\b|\bforall\b)[\sA-Za-z0-9_,]*\.')
+_EDGE_IMP = re.compile(r'^\s*(→|->)|(→|(?<!<)->)\s*$')
 
 
 def _parse_pattern (text):
-    # A pattern → C (an implication with no premise) is ('concl', C):
-    # about the conclusion alone.
+    # A pattern with ⊢ is ('seq', names, premises, conclusion): names
+    # the bound variables (or None), premises a list of trees and
+    # conclusion a tree (or None for any).  Others are trees.
     tree = _pattern_cache.get(text)
-    if tree is None:
-        m = _LEADING_IMP.match(text)
-        if m:
-            tree = ('concl',
-                    _Parser(m.group(1) + " " + text[m.end():]).parse())
-        else:
-            tree = _Parser(text).parse()
-        _pattern_cache[text] = tree
+    if tree is not None:
+        return tree
+    parts = _TURNSTILE.split(text)
+    if len(parts) > 2:
+        raise FormulaSyntaxError("%r: one ⊢ at most." % text)
+    if len(parts) == 2:
+        left, right = parts
+        m = _LEADING_FORALL.match(left)
+        pre = m.group(0) if m else ""
+        left = left[len(pre):]
+        names = _Parser(pre + " _").parse()[1] if pre else None
+        prems = []
+        if left.strip():
+            t = _Parser(left).parse()
+            prems = list(t[1]) if t[0] == 'and' else [t]
+        concl = _Parser(right).parse() if right.strip() else None
+        tree = ('seq', names, prems, concl)
+    else:
+        m = _LEADING_FORALL.match(text)
+        body = text[len(m.group(0)):] if m else text
+        if _EDGE_IMP.search(body):
+            raise FormulaSyntaxError(
+                "%r: the arrow of the subgoal is ⊢ (or |-): ⊢ C for the "
+                "conclusion, X ⊢ for a premise." % text)
+        tree = _Parser(text).parse()
+    _pattern_cache[text] = tree
     return tree
 
 
@@ -943,25 +964,32 @@ def match_pattern (text, z, symbols=None):
     application whose only argument is …(), as Q(…(a)), is Q applied
     to arguments, however many, that contain a (Q(c, m(a)) too).
 
-    z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
-    D matches if D matches C and Q1, ..., Qm match distinct premises
-    among P1, ..., Pn (in any order; the others are ignored), with the
-    same values for the metavariables.  A pattern D with no → matches
-    if D matches C or one of the premises; → D (an → with no premise)
-    is about C alone.  A pattern that begins with ∀x y. names the
-    bound variables vs of z (all of them, in order) x and y; ∀x y. → D
-    is about C alone.
+    z is taken as ∀vs. P1 ∧ ... ∧ Pn → C, whose arrow is written ⊢
+    (or |-) in a pattern.  A pattern Q1 ∧ ... ∧ Qm ⊢ D matches if D
+    matches C and Q1, ..., Qm match distinct premises among P1, ...,
+    Pn (in any order; the others are ignored), with the same values for
+    the metavariables; ⊢ D is about C alone, and Q1 ⊢ about the
+    premises alone.  A pattern without ⊢ matches if it matches C, one
+    of the premises, or (if it is an implication Q1 ∧ ... ∧ Qm → D)
+    the subgoal as Q1 ∧ ... ∧ Qm ⊢ D.  A pattern that begins with ∀x
+    y. names the bound variables vs of z (all of them, in order) x and
+    y, e.g. ∀x y. ⊢ D.
 
     >>> from sympy_matrix_tools import parse_formula
     >>> z = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)")
     >>> match_pattern("_ = inv(_)", z), match_pattern("_ = e", z)
     (True, True)
-    >>> match_pattern("→ _ = inv(_)", z), match_pattern("→ _ = e", z)
+    >>> match_pattern("⊢ _ = inv(_)", z), match_pattern("|- _ = e", z)
     (True, False)
-    >>> match_pattern("m(?x, ?y) = _ ∧ G(?y) → _", z)
+    >>> match_pattern("m(?x, ?y) = _ ∧ G(?y) ⊢", z)
     True
-    >>> match_pattern("m(?x, ?y) = _ ∧ G(?x) ∧ G(?x) → _", z)
+    >>> match_pattern("m(?x, ?y) = _ ∧ G(?x) ∧ G(?x) ⊢", z)
     False
+    >>> w = parse_formula("(P(a) → Q(b)) → R(c)")
+    >>> match_pattern("P(_) → _", w), match_pattern("P(_) ⊢", w)
+    (True, False)
+    >>> match_pattern("(P(_) → Q(_)) ⊢ R(_)", w)
+    True
     >>> z = parse_formula("∀x1 x11. P(x1) ∧ Q(x11) → R(x1, x11)")
     >>> match_pattern("P(x) ∧ Q(x) → R(x, x)", z)
     True
@@ -980,21 +1008,29 @@ def match_pattern (text, z, symbols=None):
     b = _pattern_builder(z, symbols)
     vs, prems, concl = get_syms_prems_concl(z)
     env = {}
-    concl_only = tree[0] == 'concl'
-    if concl_only:
-        tree = tree[1]
-    if tree[0] == 'forall':
-        if len(tree[1]) != len(vs):
+
+    def bind (names):
+        if names is None:
+            return True
+        if len(names) != len(vs):
             return False
-        env = dict(zip(tree[1], vs))
-        tree = tree[2]
-    pnodes, cnode = _imp_parts(tree)
-    concl_only = concl_only or bool(pnodes)
+        env.update(zip(names, vs))
+        return True
+    if tree[0] == 'seq':
+        if not bind(tree[1]):
+            return False
+        pnodes, cnode, whole = tree[2], tree[3], True
+    else:
+        if tree[0] == 'forall':
+            if not bind(tree[1]):
+                return False
+            tree = tree[2]
+        pnodes, cnode = _imp_parts(tree)
+        whole = bool(pnodes)
     pps = [b.build(n, env) for n in pnodes]
-    pc = b.build(cnode, env)
-    ws = set(pc.atoms(Wild)).union(*[p.atoms(Wild) for p in pps])
-    if len(pps) > len(prems):
-        return False
+    pc = b.build(cnode, env) if cnode is not None else None
+    ws = set().union(*[p.atoms(Wild) for p in pps + [pc]
+                       if p is not None])
 
     def go (k, sigma, used):
         if k == len(pps):
@@ -1006,13 +1042,21 @@ def match_pattern (text, z, symbols=None):
                 if go(k + 1, d, used | {j}):
                     return True
         return False
-    for d in _pm(pc, concl, {}, ws, b.restrict):
-        if go(0, d, frozenset()):
-            return True
-    if not concl_only:
-        # A pattern with no → is about the premises too.
-        for p in prems:
-            if next(_pm(pc, p, {}, ws, b.restrict), None) is not None:
+    if whole and len(pps) <= len(prems):
+        # As the subgoal: its premises and its conclusion.
+        if pc is None:
+            if go(0, {}, frozenset()):
+                return True
+        else:
+            for d in _pm(pc, concl, {}, ws, b.restrict):
+                if go(0, d, frozenset()):
+                    return True
+    if tree[0] != 'seq':
+        # Without ⊢: the conclusion or a premise (an implication too).
+        pat = b.build(tree, env) if pnodes else pc
+        ws2 = ws | pat.atoms(Wild)
+        for p in [concl] + list(prems):
+            if next(_pm(pat, p, {}, ws2, b.restrict), None) is not None:
                 return True
     return False
 
@@ -1044,10 +1088,13 @@ def region_matcher (text, z, symbols=None):
     >>> [f(u) for u in (z, z.args[0], z.args[1])]
     [False, True, False]
     """
-    if _LEADING_IMP.match(text):
+    if _TURNSTILE.search(text):
         raise FormulaSyntaxError(
-            "at=%r: → C is for choosing a subgoal or a premise (index, "
-            "asm=), not a region." % text)
+            "at=%r: ⊢ is the arrow of the subgoal; only the outer "
+            "pattern of at= may have it." % text)
+    m = _LEADING_FORALL.match(text)
+    if _EDGE_IMP.search(text[len(m.group(0)):] if m else text):
+        _parse_pattern(text)        # FormulaSyntaxError
     b = _pattern_builder(z, symbols)
     try:
         tree = _parse_pattern(text)
