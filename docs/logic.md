@@ -253,7 +253,8 @@ predicate (see `formula_match`, and "Choosing subgoals" of
 [fol.md](fol.md) for the forms of the conditions, including a string
 such as `"G(_) → _ = _"`, a pattern in the logical notation;
 `logic_parser.match_pattern`; `("name", "b")` is a variable named `b`).  `print_proofstate(ps, pretty=True)`
-and `formula_str` show formulas in the logical notation, and
+and `formula_str` show formulas in the logical notation (with
+`turnstile=True`, the subgoals as `∀vs. H1 ∧ H2 ⊢ C`), and
 `parse_formula` reads that notation back (see [fol.md](fol.md)).
 The tactics of [fol.md](fol.md) (`by_rule`, `by_rewrite`, `by_cas`,
 `by_steps`, ...) wrap these functions, and `Proof` writes proofs in

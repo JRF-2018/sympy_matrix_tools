@@ -321,7 +321,9 @@ gl*: ∀k. s(k) = k**2 + 1
 `tactic` and `proofstate`.  A proof that ends with subgoals left says
 which remain, after which step.  To find a proof by hand, write the
 steps that you have and call `verify(verbose=True)`: it prints the
-proofstate after each step.
+proofstate after each step.  There and in the errors, a subgoal with
+premises is shown as `∀k. H ⊢ C` (`⊢` is the arrow of the subgoal, as
+in patterns; `parse_formula` reads it as `→`).
 
 **Indices with offsets.**  A recurrence such as `F_step: ∀k. F(k + 2)
 = F(k + 1) + F(k)` rewrites `F(k + 3)` (with `k + 1` for `k`) and

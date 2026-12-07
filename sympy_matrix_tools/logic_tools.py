@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
+__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
 
 import re
 import functools
@@ -2477,8 +2477,11 @@ def _bot ():
     return Symbol("Bot", boolean=True)
 
 
-def formula_str (z):
-    """Show a formula in the logical notation.
+def formula_str (z, turnstile=False):
+    """Show a formula in the logical notation.  With turnstile=True,
+    z is shown as a subgoal ∀vs. P1 ∧ ... ∧ Pn ⊢ C, with ⊢ for its
+    arrow (as in the patterns of index; parse_formula reads it as
+    →).
 
     >>> from sympy import Symbol, Lambda, Implies, And, Wild
     >>> from sympy_matrix_tools import PredApply
@@ -2490,7 +2493,14 @@ def formula_str (z):
     ...                                          PredApply(R, x)),
     ...                                      PredApply(Q, x)))))
     '∀x. (P(x) ∧ ?R(x)) → Q(x)'
+    >>> formula_str(ForAll(Lambda(x, Implies(Implies(PredApply(P, x),
+    ...                                              PredApply(R, x)),
+    ...                                      PredApply(Q, x)))),
+    ...             turnstile=True)
+    '∀x. (P(x) → ?R(x)) ⊢ Q(x)'
     """
+    if turnstile:
+        return _sequent_str(z)
     if is_ForAll(z) and isinstance(z.arguments[0], Lambda):
         return _binder_str("∀", z.arguments[0])
     if isinstance(z, AppliedPredicate) and str(z.function.name) == "Exists" \
@@ -2520,16 +2530,32 @@ def formula_str (z):
     return _term_str(z)
 
 
-def proofstate_str (z, pretty=True):
+def _sequent_str (z):
+    # A subgoal as ∀vs. P1 ∧ ... ∧ Pn ⊢ C (∀vs. C with no premise).
+    if isinstance(z, FrozenGoal):
+        return "*(%s)" % _sequent_str(z.args[0])
+    vs, prems, concl = get_syms_prems_concl(z)
+    head = "∀%s. " % " ".join(_term_str(v) for v in vs) if vs else ""
+    left = " ∧ ".join(_paren(p) for p in prems)
+    # With no premise, no arrow (C, not ⊢ C).
+    return "%s%s%s" % (head, left + " ⊢ " if left else "",
+                       formula_str(concl))
+
+
+def proofstate_str (z, pretty=True, turnstile=False):
     """A proofstate as text, the lines that print_proofstate prints
-    (by formula_str if pretty)."""
+    (by formula_str if pretty; with turnstile=True, each subgoal, a
+    prem, as ∀vs. P1 ∧ ... ∧ Pn ⊢ C, while gl, the statement, is as
+    it is)."""
     show = formula_str if pretty else (lambda x: x)
+    sub = (lambda x: formula_str(x, turnstile=turnstile)) if pretty \
+        else show
     gvs, prems, il = get_syms_prems_concl(z)
     lines = []
     if gvs:
         lines.append(" ".join(["ForAll:"] + [str(v) for v in gvs]))
     for i, x in enumerate(prems):
-        lines.append("prem %d: %s" % (i, show(x)))
+        lines.append("prem %d: %s" % (i, sub(x)))
     if isinstance(il, FrozenGoal):
         lines.append("gl*: %s" % show(il.args[0]))
     else:
@@ -2537,7 +2563,7 @@ def proofstate_str (z, pretty=True):
     return "\n".join(lines)
 
 
-def print_proofstate (z, pretty=False):
+def print_proofstate (z, pretty=False, turnstile=False):
     """Print a proofstate.  If pretty is True, formulas are shown by
-    formula_str."""
-    print(proofstate_str(z, pretty=pretty))
+    formula_str (with turnstile=True, the subgoals with ⊢)."""
+    print(proofstate_str(z, pretty=pretty, turnstile=turnstile))

@@ -66,6 +66,11 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
 
   * A binder `∀x y.` or `∃x.` extends as far to the right as possible.
     The precedence is `↔` < `→` (right associative) < `∨` < `∧` < `¬`.
+  * `⊢` (or `|-`), the arrow of a subgoal, may be written once at the
+    top (after `∀x y.`): `∀x. P(x) ∧ Q(x) ⊢ R(x)` is `∀x. P(x) ∧
+    Q(x) → R(x)`, and `⊢ C` is `C`.  The errors and
+    `verify(verbose=True)` show subgoals so (see below), and patterns
+    use it (see "Choosing subgoals").
   * `P(t, ...)` is `PredApply(P, t, ...)`; the arguments are SymPy
     expressions such as `f(x)` or `x + 1`.  A bare name `A` is a
     proposition `Symbol("A", boolean=True)`.
@@ -155,7 +160,14 @@ them (`the proof is not finished; 1 subgoal remains after step 4,
 ...`).  The error has the attributes `theorem`, `step`, `tactic` and
 `proofstate`.  `verify(verbose=True)` prints the proofstate after each
 step, which helps to find a proof by hand: write the steps that you
-have, and look at what remains.
+have, and look at what remains.  There, each subgoal (`prem`) is shown
+with `⊢` for its arrow, `∀k. t(k) = k**2 ⊢ t(k + 1) = (k + 1)**2`, so
+that the premises and the conclusion are seen at once, even when a
+premise is itself an implication, and the text can be used as a
+pattern (`index="⊢ t(_ + 1) = _"`) or read back by `parse_formula`.
+`formula_str(g, turnstile=True)` and `print_proofstate(z,
+pretty=True, turnstile=True)` show them so too; by default they use
+`→`.
 
 An axiom that SymPy computes to `False` (e.g. `P(0) = 5` for a 2×2
 `P(0)`, or a matrix of another shape) is an error, since everything

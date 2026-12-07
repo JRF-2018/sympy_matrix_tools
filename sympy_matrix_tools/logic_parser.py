@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
+__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
 
 import re
 import itertools
@@ -33,6 +33,7 @@ _TOKENS = [
     ('IFF', r'↔|<->'),
     ('IMP', r'→|->'),
     ('AND', r'∧|&'),
+    ('TURNSTILE', r'⊢|\|-'),
     ('OR', r'∨|\|'),
     ('NOT', r'¬|~'),
     ('FROZEN', r'\*'),
@@ -105,30 +106,51 @@ class _Parser:
         self.error("Unbalanced %s" % open_c)
 
     def parse (self):
-        r = self.formula()
+        r = self.sequent()
         self.skip()
         if self.pos != len(self.text):
             self.error("Unexpected text")
         return r
 
+    def sequent (self):
+        # The whole formula: as formula, but with ⊢ (or |-), the arrow
+        # of a subgoal, once at the top (after ∀x y.): ∀x. X ⊢ C is
+        # ∀x. X → C, and ⊢ C is C.
+        k, v = self.peek()
+        if k == 'FORALL':
+            self.take()
+            return ('forall', self.binder_vars(), self.sequent())
+        if k == 'TURNSTILE':
+            self.take()
+            return self.formula()
+        a = self.formula()
+        if self.peek()[0] == 'TURNSTILE':
+            self.take()
+            return ('imp', a, self.formula())
+        return a
+
+    def binder_vars (self):
+        vs = []
+        while True:
+            k2, v2 = self.peek()
+            if k2 == 'NAME':
+                vs.append(self.take())
+            elif k2 == 'COMMA':
+                self.take()
+            elif k2 == 'DOT':
+                self.take()
+                break
+            else:
+                self.error("Expected a variable or '.'")
+        if not vs:
+            self.error("No variable")
+        return vs
+
     def formula (self):
         k, v = self.peek()
         if k in ('FORALL', 'EXISTS'):
             self.take()
-            vs = []
-            while True:
-                k2, v2 = self.peek()
-                if k2 == 'NAME':
-                    vs.append(self.take())
-                elif k2 == 'COMMA':
-                    self.take()
-                elif k2 == 'DOT':
-                    self.take()
-                    break
-                else:
-                    self.error("Expected a variable or '.'")
-            if not vs:
-                self.error("No variable")
+            vs = self.binder_vars()
             return ('forall' if k == 'FORALL' else 'exists', vs,
                     self.formula())
         return self.iff()

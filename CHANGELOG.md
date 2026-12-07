@@ -5,6 +5,23 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.46.0] - 2026-12-08
+
+### Added
+- `formula_str(g, turnstile=True)` shows a subgoal as `∀vs. H1 ∧ H2 ⊢
+  C`, with `⊢` for its arrow (as in patterns); with no premise, as
+  `∀vs. C`.  `proofstate_str` and `print_proofstate` take
+  `turnstile=` for their subgoals (`prem`); `gl` stays as it is.
+- `parse_formula` reads `⊢` (or `|-`) once at the top, after `∀x y.`,
+  as `→`: `∀x. P(x) ⊢ Q(x)`, and `⊢ C` is `C`.  So the subgoals shown
+  with `⊢` can be read back.
+
+### Changed
+- `verify(verbose=True)` and the `ProofError` of `verify()` show the
+  subgoals with `⊢`: `prem 0: ∀k. t(k) = k**2 ⊢ t(k + 1) = (k +
+  1)**2`.
+
+
 ## [0.45.0] - 2026-12-08
 
 ### Added

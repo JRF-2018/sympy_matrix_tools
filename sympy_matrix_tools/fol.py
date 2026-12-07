@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
+__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
 
 import itertools
 import re
@@ -208,7 +208,7 @@ def _run_steps (tactic, z, path, verbose, last):
     if verbose:
         print(_step_name(path, tactic))
         if get_syms_prems_concl(y)[1]:
-            print(_indent(proofstate_str(y)))
+            print(_indent(proofstate_str(y, turnstile=True)))
         else:
             print("  no subgoals remain")
     return y, None
@@ -351,7 +351,7 @@ class Theorem:
         z0 = make_proofstate(self.statement)
         if verbose:
             print("%s: %s" % (self.name, formula_str(self.statement)))
-            print(_indent(proofstate_str(z0)))
+            print(_indent(proofstate_str(z0, turnstile=True)))
         last = [None]
         z, stuck = _run_steps(self.proof, z0, (), verbose, last)
         if z is None:
@@ -361,7 +361,8 @@ class Theorem:
             at = " at %s" % _step_name(path, t)
             # The proofstate before a step of by_steps (before the
             # whole proof, it is only the statement).
-            ps = "\nThe proofstate before it:\n%s" % proofstate_str(before) \
+            ps = "\nThe proofstate before it:\n%s" % proofstate_str(
+                before, turnstile=True) \
                 if path else ""
             raise ProofError(
                 "%s: the proof failed%s.%s%s" % (self.name, at, why, ps),
@@ -374,7 +375,7 @@ class Theorem:
                 "after %s:\n%s"
                 % (self.name, n, "s" if n > 1 else "",
                    "" if n > 1 else "s", _step_name(path, t),
-                   proofstate_str(z)),
+                   proofstate_str(z, turnstile=True)),
                 self.name, ".".join(str(i) for i in path),
                 getattr(t, 'desc', '?'), z)
         z = melt_theorem(z)

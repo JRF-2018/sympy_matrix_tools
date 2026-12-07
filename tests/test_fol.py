@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.45.0' # Time-stamp: <2026-12-07T21:33:51Z>
+__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -1178,3 +1178,33 @@ def test_index_specs ():
     assert get_prems_index(gs, ("name", "b")) == 0
     assert get_prems_index(gs, [("name", "a"), "H(_)"]) == 1
     assert get_prems_index(gs, ("concl", "H(_)")) == 1
+
+
+def test_turnstile_display ():
+    # ⊢ shows the arrow of a subgoal (formula_str(turnstile=True), the
+    # errors and verify(verbose=True)), and parse_formula reads it as
+    # → (once, at the top).
+    from sympy_matrix_tools import parse_formula, formula_str, \
+        make_proofstate, proofstate_str
+    from sympy_matrix_tools.logic_parser import FormulaSyntaxError
+    f = parse_formula("∀a. (P(a) → Q(a)) ∧ S(a) ⊢ R(a) ∨ T(a)")
+    assert f == parse_formula("∀a. (P(a) → Q(a)) ∧ S(a) → R(a) ∨ T(a)")
+    assert formula_str(f, turnstile=True) \
+        == "∀a. S(a) ∧ (P(a) → Q(a)) ⊢ R(a) ∨ T(a)"
+    assert parse_formula(formula_str(f, turnstile=True)) == f
+    assert parse_formula("⊢ P(a)") == parse_formula("P(a)")
+    assert parse_formula("P(a) |- Q(a)") == parse_formula("P(a) → Q(a)")
+    assert formula_str(parse_formula("∀a. P(a)"), turnstile=True) \
+        == "∀a. P(a)"
+    for t in ["P(a) ⊢ Q(a) ⊢ R(a)", "(P(a) ⊢ Q(a))", "P(a) ∧ (⊢ Q(a))"]:
+        with pytest.raises(FormulaSyntaxError):
+            parse_formula(t)
+    z = make_proofstate(f)
+    s = proofstate_str(z, turnstile=True)
+    assert "prem 0: ∀a. S(a) ∧ (P(a) → Q(a)) ⊢ R(a) ∨ T(a)" in s
+    assert "gl*: ∀a1. (S(a1) ∧ (P(a1) → Q(a1))) → (R(a1) ∨ T(a1))" in s
+    th = Theorem("ts_th", "∀a. P(a) ∧ (P(a) → Q(a)) → Q(a) ∨ R(a)",
+                 by_steps(by_rule(disjI1)))
+    with pytest.raises(ValueError) as e:
+        th.verify()
+    assert "prem 0: ∀a. P(a) ∧ (P(a) → Q(a)) ⊢ Q(a)" in str(e.value)

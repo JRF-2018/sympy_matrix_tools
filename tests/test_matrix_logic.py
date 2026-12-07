@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
+__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -482,7 +482,7 @@ def test_where_a_proof_stops (capsys):
         th.verify()
     assert e.value.step == "2.2" and e.value.tactic == "rewrite(t_0)"
     assert "failed at step 2.2, rewrite(t_0)." in str(e.value)
-    assert "prem 0: ∀k. t(k) = k**2 → t(k + 1) = (k + 1)**2" in str(e.value)
+    assert "prem 0: ∀k. t(k) = k**2 ⊢ t(k + 1) = (k + 1)**2" in str(e.value)
     th = Theorem("ex1c", "∀k. t(k) = k*(k + 1)/2",
                  by_steps(*steps, by_cas("expand")), symbols=T)
     capsys.readouterr()
