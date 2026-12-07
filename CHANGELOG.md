@@ -5,6 +5,19 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.47.0] - 2026-12-08
+
+### Changed
+- `print_proofstate(z, pretty=True)` and `proofstate_str` show the
+  subgoals (`prem`) with `⊢` by default (`turnstile=False` for `→`);
+  the line `gl`, the statement, keeps `→`.  The messages that show a
+  subgoal (a rewrite that made it False, a rewrite that applies
+  elsewhere, `Proof.show` that did not chain) use `⊢` too.
+- The statement of a `Theorem` or a `Proof` given as a string may not
+  have `⊢` (or `|-`): it is a proposition, written with `→`.
+  `Proof.have` takes `⊢`, so that a subgoal shown can be copied.
+
+
 ## [0.46.0] - 2026-12-08
 
 ### Added

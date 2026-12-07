@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
+__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
 
 import itertools
 import re
@@ -159,6 +159,21 @@ def _display_statement (statement, normal):
     if others & set(d.values()):
         return normal
     return normal.xreplace({v: renamed_symbol(v, n) for v, n in d.items()})
+
+
+def _no_turnstile (text):
+    # A statement (of a Theorem or a Proof) is a proposition, written
+    # with →; ⊢ (|-) is the arrow of a subgoal, for have and patterns.
+    from .logic_parser import _TURNSTILE
+    if _TURNSTILE.search(text):
+        raise ValueError(
+            "%r: a statement is written with →; ⊢ (|-) is the arrow of "
+            "a subgoal (for Proof.have and patterns)." % text)
+
+
+def _goal_str (g):
+    # A subgoal, with ⊢ for its arrow.
+    return formula_str(g, turnstile=True)
 
 
 class ProofError (ValueError):
@@ -292,6 +307,7 @@ class Theorem:
         if isinstance(statement, str):
             # e.g. "∀x. P(x) → (∃y. P(y))"; see parse_formula.
             from .logic_parser import parse_formula
+            _no_turnstile(statement)
             self.source = " ".join(statement.split())
             statement = parse_formula(statement, symbols=symbols)
         self.name = name
@@ -826,7 +842,7 @@ def _tactic (f, desc, uses, index=None):
             prems = get_syms_prems_concl(z)[1]
             i = None if index is None else get_prems_index(prems, index)
             if i is not None:
-                which = "the subgoal %d (%s)" % (i, formula_str(prems[i]))
+                which = "the subgoal %d (%s)" % (i, _goal_str(prems[i]))
             else:
                 which = "a subgoal"
             _failure[0] = "%s made %s False." % (desc, which)
@@ -1269,15 +1285,15 @@ def _rewrite_hint (z, i, attempt, name, st, asm):
                             "conclusion of the subgoal %d (%s), but to "
                             "its premise %s; rewrite it with asm=%d (or "
                             "a pattern of it)." % (
-                                name, i, formula_str(sub),
+                                name, i, _goal_str(sub),
                                 formula_str(p), k))
             for j in range(len(prems)):
                 if j != i and attempt(z, j, None) is not None:
                     return ("rewrite(%s) does not apply to the subgoal "
                             "%d (%s), but to the subgoal %d (%s); choose "
                             "it with index= (or by_each)."
-                            % (name, i, formula_str(sub), j,
-                               formula_str(prems[j])))
+                            % (name, i, _goal_str(sub), j,
+                               _goal_str(prems[j])))
         vs = get_syms_prems_concl(st)[0]
         assumed = [v for v in vs if isinstance(v, Symbol)
                    and not isinstance(v, Wild)
@@ -1812,6 +1828,7 @@ class Proof:
         self.symbols = dict(symbols or {})
         self.source = None
         if isinstance(statement, str):
+            _no_turnstile(statement)
             self.source = " ".join(statement.split())
             statement = parse_formula(statement, symbols=self.symbols)
         self.name = name
@@ -1924,7 +1941,7 @@ class Proof:
         except ValueError:
             chain_why = "the lemmas did not chain%s" % at
             if stuck:
-                chain_why += "; nothing proves %s" % formula_str(stuck[0])
+                chain_why += "; nothing proves %s" % _goal_str(stuck[0])
         def proof (z):
             r = None
             why = chain_why

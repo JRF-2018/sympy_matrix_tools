@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
+__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
 
 import re
 import functools
@@ -2044,13 +2044,13 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
     >>> z = make_proofstate(ForAll(Lambda(x, Implies(Eq(f(x), x**2),
     ...                                              PredApply(P, f(x) + 1)))))
     >>> print_proofstate(rewrite_goal_by_assumption(z), pretty=True)
-    prem 0: ∀x. f(x) = x**2 → P(x**2 + 1)
+    prem 0: ∀x. f(x) = x**2 ⊢ P(x**2 + 1)
     gl*: ∀x1. f(x1) = x1**2 → P(f(x1) + 1)
     >>> y, a = Symbol("y"), Symbol("a")
     >>> z = make_proofstate(ForAll(Lambda(a, Implies(
     ...     ForAll(Lambda(y, Eq(f(y), 2 * y))), PredApply(P, f(a + 1))))))
     >>> print_proofstate(rewrite_goal_by_assumption(z), pretty=True)
-    prem 0: ∀a. (∀y. f(y) = 2*y) → P(2*a + 2)
+    prem 0: ∀a. (∀y. f(y) = 2*y) ⊢ P(2*a + 2)
     gl*: ∀a1. (∀y1. f(y1) = 2*y1) → P(f(a1 + 1))
     """
     gvs, prems, il = get_syms_prems_concl(proofstate)
@@ -2542,11 +2542,11 @@ def _sequent_str (z):
                        formula_str(concl))
 
 
-def proofstate_str (z, pretty=True, turnstile=False):
+def proofstate_str (z, pretty=True, turnstile=True):
     """A proofstate as text, the lines that print_proofstate prints
-    (by formula_str if pretty; with turnstile=True, each subgoal, a
-    prem, as ∀vs. P1 ∧ ... ∧ Pn ⊢ C, while gl, the statement, is as
-    it is)."""
+    (by formula_str if pretty: each subgoal, a prem, as ∀vs. P1 ∧ ...
+    ∧ Pn ⊢ C, with ⊢ for its arrow, unless turnstile=False; gl, the
+    statement, with →)."""
     show = formula_str if pretty else (lambda x: x)
     sub = (lambda x: formula_str(x, turnstile=turnstile)) if pretty \
         else show
@@ -2563,7 +2563,8 @@ def proofstate_str (z, pretty=True, turnstile=False):
     return "\n".join(lines)
 
 
-def print_proofstate (z, pretty=False, turnstile=False):
+def print_proofstate (z, pretty=False, turnstile=True):
     """Print a proofstate.  If pretty is True, formulas are shown by
-    formula_str (with turnstile=True, the subgoals with ⊢)."""
+    formula_str, the subgoals with ⊢ for their arrow (unless
+    turnstile=False)."""
     print(proofstate_str(z, pretty=pretty, turnstile=turnstile))

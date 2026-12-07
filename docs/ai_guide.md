@@ -321,9 +321,11 @@ gl*: ∀k. s(k) = k**2 + 1
 `tactic` and `proofstate`.  A proof that ends with subgoals left says
 which remain, after which step.  To find a proof by hand, write the
 steps that you have and call `verify(verbose=True)`: it prints the
-proofstate after each step.  There and in the errors, a subgoal with
-premises is shown as `∀k. H ⊢ C` (`⊢` is the arrow of the subgoal, as
-in patterns; `parse_formula` reads it as `→`).
+proofstate after each step.  A subgoal with premises is shown as
+`∀k. H ⊢ C` (`⊢` is the arrow of the subgoal, as in patterns;
+`parse_formula` reads it as `→`, so it can be copied into
+`Proof.have`).  Write the statement of a `Theorem` or a `Proof` with
+`→`; `⊢` there is an error.
 
 **Indices with offsets.**  A recurrence such as `F_step: ∀k. F(k + 2)
 = F(k + 1) + F(k)` rewrites `F(k + 3)` (with `k + 1` for `k`) and
@@ -351,8 +353,8 @@ their conjunction (the subgoals may also be chosen by patterns,
 >>> print_proofstate(z, pretty=True)
 prem 0: f(0) = F(0)
 prem 1: g(0) = F(1)
-prem 2: ∀k. (f(k) = F(k) ∧ g(k) = F(k + 1)) → f(k + 1) = F(k + 1)
-prem 3: ∀k1. (f(k1) = F(k1) ∧ g(k1) = F(k1 + 1)) → g(k1 + 1) = F(k1 + 2)
+prem 2: ∀k. f(k) = F(k) ∧ g(k) = F(k + 1) ⊢ f(k + 1) = F(k + 1)
+prem 3: ∀k1. f(k1) = F(k1) ∧ g(k1) = F(k1 + 1) ⊢ g(k1 + 1) = F(k1 + 2)
 gl*: ∀k2. f(k2) = F(k2) ∧ g(k2) = F(k2 + 1)
 >>> for t in [by_rewrite(ax["f_0"]), by_rewrite(ax["F_0"]),
 ...           by_rewrite(ax["g_0"]), by_rewrite(ax["F_1"]),   # base cases

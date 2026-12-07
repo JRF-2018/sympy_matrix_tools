@@ -68,9 +68,10 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
     The precedence is `↔` < `→` (right associative) < `∨` < `∧` < `¬`.
   * `⊢` (or `|-`), the arrow of a subgoal, may be written once at the
     top (after `∀x y.`): `∀x. P(x) ∧ Q(x) ⊢ R(x)` is `∀x. P(x) ∧
-    Q(x) → R(x)`, and `⊢ C` is `C`.  The errors and
-    `verify(verbose=True)` show subgoals so (see below), and patterns
-    use it (see "Choosing subgoals").
+    Q(x) → R(x)`, and `⊢ C` is `C`.  The proofstates show subgoals so
+    (see below), patterns use it (see "Choosing subgoals"), and
+    `Proof.have` takes it; the statement of a `Theorem` or a `Proof`,
+    a proposition, is written with `→` (`⊢` there is an error).
   * `P(t, ...)` is `PredApply(P, t, ...)`; the arguments are SymPy
     expressions such as `f(x)` or `x + 1`.  A bare name `A` is a
     proposition `Symbol("A", boolean=True)`.
@@ -164,10 +165,11 @@ have, and look at what remains.  There, each subgoal (`prem`) is shown
 with `⊢` for its arrow, `∀k. t(k) = k**2 ⊢ t(k + 1) = (k + 1)**2`, so
 that the premises and the conclusion are seen at once, even when a
 premise is itself an implication, and the text can be used as a
-pattern (`index="⊢ t(_ + 1) = _"`) or read back by `parse_formula`.
-`formula_str(g, turnstile=True)` and `print_proofstate(z,
-pretty=True, turnstile=True)` show them so too; by default they use
-`→`.
+pattern (`index="⊢ t(_ + 1) = _"`) or read back by `parse_formula`
+(e.g. in `Proof.have`).  `print_proofstate(z, pretty=True)` and
+`proofstate_str` show the subgoals so too (`turnstile=False` for `→`),
+and `formula_str(g, turnstile=True)` one subgoal; the line `gl`, the
+statement, is shown with `→`.
 
 An axiom that SymPy computes to `False` (e.g. `P(0) = 5` for a 2×2
 `P(0)`, or a matrix of another shape) is an error, since everything
@@ -233,13 +235,13 @@ on the bound variables in its arguments.
 ...     print("---")
 ...     print_proofstate(z, pretty=True)
 ---
-prem 0: ∀y. (∃x. ∀y2. P(x, y2)) → (∃x1. P(x1, y))
+prem 0: ∀y. (∃x. ∀y2. P(x, y2)) ⊢ ∃x1. P(x1, y)
 gl*: ∀y1. (∃x2. ∀y3. P(x2, y3)) → (∃x3. P(x3, y1))
 ---
-prem 0: ∀x y. (∀y2. P(x, y2)) → (∃x1. P(x1, y))
+prem 0: ∀x y. (∀y2. P(x, y2)) ⊢ ∃x1. P(x1, y)
 gl*: ∀y1. (∃x2. ∀y3. P(x2, y3)) → (∃x3. P(x3, y1))
 ---
-prem 0: ∀x1 y. (∀y2. P(x1, y2)) → P(?x(x1, y), y)
+prem 0: ∀x1 y. (∀y2. P(x1, y2)) ⊢ P(?x(x1, y), y)
 gl*: ∀y1. (∃x2. ∀y3. P(x2, y3)) → (∃x3. P(x3, y1))
 ---
 gl*: ∀y. (∃x. ∀y1. P(x, y1)) → (∃x1. P(x1, y))
@@ -602,11 +604,11 @@ next section derives it in a ledger instead.
 ...                                   symbols=S))
 >>> z = by_rule(psd_def)(z)
 >>> print_proofstate(z, pretty=True)
-prem 0: ∀M N x. (psd(M) ∧ psd(N)) → nonneg(x.T*(M + N)*x)
+prem 0: ∀M N x. psd(M) ∧ psd(N) ⊢ nonneg(x.T*(M + N)*x)
 gl*: ∀M1 N1. (psd(M1) ∧ psd(N1)) → psd(M1 + N1)
 >>> z = by_rewrite(quad_add_ax)(z)
 >>> print_proofstate(z, pretty=True)
-prem 0: ∀M N x. (psd(M) ∧ psd(N)) → nonneg(x.T*M*x + x.T*N*x)
+prem 0: ∀M N x. psd(M) ∧ psd(N) ⊢ nonneg(x.T*M*x + x.T*N*x)
 gl*: ∀M1 N1. (psd(M1) ∧ psd(N1)) → psd(M1 + N1)
 >>> z = by_auto(nonneg_add, psd_unfold)(z)
 >>> print_proofstate(z, pretty=True)
@@ -1188,8 +1190,8 @@ gl*: ∀k1. F(k1 + 3) = F(k1 + 1) + F(k1 + 2)
 >>> z = make_proofstate(parse_formula("∀x. G(m(e, x)) ∧ G(x) → G(inv(x))",
 ...                                   symbols=SG))
 >>> print_proofstate(by_rewrite(id_l, asm="G(m(_, _))")(z), pretty=True)
-prem 0: ∀x. G(x) → G(inv(x))
-prem 1: ∀x1. (G(x1) ∧ G(m(e, x1))) → G(x1)
+prem 0: ∀x. G(x) ⊢ G(inv(x))
+prem 1: ∀x1. G(x1) ∧ G(m(e, x1)) ⊢ G(x1)
 gl*: ∀x2. (G(x2) ∧ G(m(e, x2))) → G(inv(x2))
 
 ```

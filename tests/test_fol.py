@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
+__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -1208,3 +1208,24 @@ def test_turnstile_display ():
     with pytest.raises(ValueError) as e:
         th.verify()
     assert "prem 0: ∀a. P(a) ∧ (P(a) → Q(a)) ⊢ Q(a)" in str(e.value)
+
+
+def test_turnstile_default ():
+    # The subgoals are shown with ⊢ by default (prem), the statement
+    # with → (gl); a statement of a Theorem or a Proof may not have ⊢,
+    # while Proof.have may.
+    from sympy_matrix_tools import parse_formula, make_proofstate, \
+        proofstate_str
+    z = make_proofstate(parse_formula("∀a. P(a) → Q(a)"))
+    assert proofstate_str(z) == "prem 0: ∀a. P(a) ⊢ Q(a)\n" \
+        "gl*: ∀a1. P(a1) → Q(a1)"
+    assert proofstate_str(z, turnstile=False).startswith(
+        "prem 0: ∀a. P(a) → Q(a)\n")
+    for t in ["P(a) ⊢ P(a)", "∀a. P(a) |- P(a)"]:
+        with pytest.raises(ValueError):
+            Theorem("ts_bad", t, by_auto())
+        with pytest.raises(ValueError):
+            Proof("ts_bad", t)
+    pf = Proof("ts_pf", "∀a. P(a) ∧ (P(a) → Q(a)) → Q(a)")
+    pf.have("h", "(P(a) → Q(a)) ⊢ (P(a) → Q(a))", by_auto())
+    assert pf.show(by_auto()).verify()
