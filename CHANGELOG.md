@@ -5,6 +5,26 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.39.0] - 2026-12-07
+
+### Added
+- `Theorem.cut(axiom, proved)` (or `cut({axiom: proved, ...})`): the
+  theorem with an axiom replaced by a proved theorem that gives its
+  statement (the cut rule; `discharge` with no symbols over and modus
+  ponens).  `explain()` shows `proof: cut(th, axiom := proved)` and
+  lists the axioms of `proved` instead of the axiom.  docs/fol.md puts
+  it beside satisfying the axioms by a model ("Replacing an axiom by a
+  theorem").
+- `Theorem.is_verified()`: an instance (of `instance`, `discharge` or
+  `cut`) counts as verified when the theorems it is made from are.
+
+### Fixed
+- `discharge(axioms, over=[])` gave an empty quantifier `∀. A → T`;
+  it is `A → T` now.
+- `explain()` of an instance of a verified theorem (e.g. made by
+  `discharge`) said `verified: no`.
+
+
 ## [0.38.0] - 2026-12-07
 
 ### Fixed

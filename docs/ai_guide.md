@@ -480,6 +480,11 @@ Limits to tell the user about:
     model by `holds` (docs/fol.md, "Theories and their models"), or
     make `th.discharge(axioms, over=["m", ...])` and instantiate it
     with `Lambda`s.
+  * When an axiom that a theorem rests on is proved later (e.g. an
+    axiom `ext` stated to get on, then proved as `ext_e`), do not
+    prove the theorem again: `th.cut(ext, ext_e)` replaces the axiom
+    by the theorem, and its `explain()` lists the axioms of `ext_e`
+    instead of `ext` (docs/fol.md, "Replacing an axiom by a theorem").
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.34.0' # Time-stamp: <2026-12-06T13:47:29Z>
+__version__ = '0.39.0' # Time-stamp: <2026-12-07T04:19:02Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -393,6 +393,39 @@ def test_discharge ():
         t2.discharge([], over=[c])
     with pytest.raises(ValueError, match="not in"):
         t.discharge([], over=["m"])
+
+
+def test_cut ():
+    # th.cut(axiom, proved): the axiom replaced by a proved theorem
+    # (discharge with no symbols over, and modus ponens).
+    base = Theorem("base", "P(a)", axiom=True)
+    step = Theorem("step", "Q(a) → P(a)", by_auto(base))
+    pa = Theorem("pa", "R(a) ∧ (R(a) → P(a))", axiom=True)
+    pa_thm = Theorem("pa_thm", "P(a)", by_auto(pa))
+    d = step.discharge([base], over=[])
+    assert str(d) == "instance step.discharged: P(a) → (Q(a) → P(a))"
+    q = step.cut(base, pa_thm)
+    assert q.verify()
+    assert [u.name for u in q.dependencies() if u.kind == "axiom"] \
+        == ["pa"]
+    assert "cut(step, base := pa_thm)" in q.explain()
+    # An instance of a verified theorem is verified (explain says so).
+    assert "verified: yes" in d.explain()
+    # A more general theorem, and several axioms at once.
+    gen = Theorem("gen", "∀x. P(x)", axiom=True)
+    assert step.cut({base: gen}, name="by_gen").verify()
+    c = Theorem("c", "Q(a) ∧ S(a)", axiom=True)
+    both = Theorem("both", "P(a) ∧ Q(a)", by_auto(base, c))
+    qc = Theorem("qc", "Q(a)", by_auto(Theorem("t", "Q(a)", axiom=True)))
+    r = both.cut({base: pa_thm, c: qc})
+    with pytest.raises(ProofError):
+        r.verify()          # qc gives Q(a) but not S(a)
+    # A theorem that does not give the axiom fails when verified.
+    bad = Theorem("bad", "R(a)", axiom=True)
+    with pytest.raises(ProofError):
+        step.cut(base, bad).verify()
+    with pytest.raises(ValueError):
+        step.cut(base)
 
 
 def test_models_with_functions ():

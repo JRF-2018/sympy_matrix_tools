@@ -888,7 +888,7 @@ instance inv_uniq.discharged: ∀m e inv. ((∀a. m(a, e) = a) ∧ (∀a. m(e, a
   (∀a5 b1 c. m(m(a5, b1), c) = m(a5, m(b1, c)))) → b = inv(a)
   axioms: same
   theorems: inv_uniq
-  verified: no
+  verified: yes
 >>> x, y = symbols("x y")
 >>> gen.instance(m=Lambda((x, y), x + y), e=0, inv=Lambda(x, -x))
 instance inv_uniq.discharged[m := Lambda((x, y), x + y), e := 0, inv := Lambda(x, -x)]: ∀a b. a + b = 0 → b = -a
@@ -1182,6 +1182,40 @@ matrices).  Then `by_steps(by_rule(instance), by_enum(), by_auto())`
 proves the theorem about `D4` in about two seconds (tests/test_fol.py,
 `test_relativized_models`).  `discharge` raises `ValueError` if SymPy
 would compute an axiom or the theorem away after the conversion.
+
+**Replacing an axiom by a theorem (cut).**  An axiom that a theorem
+rests on can be moved into its assumptions and satisfied later, in
+two ways:
+
+  * by a model: `discharge(axioms, over)`, then `instance` with the
+    values, then a proof that the values satisfy the axioms (e.g.
+    `by_enum()` on a finite domain), as above;
+  * by a theorem: `th.cut(axiom, proved)` replaces the axiom by a
+    theorem `proved` that gives its statement (the cut rule).  It is
+    `th.discharge([axiom], over=[])`, which is `axiom → th` (with no
+    `∀` when `over` is empty), and modus ponens; `proved` may also be
+    more general than the axiom (it must give it by `by_auto`, checked
+    when the result is verified).  `th.cut({a1: p1, a2: p2})` replaces
+    several axioms at once.
+
+So a theorem proved from an axiom (e.g. `ext` stated as an axiom) need
+not be proved again when the axiom is proved later: `explain()` of the
+cut theorem lists the axioms of the proof instead of the axiom.
+
+```python
+>>> same_thm = Theorem("same_thm", "∀x y z. x = y ∧ x = z → y = z",
+...                    by_steps(by_rewrite_asm(0, reverse=True), by_auto()))
+>>> inv_uniq_c = inv_uniq.cut(same, same_thm)
+>>> inv_uniq_c.verify()
+True
+>>> print(inv_uniq_c.explain())
+theorem inv_uniq.cut: ∀a b. m(a, b) = e → b = inv(a)
+  proof: cut(inv_uniq, same := same_thm)
+  axioms: assoc, inv_l, id_l, id_r
+  theorems: inv_uniq, same_thm
+  verified: yes
+
+```
 
 
 ## Remarks

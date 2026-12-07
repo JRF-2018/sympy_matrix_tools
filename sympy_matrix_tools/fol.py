@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
+__version__ = '0.39.0' # Time-stamp: <2026-12-07T04:19:02Z>
 
 import itertools
 import re
@@ -383,6 +383,15 @@ class Theorem:
         self.verified = True
         return True
 
+    def is_verified (self):
+        """Whether the theorem is verified, without running a proof.
+        An instance (also of discharge or cut) is verified when the
+        theorems it is made from are."""
+        if not self.verified and self.kind == "instance" and self.uses \
+           and all(u.is_verified() for u in self.uses):
+            self.verified = True
+        return self.verified
+
     def variables (self):
         """The outer bound variables of the statement."""
         return get_forall_symbols(self.display)[0]
@@ -631,10 +640,71 @@ class Theorem:
         hyps = [conv(a.given) for a in axioms]
         body = Implies(And(*hyps), conv(self.given)) if hyps \
             else conv(self.given)
+        # With no symbols over, the theorem is the implication itself
+        # (not an empty ∀).
         th = Theorem(name or "%s.discharged" % self.name,
-                     ForAll(Lambda(tuple(vs), body)), kind="instance",
-                     uses=[self])
+                     ForAll(Lambda(tuple(vs), body)) if vs else body,
+                     kind="instance", uses=[self])
         th.discharged = axioms
+        return th
+
+    def cut (self, axiom, proved=None, name=None):
+        """The theorem self with the axiom replaced by the theorem
+        proved (the cut rule): th.cut(ext, ext_e), or several at once
+        th.cut({ext: ext_e, ...}).  The statement is that of self, and
+        it rests on proved instead of the axiom.
+
+        It is made of self.discharge(axioms, over=[]), which is
+        (A1 & ... & An) -> self, and modus ponens.  Each proved must
+        give the statement of its axiom: the same statement, or one
+        from which by_auto derives it (e.g. a more general one); this
+        is checked when the result is verified.  Use discharge with
+        over, and instance, to satisfy the axioms by values instead
+        (a model).
+
+        >>> base = Theorem("base", "P(a)", axiom=True)
+        >>> step = Theorem("step", "Q(a) → P(a)", by_auto(base))
+        >>> pa = Theorem("pa", "R(a) ∧ (R(a) → P(a))", axiom=True)
+        >>> pa_thm = Theorem("pa_thm", "P(a)", by_auto(pa))
+        >>> q = step.cut(base, pa_thm)
+        >>> q.verify()
+        True
+        >>> [u.name for u in q.dependencies() if u.kind == "axiom"]
+        ['pa']
+        """
+        if isinstance(axiom, dict):
+            if proved is not None:
+                raise ValueError("cut: give a dict or an axiom and the "
+                                 "theorem proved, not both.")
+            pairs = list(axiom.items())
+        else:
+            if proved is None:
+                raise ValueError("cut: the theorem proved that replaces "
+                                 "%s is missing." % axiom.name)
+            pairs = [(axiom, proved)]
+        if not pairs:
+            raise ValueError("cut: no axiom is given.")
+        name = name or "%s.cut" % self.name
+        for a, p in pairs:
+            if a is p:
+                raise ValueError("cut: %s replaces itself." % a.name)
+        d = self.discharge([a for a, p in pairs], over=[],
+                           name="%s.discharged" % name)
+        # A proved theorem whose statement is not that of its axiom is
+        # bridged by a lemma (proved by by_auto from it).
+        bridges = []
+        for a, p in pairs:
+            if p.statement == a.statement:
+                bridges.append(p)
+            else:
+                b = Theorem("%s.%s" % (name, a.name), a.given, by_auto(p))
+                b.lemma_of = name
+                bridges.append(b)
+        th = Theorem(name, self.given,
+                     by_steps(by_rule(d), by_each(by_auto(*bridges))))
+        th.source = self.source
+        th.display = self.display
+        th.cut_of = (self, [(a.name, p.name) for a, p in pairs])
         return th
 
     def dependencies (self):
@@ -671,6 +741,10 @@ class Theorem:
             lines.append("  normal form: %s" % normal)
         if self.kind == "theorem":
             how = getattr(self.proof, 'desc', None)
+            cut = getattr(self, 'cut_of', None)
+            if cut:
+                how = "cut(%s, %s)" % (cut[0].name, ", ".join(
+                    "%s := %s" % ap for ap in cut[1]))
             if how:
                 lines.append("  proof: %s" % how)
         if self.kind == "ledger":
@@ -687,7 +761,8 @@ class Theorem:
              and getattr(u, 'lemma_of', None) is None]
         if l:
             lines.append("  theorems: %s" % ", ".join(u.name for u in l))
-        lines.append("  verified: %s" % ("yes" if self.verified else "no"))
+        lines.append("  verified: %s" % ("yes" if self.is_verified()
+                                         else "no"))
         return "\n".join(lines)
 
     def __repr__ (self):
