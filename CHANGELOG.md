@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.42.0] - 2026-12-08
+
+### Changed
+- A pattern with no `→` (in `index`, `asm=`, `by_each`, ...) is about
+  the whole subgoal: it matches if it matches the conclusion or one
+  of the premises (`"…(A)"` finds `A` in a premise `A → B`, and in
+  `C → (A → B)`, whose `A` becomes a premise).  Before, it was about
+  the conclusion alone; write `→` in front for that: `"→ _ = _"`,
+  `"→ …(_ = _)"`, `"∀x y. → y = inv(x)"`.
+
+### Added
+- `→ C` (and `∀x y. → C`) in patterns: about the conclusion alone.
+- `…(=)`: `=` is the head of an equation, a place of its own beside
+  its sides (as the predicate `Q` of `Q(a)` is), so `…(=)` is an
+  equation somewhere and `…(=, a)` matches `a = e`.  Before, `…(=)`
+  raised `SyntaxError`.
+
+
 ## [0.41.0] - 2026-12-08
 
 ### Added

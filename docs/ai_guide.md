@@ -530,14 +530,16 @@ Limits to tell the user about:
   * A conditional rewrite (`∀a. G(a) → l = r`) puts its conditions
     before the rewritten subgoal; prove them with `side=` (e.g.
     `by_rewrite(assoc, side=by_auto(clos))`) or choose the rewritten
-    subgoal by a pattern, `index="m(m(_, _), _) = _"` (or `index=-1`).
+    subgoal by a pattern, `index="→ m(m(_, _), _) = _"` (or `index=-1`).
     The subgoals are in SymPy's order, so prefer patterns,
-    `by_each(tactic, "G(_)")` and `by_focus(tactic, "...")` to
-    numbers; `["G(_)", -1]` is the last subgoal that matches.  The proofstate renames bound variables (`b` becomes
+    `by_each(tactic, "→ G(_)")` and `by_focus(tactic, "...")` to
+    numbers; `["→ G(_)", -1]` is the last subgoal that matches.  A
+    pattern `→ C` is about the conclusion alone; with no `→` it is
+    about the conclusion or a premise (since 0.42.0).  The proofstate renames bound variables (`b` becomes
     `b3`); in a pattern, `b` is any of `b`, `b1`, `b3`, ... (each
     occurrence anew), `b3` is itself, and `?x` is the same term at
-    each occurrence.  `"_ = _"` is a conclusion that *is* an
-    equation; `"…(_ = _)"` one that *contains* one, and `…()`
+    each occurrence.  `"→ _ = _"` is a conclusion that *is* an
+    equation; `"→ …(_ = _)"` (or `"→ …(=)"`) one that *contains* one, and `…()`
     nests: `…(G(…(inv(_))))`.  `"…(a, b)"` contains both (at
     distinct places); narrow an `at=` by the shape around it
     (`"k(…(a, b))"`), as `…()` matches the whole term too.

@@ -444,10 +444,12 @@ proof but the sign that the subgoal is false.
 
   * The subgoal is chosen by `index`: a number (from 0; a negative
     one counts from the end, as in Python), a pattern of the subgoal
-    in the logical notation, e.g. `index="G(_) → _ = inv(_)"`, or a
+    in the logical notation, e.g. `index="G(_) → _ = inv(_)"` (`"→ _ =
+    inv(_)"` for its conclusion alone; with no `→` a pattern is about
+    the conclusion or a premise), or a
     condition on its form, such as `("concl", Equality)` for the
     subgoal whose conclusion contains an equation; a list
-    `["G(_)", -1]` is the last subgoal that matches (see "Choosing
+    `["→ G(_)", -1]` is the last subgoal that matches (see "Choosing
     subgoals" below).  The order of the subgoals is that of SymPy's
     normal form, so a pattern is often steadier than a number.
   * `by_rule(th, index=0)` resolves the subgoal of the index with `th`
@@ -986,13 +988,17 @@ pattern, a string in the notation of `parse_formula`, where
     anew (like a `_` for those symbols); `b3` is `b3` itself;
   * `P1 ∧ P2 → C` matches a subgoal `∀vs. H1 ∧ ... ∧ Hn → D` if `C`
     matches `D` and `P1`, `P2` match distinct premises among the `H`s
-    in any order (the others are ignored); `C` alone is about the
-    conclusion; `∀x y. ...` names the bound variables `vs` in order;
+    in any order (the others are ignored); `→ C` (an `→` with no
+    premise) is about the conclusion alone, and `C` alone matches the
+    conclusion or one of the premises; `∀x y. ...` names the bound
+    variables `vs` in order (`∀x y. → C` is about the conclusion);
   * `…(p)` (or `...(p)`) is a formula or a term that contains an
     instance of `p` somewhere, like `context` of Coq's Ltac; it may
     be nested and put anywhere, e.g. `…(G(…(inv(_))))` or `m(…(inv(_)),
     _) = _`; `…(p, q, ...)` contains instances of all of them at
-    distinct places.
+    distinct places; `=` in it is the head of an equation, so `…(=)`
+    is an equation somewhere and `…(=, a)` matches `a = e` (as
+    `…(Q, a)` matches `Q(a)`).
 
 A number with a pattern in a list, `["G(_)", 1]`, is the n-th of the
 subgoals that match (from 0, negative from the end); `by_each` and
@@ -1002,13 +1008,13 @@ subgoals that match (from 0, negative from the end); `by_each` and
 >>> side = by_auto(clos, e_in, inv_in)
 >>> p2 = Theorem("p_lem2", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
-...              by_rewrite(inv_l, "_ = b"),
-...              by_rewrite(id_l, "m(e, b) = b"),
-...              by_each(side, "G(_)")), symbols=SG)
+...              by_rewrite(inv_l, "→ _ = b"),
+...              by_rewrite(id_l, "→ m(e, b) = b"),
+...              by_each(side, "→ G(_)")), symbols=SG)
 >>> p2.verify()
 True
 >>> print(p2.explain().splitlines()[1])
-  proof: rewrite_rev(assoc); rewrite(inv_l, index='_ = b'); rewrite(id_l, index='m(e, b) = b'); each(auto(clos, e_in, inv_in), 'G(_)')
+  proof: rewrite_rev(assoc); rewrite(inv_l, index='→ _ = b'); rewrite(id_l, index='→ m(e, b) = b'); each(auto(clos, e_in, inv_in), '→ G(_)')
 >>> p3 = Theorem("p_lem3", "∀a b. G(a) ∧ G(b) → m(inv(a), m(a, b)) = b",
 ...     by_steps(by_rewrite(assoc, reverse=True),
 ...              by_focus(by_steps(by_rewrite(inv_l), by_rewrite(id_l, index=-1)),
@@ -1020,24 +1026,32 @@ True
 ```
 
 After the first rewrite, the main subgoal is `∀a3 b3. ... →
-m(m(inv(a3), a3), b3) = b3`, and `"_ = b"` finds it.  As each `b` is
-anew, `"m(e, b) = b"` would also match `m(e, b1) = b2`; to say "the
+m(m(inv(a3), a3), b3) = b3`, and `"→ _ = b"` finds it (`→` for its
+conclusion; `"_ = b"` would also take a premise).  As each `b` is
+anew, `"→ m(e, b) = b"` would also match `m(e, b1) = b2`; to say "the
 same", use a metavariable: `"G(?x) → _ = ?x"` above is the subgoal
 whose conclusion has on the right a term that one of its premises
 says is in `G`.
 
-**Is or contains.**  The conclusion of a pattern is the whole
-conclusion: `"_ = _"` is a subgoal whose conclusion *is* an equation,
-and `"…(_ = _)"` one whose conclusion *contains* an equation, e.g.
-`a = e ∨ P(a)` (as the condition `("concl", Equality)` below does).
-The premises of a pattern are among the premises of the subgoal.
+**Where, and is or contains.**  A pattern with no `→` is about the
+whole subgoal: `"_ = _"` is a subgoal of which the conclusion or a
+premise *is* an equation, and `"…(_ = _)"` (or `"…(=)"`) one of which
+the conclusion or a premise *contains* an equation.  With `→` in
+front it is about the conclusion alone: `"→ _ = _"` is a subgoal whose
+conclusion is an equation, and `"→ …(_ = _)"` one whose conclusion
+contains one, e.g. `a = e ∨ P(a)` (as the condition `("concl",
+Equality)` below does).  The premises of a pattern `P → C` are among
+the premises of the subgoal.  (Before 0.42.0 a pattern with no `→`
+was about the conclusion alone; write `→` in front for that.)
 
 ```python
 >>> from sympy_matrix_tools.logic_parser import match_pattern
 >>> f = parse_formula("∀a. G(a) ∧ (∀c. G(c) → G(inv(c))) → a = e ∨ P(inv(a))",
 ...                   symbols=SG)
->>> [match_pattern(p, f) for p in ["_ = _", "…(_ = _)", "…(P(…(inv(_))))"]]
-[False, True, True]
+>>> [match_pattern(p, f) for p in ["_ = _", "…(_ = _)", "→ …(=)", "…(P(…(inv(_))))"]]
+[False, True, True, True]
+>>> [match_pattern(p, f) for p in ["G(_)", "→ G(_)", "…(inv(c))", "→ …(inv(c))"]]
+[True, False, True, False]
 >>> [match_pattern(p, f) for p in ["…(G(inv(c))) → _", "…(G(inv(?x))) ∧ G(?x) → _"]]
 [True, False]
 

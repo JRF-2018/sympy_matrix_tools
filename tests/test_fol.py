@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.41.0' # Time-stamp: <2026-12-07T16:48:46Z>
+__version__ = '0.42.0' # Time-stamp: <2026-12-07T17:49:34Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -687,7 +687,11 @@ def test_patterns ():
     f = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)",
                       symbols=S)
     assert match_pattern("_ = inv(_)", f)
-    assert not match_pattern("_ = e", f)
+    # No → is about the premises too; → C about the conclusion alone.
+    assert match_pattern("_ = e", f) and not match_pattern("→ _ = e", f)
+    assert match_pattern("→ _ = inv(_)", f)
+    assert match_pattern("∀x y. → y = inv(x)", f)
+    assert not match_pattern("∀x y. → y = x", f)
     assert match_pattern("G(?x) ∧ m(?x, _) = e → _ = inv(?x)", f)
     assert not match_pattern("G(?x) ∧ m(_, ?x) = e → _ = inv(?x)", f)
     # Distinct premises.
@@ -923,6 +927,25 @@ def test_pattern_in_the_arguments ():
     y = by_rewrite(eq, at="m(…(a))", occurrence="any")(z)
     assert formula_str(get_syms_prems_concl(y)[1][0]) \
         == "P(m(h(a), h(b)), k(g(a), g(c)))"
+
+
+def test_pattern_equation_head ():
+    # …(=): = is the head of an equation, a place of its own (as Q of
+    # Q(a)); a pattern with no → is about the premises too.
+    from sympy_matrix_tools import parse_formula
+    from sympy_matrix_tools.logic_parser import match_pattern
+    z = parse_formula("∀a. G(a) ∧ m(a, a) = e → P(a) ∨ a = e")
+    for t, want in [
+            ("…(=)", True), ("→ …(=)", True), ("…(=, a)", True),
+            ("…(=, =)", False), ("…(=) → _", True), ("_ = _", True),
+            ("→ _ = _", False), ("G(_)", True), ("→ G(_)", False),
+            ("∀x. → P(x) ∨ x = e", True), ("∀x. → x = e", False)]:
+        assert match_pattern(t, z) == want, t
+    z = parse_formula("∀a. G(a) → P(a)")
+    assert not match_pattern("…(=)", z)
+    z = parse_formula("a = b ∨ c = d")
+    assert match_pattern("…(=, =)", z) and match_pattern("…(=, d)", z)
+    assert not match_pattern("…(=, =, =)", z)
 
 
 def test_rewrite_at_places ():

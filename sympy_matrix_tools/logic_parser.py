@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.41.0' # Time-stamp: <2026-12-07T16:48:46Z>
+__version__ = '0.42.0' # Time-stamp: <2026-12-07T17:49:34Z>
 
 import re
 import itertools
@@ -355,6 +355,13 @@ class Somewhere (Function):
     (see match_pattern)."""
 
 
+class EqHead (Basic):
+    """= in …(=) of a pattern: the head of an equation, a place of its
+    own beside its sides (as the predicate Q of Q(a) is)."""
+    def __new__ (cls):
+        return Basic.__new__(cls)
+
+
 class SomewhereFormula (Boolean):
     """…(p) in a pattern where a formula is: a formula that contains
     an instance of p (a formula or a term; see match_pattern), and
@@ -463,6 +470,9 @@ class _Builder:
                 raise FormulaSyntaxError("…() is for patterns: %r" % text)
             text = _SOME.sub("__some(", text)
             local['__some'] = Somewhere
+            # = alone as an argument of …(): the head of an equation.
+            text = re.sub(r'(?<=[(,])\s*=\s*(?=[,)])', "__eqhead", text)
+            local['__eqhead'] = EqHead()
         if self.pattern:
             def name (m):
                 n = m.group(1)
@@ -553,6 +563,9 @@ class _Builder:
                 raise FormulaSyntaxError("…() is for patterns: %r" % node[1])
             ps = []
             for k, (raw, tree) in enumerate(zip(node[1], node[2])):
+                if raw.strip() == "=":
+                    ps.append(EqHead())
+                    continue
                 if tree is not None and tree[0] == 'prop' and tree[2]:
                     # A bare ?x is the term ?x if ?x is a term elsewhere,
                     # e.g. …(m(?x, _), ?x).
@@ -739,10 +752,24 @@ def _imp_parts (node):
 _pattern_cache = {}
 
 
+# → at the start of a pattern, or after its ∀x y. (which names the
+# bound variables).
+_LEADING_IMP = re.compile(
+    r'(\s*(?:(?:∀|\bALL\b|\bforall\b)[\sA-Za-z0-9_,]*\.)?)\s*(→|->)')
+
+
 def _parse_pattern (text):
+    # A pattern → C (an implication with no premise) is ('concl', C):
+    # about the conclusion alone.
     tree = _pattern_cache.get(text)
     if tree is None:
-        tree = _pattern_cache[text] = _Parser(text).parse()
+        m = _LEADING_IMP.match(text)
+        if m:
+            tree = ('concl',
+                    _Parser(m.group(1) + " " + text[m.end():]).parse())
+        else:
+            tree = _Parser(text).parse()
+        _pattern_cache[text] = tree
     return tree
 
 
@@ -789,8 +816,11 @@ def _head_len (e):
 
 
 def _subterms_bound_path (t, bound, path=()):
-    # _subterms_bound with the path of each subterm.
+    # _subterms_bound with the path of each subterm, and for an
+    # equation its head (EqHead) at a place of its own.
     yield t, bound, path
+    if isinstance(t, Equality):
+        yield EqHead(), bound, path + (-1,)
     if isinstance(t, Lambda):
         b = bound | frozenset(t.variables)
         yield from _subterms_bound_path(t.expr, b, path + (1,))
@@ -808,6 +838,9 @@ def _pm_apart (qs, places, used, sigma, ws, restrict):
         yield sigma
         return
     for u, b, path in places:
+        # The head of an equation is only for = of …(=).
+        if isinstance(u, EqHead) != isinstance(qs[0], EqHead):
+            continue
         if any(path[:len(v)] == v or v[:len(path)] == path for v in used):
             continue
         for d in _pm(qs[0], u, sigma, ws, restrict, b):
@@ -830,13 +863,17 @@ def _scope_ok (d, bound):
 
 def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
     # Yield the unifiers of the pattern p (which may have …()) with t.
+    if isinstance(p, EqHead):
+        if isinstance(t, EqHead):
+            yield sigma
+        return
     if not _has_some(p):
         for d in _unifiers(p, t, sigma, ws, restrict):
             if _scope_ok(d, bound):
                 yield d
         return
     if isinstance(p, (Somewhere, SomewhereFormula)):
-        if len(p.args) == 1:
+        if len(p.args) == 1 and not isinstance(p.args[0], EqHead):
             q = p.args[0]
             for u, b in _subterms_bound(t, bound):
                 yield from _pm(q, u, sigma, ws, restrict, b)
@@ -900,20 +937,26 @@ def match_pattern (text, z, symbols=None):
     …(G(…(inv(_)))).  It looks also under binders, but a metavariable
     ?x may not take a term with a variable bound there.  …(p, q, ...)
     contains instances of all of them at distinct places (none inside
-    another), with the same values for the metavariables.  An
+    another), with the same values for the metavariables; …(=) is
+    the head of an equation, a place of its own beside its sides (as
+    Q of Q(a)), so …(=, a) matches a = e.  An
     application whose only argument is …(), as Q(…(a)), is Q applied
     to arguments, however many, that contain a (Q(c, m(a)) too).
 
     z is taken as ∀vs. P1 ∧ ... ∧ Pn → C.  A pattern Q1 ∧ ... ∧ Qm →
     D matches if D matches C and Q1, ..., Qm match distinct premises
     among P1, ..., Pn (in any order; the others are ignored), with the
-    same values for the metavariables.  A pattern with no → is about
-    C alone.  A pattern that begins with ∀x y. names the bound
-    variables vs of z (all of them, in order) x and y.
+    same values for the metavariables.  A pattern D with no → matches
+    if D matches C or one of the premises; → D (an → with no premise)
+    is about C alone.  A pattern that begins with ∀x y. names the
+    bound variables vs of z (all of them, in order) x and y; ∀x y. → D
+    is about C alone.
 
     >>> from sympy_matrix_tools import parse_formula
     >>> z = parse_formula("∀a b. G(a) ∧ G(b) ∧ m(a, b) = e → b = inv(a)")
     >>> match_pattern("_ = inv(_)", z), match_pattern("_ = e", z)
+    (True, True)
+    >>> match_pattern("→ _ = inv(_)", z), match_pattern("→ _ = e", z)
     (True, False)
     >>> match_pattern("m(?x, ?y) = _ ∧ G(?y) → _", z)
     True
@@ -937,12 +980,16 @@ def match_pattern (text, z, symbols=None):
     b = _pattern_builder(z, symbols)
     vs, prems, concl = get_syms_prems_concl(z)
     env = {}
+    concl_only = tree[0] == 'concl'
+    if concl_only:
+        tree = tree[1]
     if tree[0] == 'forall':
         if len(tree[1]) != len(vs):
             return False
         env = dict(zip(tree[1], vs))
         tree = tree[2]
     pnodes, cnode = _imp_parts(tree)
+    concl_only = concl_only or bool(pnodes)
     pps = [b.build(n, env) for n in pnodes]
     pc = b.build(cnode, env)
     ws = set(pc.atoms(Wild)).union(*[p.atoms(Wild) for p in pps])
@@ -962,6 +1009,11 @@ def match_pattern (text, z, symbols=None):
     for d in _pm(pc, concl, {}, ws, b.restrict):
         if go(0, d, frozenset()):
             return True
+    if not concl_only:
+        # A pattern with no → is about the premises too.
+        for p in prems:
+            if next(_pm(pc, p, {}, ws, b.restrict), None) is not None:
+                return True
     return False
 
 
