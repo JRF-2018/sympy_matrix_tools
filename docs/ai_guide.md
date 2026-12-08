@@ -499,6 +499,12 @@ Limits to tell the user about:
     instance").  The same for the premises written in a theorem
     (`∀psi. psi**2 = psi + 1 → ...`): `given={0: ...}` (the number in
     the order written) or `given={"_ = _ + 1": ...}` (a pattern).
+    `th.instance(given={ext: ext_e})` replaces an axiom as `th.cut`
+    does.  One tactic or theorem without a key (`given=by_steps(...)`)
+    is tried on every hypothesis and axiom, and discharges those it
+    proves; the others remain (a hypothesis stays in the result).  A
+    theorem is tried only as a rule (fast); `by_auto(...)` without a
+    key is tried on every axiom and can be slow.
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

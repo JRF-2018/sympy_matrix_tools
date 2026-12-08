@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.50.0' # Time-stamp: <2026-12-08T08:51:56Z>
+__version__ = '0.51.0' # Time-stamp: <2026-12-08T09:57:01Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1255,19 +1255,27 @@ def test_instance_given ():
     r = g.instance(name="r", psi=1 - phs, over=[], given=tac)
     assert "given psi_sq: r.given.psi_sq\n    (1 - phi)**2 = 2 - phi\n" \
         "    proof: cas(expand); rewrite(phi_sq); cas(expand)" in r.explain()
-    # A proof that fails shows the hypothesis.
-    r = g.instance(name="r", psi=1 - phs, over=[], given=by_cas("expand"))
+    # With a key, a proof that fails shows the hypothesis when verified.
+    r = g.instance(name="r", psi=1 - phs, over=[],
+                   given={psi_sq: by_cas("expand")})
     with pytest.raises(ProofError, match="r.given.psi_sq"):
         r.verify()
-    r = g.instance(name="r", psi=1 - phs, over=[], given=by_auto(phi_sq))
+    r = g.instance(name="r", psi=1 - phs, over=[],
+                   given={psi_sq: by_auto(phi_sq)})
     with pytest.raises(ProofError, match="The goal:"):
         r.verify()
-    # No given for a hypothesis, an unknown key, and no discharge.
-    with pytest.raises(ValueError, match="no given"):
-        g.instance(psi=1 - phs, over=[], given={})
+    # Without a key, it is tried at once: nothing proved is an error.
+    with pytest.raises(ValueError, match="proves none"):
+        g.instance(psi=1 - phs, over=[], given=by_cas("expand"))
+    # A hypothesis without a given remains; an unknown key; nothing to
+    # give.
+    r = g.instance(name="r", psi=1 - phs, over=[], given={})
+    assert str(r) == "theorem r: (1 - phi)**2 = 2 - phi → " \
+        "phi + (1 - phi)**2 - 1 = 1"
+    assert r.verify()
     with pytest.raises(ValueError, match="is not a hypothesis"):
         g.instance(psi=1 - phs, over=[], given={phi_sq: lem})
-    with pytest.raises(ValueError, match="has none"):
+    with pytest.raises(ValueError, match="proves none"):
         psi_pow.instance(given=tac)
     # Keys also by the number and by a pattern of the original.
     for k in [0, "psi**2 = _"]:
@@ -1277,7 +1285,7 @@ def test_instance_given ():
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
         r = g.instance(name="gold", psi=(1 - sqrt(5))/2, over=[], given=tac)
-        assert any("no hypothesis remains" in str(x.message) for x in w)
+        assert any("proves nothing" in str(x.message) for x in w)
     assert r.verify()
     # Function variables, and a hypothesis under the variables of the
     # values (∀c).
@@ -1322,8 +1330,10 @@ def test_instance_given_written ():
     v2 = Theorem("v2", "∀x. x = 1 → Q(x) → P(x)", axiom=True)
     r = v2.instance(name="r", x=1, given={1: a1})
     assert r.verify()
-    with pytest.raises(ValueError, match="no given"):
-        v.instance(x=2, given={0: a1})
+    # A premise without a given remains.
+    r = v.instance(name="r", x=1, given={})
+    assert str(r) == "theorem r: Q(1) → P(1)"
+    assert r.verify()
     with pytest.raises(ValueError, match="given twice"):
         v.instance(x=2, given={0: a1, "Q(_)": a1})
     with pytest.raises(ValueError, match="is not a hypothesis"):
@@ -1335,6 +1345,48 @@ def test_instance_given_written ():
     assert str(r) == "theorem r: ∀x. P(x)"
     assert r.verify()
     assert "given 0: r.given.0\n    ∀x. Q(x)" in r.explain()
+
+
+def test_instance_given_cut ():
+    # given with an axiom that the theorem rests on is cut (0.51.0);
+    # without a key, the given is tried on every hypothesis and axiom.
+    import warnings
+    base = Theorem("base", "P(a)", axiom=True)
+    step = Theorem("step", "Q(a) → P(a)", by_auto(base))
+    pa = Theorem("pa", "R(a) ∧ (R(a) → P(a))", axiom=True)
+    pa_thm = Theorem("pa_thm", "P(a)", by_auto(pa))
+    t2 = Theorem("t2", "∀x. Q(x) → P(a) ∧ Q(x)", by_auto(base))
+    for gv in [{base: pa_thm}, {"base": by_auto(pa)}, pa_thm, by_auto(pa)]:
+        r = t2.instance(name="r", given=gv)
+        assert str(r) == "theorem r: ∀x. Q(x) → (P(a) ∧ Q(x))"
+        assert r.verify()
+        e = r.explain()
+        assert "axioms: pa\n" in e, e
+        assert "cut(base := " in e
+    # With values, and a theorem with a premise of its own: the
+    # premise Q(a) has no given, so it remains (pa_thm does not give
+    # it).
+    r = t2.instance(name="r", x=Symbol("a"), given=pa_thm)
+    assert str(r) == "theorem r: Q(a) → (P(a) ∧ Q(a))"
+    assert r.verify()
+    r = step.instance(name="r", given=pa_thm)
+    assert str(r) == "theorem r: Q(a) → P(a)"
+    assert r.verify()
+    assert "axioms: pa\n" in r.explain()
+    # A premise and an axiom at once.
+    qa = Theorem("qa", "Q(a)", axiom=True)
+    t3 = Theorem("t3", "Q(a) → P(a) ∧ Q(a)", by_auto(base))
+    r = t3.instance(name="r", given={0: qa, base: pa_thm})
+    assert str(r) == "theorem r: P(a) ∧ Q(a)"
+    assert r.verify()
+    e = r.explain()
+    assert "proof: mp(t3, qa); cut(base := pa_thm)" in e, e
+    assert "axioms: qa, pa\n" in e or "axioms: pa, qa\n" in e, e
+    # A given that rests on the axiom itself is not tried on it.
+    with pytest.raises(ValueError, match="proves none"):
+        step.instance(given=by_auto(base))
+    with pytest.raises(ValueError, match="or an axiom"):
+        step.instance(given={qa: pa_thm})
 
 
 def test_turnstile_default ():

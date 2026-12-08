@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.50.0' # Time-stamp: <2026-12-08T08:51:56Z>
+__version__ = '0.51.0' # Time-stamp: <2026-12-08T09:57:01Z>
 
 import itertools
 import re
@@ -502,6 +502,8 @@ class Theorem:
         bound = rest + tuple(over)
         st = ForAll(Lambda(bound, body)) if bound else body
         rname, name = (name, None) if given is not None else (None, name)
+        if name is None and not d:
+            name = self.name
         if name is None:
             name = "%s[%s]" % (self.name, ", ".join(
                 "%s := %s" % (str(v.name), _term_str(t))
@@ -599,88 +601,29 @@ class Theorem:
         return [(i, p, p) for i, p in enumerate(prems)], body
 
     def _instance_given (self, th, given, name):
-        # The theorem of the conclusion of the instance th, whose
-        # hypotheses that remain (of a discharged theorem, or the
-        # premises written) are given by given (see instance()):
-        # modus ponens with th.
+        # The theorem of the instance th with the hypotheses (of a
+        # discharged theorem, or the premises written) and the axioms
+        # that it rests on given by given (see instance()): modus
+        # ponens with th for the hypotheses, then cut for the axioms.
         from .logic_parser import match_pattern
-        hyps = getattr(th, '_hyps', None)
-        if hyps is None:
-            if self._hyp_parts() is None:
-                raise ValueError(
-                    "%s: given is for the hypotheses of a theorem made by "
-                    "discharge() or the premises of a theorem (A → C), "
-                    "and %s has none." % (th.name, self.name))
-            raise ValueError("%s: the hypotheses of the instance are not "
-                             "found; give them to by_auto with it."
-                             % th.name)
+        hyps = getattr(th, '_hyps', None) or []
         name = name or "%s.given" % th.name
 
         def label (a):
             return a.name if isinstance(a, Theorem) else str(a)
 
-        def what ():
-            return ", ".join(
-                "%s: %s" % (label(a), formula_str(o)) for a, o, h in hyps)
-
         left = [e for e in hyps if e[2] != True]
         gone = [label(e[0]) for e in hyps if e[2] == True]
-        if isinstance(given, dict):
-            byname = {}
-            for k, v in given.items():
-                if isinstance(k, Theorem):
-                    es = [e for e in hyps if e[0] is k]
-                elif isinstance(k, bool):
-                    es = []
-                elif isinstance(k, int):
-                    es = [hyps[k]] if -len(hyps) <= k < len(hyps) else []
-                elif isinstance(k, str):
-                    es = [e for e in hyps if isinstance(e[0], Theorem)
-                          and e[0].name == k]
-                    if not es:
-                        # A pattern (see match_pattern), e.g. "_ = _ + 1".
-                        es = [e for e in hyps
-                              if match_pattern(k, e[1], th._symbols)]
-                else:
-                    es = []
-                if not es:
-                    raise ValueError(
-                        "%s: %r is not a hypothesis; they are %s."
-                        % (name, label(k), what()))
-                for e in es:
-                    n = label(e[0])
-                    if n in byname:
-                        raise ValueError("%s: %s is given twice."
-                                         % (name, n))
-                    byname[n] = v
-            for n in byname:
-                if n in gone:
-                    warnings.warn(
-                        "%s: the hypothesis %s is True as SymPy computes "
-                        "it; its given is not used." % (name, n),
-                        stacklevel=3)
-            missing = [e for e in left if label(e[0]) not in byname]
-            if missing:
-                raise ValueError(
-                    "%s: no given for the hypotheses that remain:\n%s"
-                    % (name, "\n".join("  %s: %s" % (label(a), formula_str(
-                        self._closed(th, h))) for a, o, h in missing)))
-            pairs = [(label(a), h, byname[label(a)]) for a, o, h in left]
-        else:
-            if not left:
-                warnings.warn(
-                    "%s: no hypothesis remains (SymPy computes %s to be "
-                    "True); given is not used." % (name, ", ".join(gone)),
-                    stacklevel=3)
-            pairs = [(label(a), h, given) for a, o, h in left]
-        lemmas = []
-        for n, h, v in pairs:
-            goal = self._closed(th, h)
+        axioms = [u for u in th.dependencies() if u.kind == "axiom"]
+
+        def lemma (n, goal, v):
+            # The theorem that gives goal by v.
             if isinstance(v, Theorem):
                 if v.statement == and_implication_normal_form(goal):
-                    lemmas.append(v)
-                    continue
-                proof = by_auto(v)
+                    return v
+                # Quick: the theorem as a rule, and the assumptions (no
+                # search by auto unless the given says by_auto(v)).
+                proof = by_steps(by_each(by_rule(v)), by_auto())
             elif callable(v):
                 proof = v
             else:
@@ -688,20 +631,140 @@ class Theorem:
                                  "or a tactic." % (name, n))
             b = Theorem("%s.given.%s" % (name, n), goal, proof)
             b.lemma_of = name
-            lemmas.append(b)
-        concl = self._closed(th, th._concl)
-        if lemmas:
-            proof = _mp_proof(and_implication_normal_form(concl), th, lemmas)
+            return b
+
+        hyp_lemmas, ax_lemmas = [], []   # [(label, lemma)], [(axiom, lemma)]
+        if isinstance(given, dict):
+            byname, byax = {}, []
+            for k, v in given.items():
+                if isinstance(k, Theorem):
+                    es = [e for e in hyps if e[0] is k]
+                    ax = [a for a in axioms if a is k]
+                elif isinstance(k, bool):
+                    es, ax = [], []
+                elif isinstance(k, int):
+                    es = [hyps[k]] if -len(hyps) <= k < len(hyps) else []
+                    ax = []
+                elif isinstance(k, str):
+                    es = [e for e in hyps if isinstance(e[0], Theorem)
+                          and e[0].name == k]
+                    ax = [] if es else [a for a in axioms if a.name == k]
+                    if not es and not ax:
+                        # A pattern (see match_pattern), e.g. "_ = _ + 1".
+                        es = [e for e in hyps
+                              if match_pattern(k, e[1], th._symbols)]
+                else:
+                    es, ax = [], []
+                if not es and not ax:
+                    raise ValueError(
+                        "%s: %r is not a hypothesis of %s or an axiom that "
+                        "it rests on; the hypotheses are %s; the axioms "
+                        "are %s." % (name, label(k), th.name, ", ".join(
+                            "%s: %s" % (label(a), formula_str(o))
+                            for a, o, h in hyps) or "none", ", ".join(
+                            a.name for a in axioms) or "none"))
+                for e in es:
+                    n = label(e[0])
+                    if n in byname:
+                        raise ValueError("%s: %s is given twice."
+                                         % (name, n))
+                    byname[n] = v
+                for a in ax:
+                    if any(b is a for b, w in byax):
+                        raise ValueError("%s: %s is given twice."
+                                         % (name, a.name))
+                    byax.append((a, v))
+            for n in byname:
+                if n in gone:
+                    warnings.warn(
+                        "%s: the hypothesis %s is True as SymPy computes "
+                        "it; its given is not used." % (name, n),
+                        stacklevel=3)
+            rest = []
+            for a, o, h in left:
+                n = label(a)
+                if n in byname:
+                    hyp_lemmas.append((n, lemma(n, self._closed(th, h),
+                                                byname[n])))
+                else:
+                    rest.append(h)
+            ax_lemmas = [(a, lemma(a.name, a.given, v)) for a, v in byax]
         else:
-            proof = by_auto(th)
-        r = Theorem(name, concl, proof)
-        r.given_of = (th, [(n, l) for (n, h, v), l in zip(pairs, lemmas)])
+            # Try it on every hypothesis and every axiom (except those
+            # that it rests on itself); keep those that it proves.
+            if isinstance(given, Theorem):
+                own = [given] + given.dependencies()
+            else:
+                own = list(getattr(given, 'uses', ()))
+                own += [w for u in own if isinstance(u, Theorem)
+                        for w in u.dependencies()]
+
+            def tried (n, goal):
+                b = lemma(n, goal, given)
+                try:
+                    b.verify()
+                except Exception:
+                    return None
+                return b
+
+            rest = []
+            for a, o, h in left:
+                n = label(a)
+                b = tried(n, self._closed(th, h))
+                if b is None:
+                    rest.append(h)
+                else:
+                    hyp_lemmas.append((n, b))
+            for a in axioms:
+                if not any(a is u for u in own):
+                    b = tried(a.name, a.given)
+                    if b is not None:
+                        ax_lemmas.append((a, b))
+            if not hyp_lemmas and not ax_lemmas:
+                if not gone:
+                    raise ValueError(
+                        "%s: the given proves none of the hypotheses (%s) "
+                        "and the axioms (%s)." % (name, ", ".join(
+                            formula_str(self._closed(th, h))
+                            for a, o, h in left) or "none", ", ".join(
+                            a.name for a in axioms
+                            if not any(a is u for u in own)) or "none"))
+                warnings.warn(
+                    "%s: the given proves nothing; only the hypotheses "
+                    "that SymPy computes to be True (%s) are gone."
+                    % (name, ", ".join(gone)), stacklevel=3)
+        # Modus ponens for the hypotheses; those not given remain.
+        concl = th._concl if hyps else None
+        if concl is None or (not hyp_lemmas and ax_lemmas):
+            r = th
+        else:
+            body = Implies(And(*rest), concl) if rest else concl
+            st = self._closed(th, body)
+            mname = "%s.mp" % name if ax_lemmas else name
+            ls = [l for n, l in hyp_lemmas]
+            proof = _mp_proof(and_implication_normal_form(st), th, ls) \
+                if ls else by_auto(th)
+            r = Theorem(mname, st, proof)
+            r.given_how = "mp(%s, %s)" % (th.name, ", ".join(
+                l.name for l in ls)) if ls else "auto(%s)" % th.name
+            if ax_lemmas:
+                r.lemma_of = name
+        # Cut for the axioms.
+        if ax_lemmas:
+            how = getattr(r, 'given_how', None)
+            r = r.cut(dict(ax_lemmas), name=name)
+            r.given_how = "%scut(%s)" % (
+                how + "; " if how else "%s; " % th.name,
+                ", ".join("%s := %s" % (a.name, l.name)
+                          for a, l in ax_lemmas))
+        r.given_lemmas = hyp_lemmas + [(a.name, l) for a, l in ax_lemmas]
         return r
 
     @staticmethod
     def _closed (th, f):
         # ∀vs. f with the bound variables of th that f mentions.
-        vs = tuple(v for v in th._bound if v in f.free_symbols)
+        vs = tuple(v for v in getattr(th, '_bound', ())
+                   if v in f.free_symbols)
         if not vs:
             return f
         # ∀c a. rather than ∀c. ∀a.
@@ -947,14 +1010,10 @@ class Theorem:
             if cut:
                 how = "cut(%s, %s)" % (cut[0].name, ", ".join(
                     "%s := %s" % ap for ap in cut[1]))
-            given = getattr(self, 'given_of', None)
-            if given:
-                how = "mp(%s, %s)" % (given[0].name, ", ".join(
-                    l.name for a, l in given[1])) if given[1] \
-                    else "auto(%s)" % given[0].name
+            how = getattr(self, 'given_how', None) or how
             if how:
                 lines.append("  proof: %s" % how)
-            for a, l in (given[1] if given else ()):
+            for a, l in getattr(self, 'given_lemmas', ()):
                 lines.append("  given %s: %s" % (a, l.name))
                 if getattr(l, 'lemma_of', None) == self.name:
                     lines.append("    %s" % formula_str(l.given))

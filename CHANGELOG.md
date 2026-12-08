@@ -5,6 +5,30 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.51.0] - 2026-12-08
+
+### Added
+- `instance(..., given=...)` also replaces the axioms that the theorem
+  rests on, as `cut` does: `th.instance(given={ax: ax_thm})` is
+  `th.cut(ax, ax_thm)`, with or without values.
+
+### Changed
+- One theorem or tactic given without a key is tried at once on every
+  hypothesis that remains and every axiom that the theorem rests on
+  (except those that the given rests on itself); those that it proves
+  are discharged and the others remain.  It is a `ValueError` if it
+  proves nothing and SymPy has computed no hypothesis away, and a
+  warning if only SymPy has.
+- A hypothesis without a given now remains in the result (`H → C`)
+  instead of raising `ValueError`.
+- A theorem given for a hypothesis or an axiom whose statement differs
+  is used as a rule (`by_rule`, then the assumptions), no longer by
+  `by_auto`, which could search for minutes; write `by_auto(thm)` for
+  that.
+- An instance without values is named as the theorem (`th`, not
+  `th[]`).
+
+
 ## [0.50.0] - 2026-12-08
 
 ### Added

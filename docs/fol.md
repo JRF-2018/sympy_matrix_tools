@@ -382,7 +382,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
-| `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) |
+| `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
 | `Proof(name, statement)` | a structured proof in forward style: `have(...)`, then `show(...)` |
@@ -1342,24 +1342,40 @@ theorem inv_uniq.cut: ∀a b. m(a, b) = e → b = inv(a)
 values of an instance do not make the hypotheses of a discharged
 theorem `True` by SymPy's computation, `instance(..., given=...)`
 discharges them on the spot by modus ponens, and the result is the
-theorem of the conclusion alone.  `given` is a dict from the axioms
-(or their names) to a theorem that gives the hypothesis (its
-statement, or one from which `by_auto` derives it) or to a tactic that
-proves it; or one theorem or tactic for all the hypotheses that
-remain.  The same works for the premises written in a theorem
-(`∀xs. H1 ∧ H2 → C`, the premises of the outermost `→`): name them by
-their numbers in the order written (`given={0: ...}`) or by a pattern
-that matches them before the values are put in (`given={"_ = _ + 1":
-...}`); a pattern may also name a hypothesis of a discharged theorem.
+theorem of the conclusion alone.  The same works for the premises
+written in a theorem (`∀xs. H1 ∧ H2 → C`, the premises of the
+outermost `→`), and for the axioms that the theorem rests on, which
+are replaced as by `cut` (so `th.instance(given={ax: ax_thm})` is
+`th.cut(ax, ax_thm)`, with or without values).  `given` is either
+
+  * a dict from the hypotheses or axioms to a theorem that gives it
+    (its statement, or one that gives it as a rule: `by_rule` and then
+    the assumptions; for more, write `by_auto(thm)`) or a tactic that
+    proves it on the spot.  A key is an axiom (or its
+    name): a hypothesis of a discharged theorem or an axiom that the
+    theorem rests on; a number of a hypothesis in the order written
+    (`given={0: ...}`); or a pattern that matches hypotheses before the
+    values are put in (`given={"_ = _ + 1": ...}`).  The proofs run
+    when the result is verified (`ProofError` names it, e.g.
+    `r.given.psi_sq`, and shows its goal).  A hypothesis without a
+    given remains in the result (`H → C`);
+  * or one theorem or tactic, which is tried at once on every
+    hypothesis that remains and every axiom that the theorem rests on
+    (except those that the given rests on itself).  A theorem is tried
+    in the quick way above; `by_auto` searches only when the given is
+    a tactic that says so, and it may take minutes on many axioms
+    (about 0.1 seconds per node of its search).  Those that it
+    proves are discharged, the others remain.  It is a `ValueError` if
+    it proves nothing and SymPy has computed no hypothesis away, and a
+    warning if only SymPy has.
+
 The hypothesis is the one after the values are put in (here
 `(1 - phi)**2 = 2 - phi`), closed by `∀` over the variables of the
-values that it mentions.  The proofs run when the result is verified
-(`ProofError` names the hypothesis, e.g. `r.given.psi_sq`, and shows
-its goal); a hypothesis without a given is a `ValueError` at once,
-and a given for a hypothesis that SymPy has made `True` is ignored
-with a warning.  `explain()` shows the two steps (forall elimination
-and modus ponens) and the proof of each hypothesis, and the axioms
-that these proofs use are listed.
+values that it mentions.  A given for a hypothesis that SymPy has made
+`True` is ignored with a warning.  `explain()` shows the steps
+(forall elimination, modus ponens `mp(...)` and `cut(...)`) and the
+proof of each given made on the spot, and the axioms that these proofs
+use are listed.
 
 ```python
 >>> phi, psi = symbols("phi psi")
@@ -1412,6 +1428,23 @@ theorem r: phi + (1 - phi)**2 - 1 = 1
 are bound by `∀`, and `∀phi. (1 - phi)**2 = 2 - phi` is false.  (In a
 theorem that mentions `phi` already, it stays free.)  Like `cut`, the
 result is verified by `verify()`.
+
+An axiom replaced at once (as `cut`), here the axiom `same` of
+`inv_uniq` by `same_thm`, without a key:
+
+```python
+>>> inv_uniq_g = inv_uniq.instance(name="inv_uniq_g", given=same_thm)
+>>> inv_uniq_g.verify()
+True
+>>> print(inv_uniq_g.explain())
+theorem inv_uniq_g: ∀a b. m(a, b) = e → b = inv(a)
+  proof: inv_uniq; cut(same := same_thm)
+  given same: same_thm
+  axioms: assoc, inv_l, id_l, id_r
+  theorems: inv_uniq, same_thm
+  verified: yes
+
+```
 
 
 ## Remarks
