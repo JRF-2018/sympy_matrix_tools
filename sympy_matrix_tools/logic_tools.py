@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
+__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
 
 import re
 import functools
@@ -20,7 +20,8 @@ from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
     MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
-    StrictGreaterThan, StrictLessThan, Tuple, block_collapse
+    StrictGreaterThan, StrictLessThan, Tuple, block_collapse, MatrixExpr, \
+    ZeroMatrix, MatrixBase, Add, S, cancel
 from sympy.core.parameters import evaluate
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
@@ -1258,6 +1259,125 @@ def iter_ineq_contradictions (proofstate):
             yield and_implication_normal_form(r, free_dummy=False)
 
 
+def _expand_eq (e):
+    from .matrix_tools import mat_expand
+    if isinstance(e, MatrixExpr):
+        return mat_expand(e)
+    return e.expand()
+
+
+def _is_zero (e):
+    if isinstance(e, MatrixExpr):
+        return e.is_ZeroMatrix or e == ZeroMatrix(*e.shape) \
+            or (isinstance(e, MatrixBase) and e.is_zero_matrix)
+    return e == 0
+
+
+def _coefficients (e):
+    # Numeric coefficients of the terms of e (for the multiple).
+    terms = e.args if isinstance(e, (Add, MatAdd)) else (e,)
+    cs = []
+    for t in terms:
+        if isinstance(t, MatrixExpr):
+            c, _ = t.as_coeff_mmul()
+        else:
+            c, _ = t.as_coeff_Mul()
+        cs.append(c)
+    return cs
+
+
+_linear_cache = {}
+
+
+def linear_multiple (goal, premise):
+    """The nonzero number c such that A - B = c*(L - R), by SymPy's
+    expansion (mat_expand for matrices), for the equations goal A = B
+    and premise L = R, or None.  Then the premise proves the goal
+    (moving terms across =, transposition).  Only a number is a
+    multiple: a*(b - c) = 0 does not give a*b = a*c, as a may be 0.
+
+    >>> from sympy import symbols, Eq
+    >>> x, y = symbols("x y")
+    >>> linear_multiple(Eq(x, y), Eq(x - y, 0))
+    1
+    >>> linear_multiple(Eq(2*y, 2*x), Eq(x - y, 0))
+    -2
+    """
+    if not (isinstance(goal, Equality) and isinstance(premise, Equality)):
+        return None
+    key = (goal, premise)
+    if key in _linear_cache:
+        return _linear_cache[key]
+    _linear_cache[key] = None
+    if len(_linear_cache) > 10000:
+        _linear_cache.clear()
+    if goal.has(Wild) or premise.has(Wild):
+        return None
+    a, b = goal.args
+    l, r = premise.args
+    mats = [isinstance(u, MatrixExpr) for u in (a, b, l, r)]
+    if any(mats) != all(mats):
+        return None
+    try:
+        if all(mats):
+            if not (a.shape == b.shape == l.shape == r.shape):
+                return None
+            d1 = _expand_eq(MatAdd(a, -b).doit())
+            d2 = _expand_eq(MatAdd(l, -r).doit())
+        else:
+            d1 = _expand_eq(a - b)
+            d2 = _expand_eq(l - r)
+        if _is_zero(d2) or _is_zero(d1):
+            return None
+        cands = []
+        if not all(mats):
+            q = cancel(d1 / d2)
+            if q.is_number:
+                cands.append(q)
+        else:
+            c1, c2 = _coefficients(d1), _coefficients(d2)
+            cands += [u / v for u in c1[:1] for v in c2 if v != 0]
+        cands += [S.One, S.NegativeOne]
+        for c in cands:
+            if not (c.is_number and c.is_nonzero and c.is_finite):
+                continue
+            if all(mats):
+                z = _expand_eq(MatAdd(d1, -c*d2).doit())
+            else:
+                z = _expand_eq(d1 - c*d2)
+            if _is_zero(z):
+                _linear_cache[key] = c
+                return c
+    except _SUBST_ERRORS + (NotImplementedError, AttributeError):
+        return None
+    return None
+
+
+def iter_linear_equations (proofstate):
+    """Yield (proofstate, (goal, premise, c)) where a subgoal ∀xs. H →
+    A = B with an equation L = R among H is removed because A - B =
+    c*(L - R) for a nonzero number c, as SymPy's expansion computes
+    (see linear_multiple): moving terms across = and multiplying by a
+    number, e.g. X.T*(y - X*bh) = 0 proves X.T*X*bh = X.T*y.  The
+    trusted base includes SymPy, as with cas_goal."""
+    gvs, prems, il = get_syms_prems_concl(proofstate)
+    for i, x in enumerate(prems):
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        if not isinstance(xil, Equality) or xil in xprems:
+            continue            # (an assumption proves it as it is)
+        for p in xprems:
+            c = linear_multiple(xil, p)
+            if c is None:
+                continue
+            nprems = prems[0:i] + prems[i + 1:]
+            r = Implies(And(*nprems), il) if nprems else il
+            if gvs:
+                r = ForAll(Lambda(gvs, r))
+            yield and_implication_normal_form(r, free_dummy=False), \
+                (xil, p, c)
+            break
+
+
 def iter_remove_trivial_assumptions (proofstate, index=None, num=None):
 
     gvs, prems, il = get_syms_prems_concl(proofstate)
@@ -2383,6 +2503,8 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
     for r in _forall_instances(proofstate, safe):
         cands.append(r)
     for r in iter_ineq_contradictions(proofstate):
+        cands.append(r)
+    for r, _ in iter_linear_equations(proofstate):
         cands.append(r)
     if forward:
         for rule in rules:

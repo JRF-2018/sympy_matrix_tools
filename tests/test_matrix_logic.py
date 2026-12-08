@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.53.1' # Time-stamp: <2026-12-08T11:53:49Z>
+__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1074,3 +1074,36 @@ def test_at_matrix_patterns ():
         Theorem("t", "X.T*(y - X*bh) = 0 → [Trace(b.T*X.T*(y - X*bh)) "
                 ">= 0]", by_rewrite_asm(0, at="…(y.T*_)"),
                 symbols=S).verify()
+
+
+def test_linear_equations ():
+    # Moving terms across = in auto (0.54.0, fix_request38).
+    from sympy_matrix_tools.logic_tools import linear_multiple
+    p_, m_ = Symbol("p", integer=True, positive=True), \
+        Symbol("m", integer=True, positive=True)
+    X = MatrixSymbol("X", p_ + m_, p_)
+    y = MatrixSymbol("y", p_ + m_, 1)
+    bh = MatrixSymbol("bh", p_, 1)
+    T = {"X": X, "y": y, "bh": bh}
+    for s in ["X.T*(y - X*bh) = 0 → X.T*y = X.T*X*bh",
+              "X.T*(y - X*bh) = 0 → X.T*X*bh = X.T*y",
+              "X.T*(y - X*bh) = 0 → 2*X.T*X*bh = 2*X.T*y"]:
+        assert Theorem("t", s, by_auto(), symbols=T).verify()
+    with pytest.raises(ProofError):
+        Theorem("t", "X.T*(y - X*bh) = 0 → X.T*X*bh = 2*X.T*y",
+                by_auto(), symbols=T).verify()
+    # The example of the request.
+    pf = Proof("perp", "X.T*(y - X*bh) = 0 → (X*bh).T*(y - X*bh) = 0",
+               symbols=T)
+    pf.have("ne", "X.T*y = X.T*X*bh", by_auto("h1"))
+    perp = pf.show(by_steps(by_cas(mat_expand), by_rewrite_asm("ne")),
+                   using=["ne"])
+    assert "    linear: X.T*y = X.T*X*bh from X.T*(-X*bh + y) = 0, " \
+        "as A - B = 1*(L - R) by SymPy's expansion (in ne)" \
+        in perp.explain()
+    assert "using h1  by auto(h1)" in str(pf)
+    # Shapes and kinds must agree; a matrix multiple is not a number.
+    a_ = Symbol("a")
+    assert linear_multiple(Eq(A*B, A*C), Eq(B - C, ZeroMatrix(n, n))) \
+        is None
+    assert linear_multiple(Eq(A, B), Eq(a_, 0)) is None

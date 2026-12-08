@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.52.0' # Time-stamp: <2026-12-08T10:23:18Z>
+__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1446,3 +1446,28 @@ def test_turnstile_default ():
     pf = Proof("ts_pf", "∀a. P(a) ∧ (P(a) → Q(a)) → Q(a)")
     pf.have("h", "(P(a) → Q(a)) ⊢ (P(a) → Q(a))", by_auto())
     assert pf.show(by_auto()).verify()
+
+
+def test_linear_equations ():
+    # Moving terms across = in auto (0.54.0).
+    for s in ["∀x y. x - y = 0 → x = y", "∀x y. x - y = 0 → y = x",
+              "∀x y. 2*x = 2*y + 4 → x - 2 = y",
+              "∀a b c. a*(b - c) = 0 → a*b = a*c"]:
+        th = Theorem("t", s, by_auto())
+        assert th.verify()
+        assert "    linear: " in th.explain()
+    for s in ["∀a b c. b - c = 0 → a*b = a*c",
+              "∀x y. x - y = 0 → x = 2*y"]:
+        with pytest.raises(ProofError):
+            Theorem("t", s, by_auto()).verify()
+    # A name of a fact in by_auto adds it to using, also in by_steps.
+    pf = Proof("p", "∀x y. x - y = 0 ∧ y = 1 → x = 1")
+    pf.have("e", "x = y", by_steps(by_auto("h1")), using=[])
+    th = pf.show(by_steps(by_rewrite_asm("e"), by_auto()))
+    assert "using h1  by auto(h1)" in str(pf)
+    assert "linear: y = 1" not in th.explain()  # an assumption as it is
+    with pytest.raises(ValueError, match="only in a Proof"):
+        Theorem("t", "∀x y. x - y = 0 → x = y", by_auto("h1")).verify()
+    with pytest.raises(ValueError, match="No fact named h9"):
+        Proof("q", "∀x y. x - y = 0 → x = y").have(
+            "e", "x = y", by_auto("h9"))

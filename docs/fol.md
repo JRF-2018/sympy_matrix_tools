@@ -207,6 +207,15 @@ the tactic `auto` (see [logic.md](logic.md)):
     1]`, `inside(A, sqrt(u)*x)` gives `Trace(u*x.T*A*x) <= 1` (SymPy
     computes the instance), from which `y` cannot be read back.  It is not the
     default, because it makes a failing search slower.
+  * An equation is moved across `=` (since 0.54.0): a subgoal `H → A
+    = B` with an equation `L = R` among `H` is proved when `A - B =
+    c*(L - R)` for a nonzero number `c`, as SymPy's expansion
+    (`mat_expand` for matrices) computes, e.g. `x - y = 0 → y = x`,
+    `2*x = 2*y + 4 → x - 2 = y` and `X.T*(y - X*bh) = 0 → X.T*X*bh =
+    X.T*y` (the normal equations).  Only a number is a multiple: `a*b =
+    a*c` does not follow from `b - c = 0` this way (`a` may be 0).  The
+    trust is in SymPy, as with `by_cas`; `explain()` shows each such
+    step on a line `linear: ...`.
   * `depth` limits the length of a proof, and `max_nodes` the number
     of proofstates explored.  A proof search that fails may take time
     until it reaches the limits.
@@ -799,6 +808,9 @@ the assumptions are named `h1`, `h2`, ... (or by `assume`), and
     the lemmas did not chain at the fixed variables a b c; nothing
     proves ...".
   * `print(proof)` shows the proof as text.
+  * In `have` and `show`, `by_auto("h1")` names a fact to use (also
+    inside `by_steps`): it is added to `using`, as a premise of the
+    step.  Outside a `Proof`, a name is an error.
 
 In formulas of a `Proof`, the names of `xs` are the fixed variables.
 The assumptions are named in the order written (since 0.29.0; before,
@@ -832,6 +844,21 @@ proof le_congr: ∀A B P. mat_le(A, B) → mat_le(P.T*A*P, P.T*B*P)
   show mat_le(P.T*A*P, P.T*B*P)
       using f  by auto(le_def)
 qed
+
+```
+
+Moving terms across `=` by `by_auto` (the `linear:` line of
+`explain()` says how a step was closed):
+
+```python
+>>> pf = Proof("move", "∀a b. a - 2*b = 0 → (a - b)**2 = b**2")
+>>> pf.have("e", "a = 2*b", by_auto("h1"), using=[])
+>>> move = pf.show(by_rewrite_asm("e"), using=["e"])
+>>> print(move.explain())
+theorem move: ∀a b. a - 2*b = 0 → (a - b)**2 = b**2
+  proof: structured proof (2 steps)
+    linear: a = 2*b from a - 2*b = 0, as A - B = 1*(L - R) by SymPy's expansion (in e)
+  verified: yes
 
 ```
 

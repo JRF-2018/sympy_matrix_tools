@@ -5,6 +5,23 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.54.0] - 2026-12-08
+
+### Added
+- `by_auto` moves terms across `=`: a subgoal `H → A = B` with an
+  equation `L = R` among `H` is proved when `A - B = c*(L - R)` for a
+  nonzero number `c`, as SymPy's expansion (`mat_expand` for
+  matrices) computes, e.g. `X.T*(y - X*bh) = 0 → X.T*X*bh = X.T*y`
+  (the normal equations) and `2*x = 2*y + 4 → x - 2 = y`.  Only a
+  number is a multiple.  `explain()` shows each such step on a line
+  `linear: ...` (also for the steps of a `Proof`).
+  `logic_tools.linear_multiple` and `iter_linear_equations` are the
+  parts.
+- In a `Proof`, `by_auto("h1")` names a fact to use (also inside
+  `by_steps`, `by_each`, ...): it is added to `using` of the step.
+  Outside a `Proof`, a name is a `ValueError`.
+
+
 ## [0.53.1] - 2026-12-08
 
 ### Fixed

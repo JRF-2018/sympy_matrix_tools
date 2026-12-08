@@ -614,6 +614,12 @@ Limits to tell the user about:
     to that entry as one term: `Trace(2*x.T*M*x)` is not
     `2*Trace(x.T*M*x)`; `by_cas("doit")` (with `asm=` for an
     assumption) pulls scalars and sums out of the trace.
+  * Moving terms across `=` is built into `by_auto` (since 0.54.0):
+    from `X.T*(y - X*bh) = 0`, `pf.have("ne", "X.T*X*bh = X.T*y",
+    by_auto("h1"))` proves the normal equations (the difference of
+    the sides is a nonzero number times that of the assumption, by
+    SymPy's expansion; `explain()` shows a `linear:` line).  It does
+    not divide by a symbol or a matrix.
   * Proof by contradiction about inequalities: `by_auto(ccontr, W)`
     proves `[a <= 0]` from a rule `W` that derives `[a <= 0]` from
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split

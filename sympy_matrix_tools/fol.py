@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
+__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
 
 import itertools
 import re
@@ -51,7 +51,8 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     rewrite_goal, rewrite_goal_by_assumption, cas_goal, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
-    formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal
+    formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal, \
+    iter_linear_equations
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -379,6 +380,7 @@ class Theorem:
             self.verified = True
             return True
         _failure[0] = None
+        del _notes[:]
         z0 = make_proofstate(self.statement)
         if verbose:
             print("%s: %s" % (self.name, formula_str(self.statement)))
@@ -417,6 +419,7 @@ class Theorem:
         z = melt_theorem(z)
         if and_implication_normal_form(z) != self.statement:
             raise ValueError("%s: the proof proved %s." % (self.name, z))
+        self.notes = list(dict.fromkeys(_notes))
         self.verified = True
         return True
 
@@ -1042,6 +1045,12 @@ class Theorem:
             how = getattr(self, 'given_how', None) or how
             if how:
                 lines.append("  proof: %s" % how)
+            for n in getattr(self, 'notes', ()):
+                lines.append("    %s" % n)
+            for l in self.uses_lemmas():
+                for n in getattr(l, 'notes', ()):
+                    lines.append("    %s (in %s)"
+                                 % (n, l.name.split(".", 1)[-1]))
             for a, b in getattr(self, '_circular', ()):
                 lines.append("  circular: %s := %s, which rests on %s"
                              % (a, b, a))
@@ -1069,6 +1078,13 @@ class Theorem:
         lines.append("  verified: %s" % ("yes" if self.is_verified()
                                          else "no"))
         return "\n".join(lines)
+
+    def uses_lemmas (self):
+        # The lemmas of the structured proof of this theorem.
+        return [u for u in getattr(self.proof, 'uses', ())
+                if isinstance(u, Theorem)
+                and getattr(u, 'lemma_of', None) == self.name
+                and u.kind == "theorem"]
 
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
@@ -1295,6 +1311,7 @@ def _forward (t, tactic):
     # Proof).
     if hasattr(tactic, 'resolve'):
         t.resolve = tactic.resolve
+    t.fact_names = list(getattr(tactic, 'fact_names', ()))
     return t
 
 
@@ -1413,30 +1430,68 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
     whose conclusion does not show y.  A goal ⊥ with a premise that is an inequality is always
     tried as the complementary inequality (a <= b for a > b).
     """
+    # In a Proof, a name of a fact (by_auto("h1")) adds the fact to
+    # the facts used, as a premise (see Proof.have).
+    names = [r for r in rules if isinstance(r, str) and _is_name(r)]
+    rules = tuple(r for r in rules if r not in names)
     elims = [e for e in (_elim_rule(r, safe) for r in rules)
              if e is not None]
+    resolved = [False]
     def proof (z):
+        if names and not resolved[0]:
+            raise ValueError("by_auto(%s): a name of a fact works only in"
+                             " a Proof (have or show)."
+                             % ", ".join(repr(u) for u in names))
         # A rule that is the subgoal itself (e.g. one with function
         # variables, which resolution lifts badly).
         for r in rules:
             y = _close_by(z, _st(r))
             if y is not None and not get_syms_prems_concl(y)[1]:
                 return y
-        return auto(z, _rules(list(rules) + elims), depth=depth,
-                    max_nodes=max_nodes,
+        path = auto(z, _rules(list(rules) + elims), depth=depth,
+                    max_nodes=max_nodes, trace=True,
                     safe=[(_st(r), i) for r, i in safe], forward=forward)
+        if path is None:
+            return None
+        _note_linear(path)
+        return path[-1]
     fopt = ["forward=True"] if forward else []
-    desc = "auto(%s)" % ", ".join([_name(r) for r in rules] + fopt)
+    desc = "auto(%s)" % ", ".join(names + [_name(r) for r in rules] + fopt)
     cond = index
     if cond is not None:
         whole = proof
         def proof (z):
             i = _pick(z, cond)
             return None if i is None else _focus_step(whole, z, i)
-        desc = "auto(%s)" % ", ".join([_name(r) for r in rules] + fopt
+        desc = "auto(%s)" % ", ".join(names + [_name(r) for r in rules]
+                                      + fopt
                                       + ["index=%s" % _index_str(index)])
-    return _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
-                   cond)
+    t = _tactic(proof, desc, list(rules) + [r for r, i in safe] + elims,
+                cond)
+    t.fact_names = names
+    def resolve (facts):
+        resolved[0] = True
+    t.resolve = resolve
+    return t
+
+
+def _is_name (text):
+    return re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", text) is not None
+
+
+# The steps closed by linear_multiple (moving terms across =) in the
+# last verify, for explain.
+_notes = []
+
+
+def _note_linear (path):
+    for p, q in zip(path, path[1:]):
+        for r, (g, h, c) in iter_linear_equations(p):
+            if r == q:
+                _notes.append("linear: %s from %s, as A - B = %s*(L - R)"
+                              " by SymPy's expansion"
+                              % (formula_str(g), formula_str(h), c))
+                break
 
 
 def by_rule (th, index=0, num=0):
@@ -2017,6 +2072,8 @@ def by_steps (*tactics):
     r = _tactic(proof, "; ".join(getattr(t, 'desc', '?')
                                  for t in tactics), uses)
     r.steps = tactics
+    r.fact_names = sum([list(getattr(t, 'fact_names', ()))
+                        for t in tactics], [])
     def resolve (facts):
         for t in tactics:
             if hasattr(t, 'resolve'):
@@ -2171,6 +2228,9 @@ class Proof:
         if isinstance(formula, str):
             formula = parse_formula(formula, symbols=self.symbols)
         used = list(self.facts) if using is None else list(using)
+        for u in getattr(by, 'fact_names', ()):
+            if u not in used:
+                used.append(u)
         for u in used:
             if u not in self.facts:
                 raise ValueError("No fact named %s." % u)
