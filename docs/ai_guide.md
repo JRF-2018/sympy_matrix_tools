@@ -530,6 +530,12 @@ Limits to tell the user about:
 
   * `Eq(Grad(...), ZeroMatrix(...))` evaluates the gradient; pass
     `evaluate=False`.
+  * In a formula string, `M = 0` of a matrix `M` is `M = ZeroMatrix`
+    (0.53.0); before, SymPy made it `False` and a theorem with it as a
+    premise was `True` whatever it said.  A theorem whose statement
+    SymPy computes to `True` this way warns.
+  * Patterns read `_` as a matrix too: `at="Trace(_)"`,
+    `at="…(X.T*_)"` (a product with the factors `X.T`, then one more).
   * `Grad(f, x)` needs `f` written explicitly in `x`; a symbol defined
     by `Derivation.define` is independent of `x` inside `Grad`.
   * `Q` is SymPy's assumption namespace (`Q.invertible(K)`); do not

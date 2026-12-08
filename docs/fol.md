@@ -395,7 +395,12 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 objects.  A bound variable whose name is in `symbols` is that object,
 so `∀M. ...` binds a `MatrixSymbol` `M`.  Put the dimensions (here
 `n`) in `symbols` too, for terms such as `ZeroMatrix(n, n)`.  `s = t`
-is the equation `Eq(s, t)`.
+is the equation `Eq(s, t)`.  `M = 0` (or `0 = M`) of a matrix `M` is
+`M = ZeroMatrix` of its shape; another equation of a matrix and a
+scalar, or of matrices of different shapes, is an error, since SymPy
+would make it `False` (and a premise `False` makes a statement `True`
+whatever it concludes).  A `Theorem` whose statement SymPy computes to
+`True` because an equation in it became `True` or `False` warns.
 
 An explicit matrix such as `Matrix([[1, 1], [0, 1]])` may appear in a
 formula, in a string (`"∀k. P(k) = Matrix([[1, k], [0, 1]])"`, `eye(2)`,
@@ -516,6 +521,15 @@ proof but the sign that the subgoal is false.
     with the default `occurrence` (not with `at=`, `"any"` or
     `"all"`).  A matrix metavariable takes only matrices of its
     shape: `?M` of `∀M. M*y = y` (n×n) does not take `x.T*M` (1×n).
+    Inside the regions of `at=`, it is tried in the same way.
+  * Patterns (of `at=`, `index` and `asm=`) work with matrices: `_`
+    and `?x` are read as scalars, and also as matrices of any shape,
+    so `Trace(_)`, `X.T*_` and `Trace(…(X.T*_))` find matrix terms.
+    A product in a pattern also matches consecutive factors of a
+    longer product (`X.T*_` matches `b.T*X.T*(y - X*bh)`, as the
+    product that contains them), with one factor for each `_`.  E.g.
+    `by_rewrite_asm(0, at="…(X.T*_)")` rewrites by `X.T*(y - X*bh) =
+    0` where a product with `X.T` is.
   * `asm=` of `by_rewrite` and `by_rewrite_asm` rewrites a premise of
     the subgoal instead of its conclusion (`rw ... at h` of Lean): its
     number, a pattern of it (`asm="G(m(_, _))"`), the formula, or in a

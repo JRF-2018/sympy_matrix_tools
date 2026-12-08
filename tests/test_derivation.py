@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.12.0' # Time-stamp: <2026-12-04T06:38:44Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 from sympy import symbols, MatrixSymbol, Eq, ZeroMatrix, Symbol, Q, \
     Identity
@@ -50,6 +50,25 @@ def test_open_obligation ():
     assert d.check(trials=2)
     assert d.summary()["open_obligations"] == 1
     assert "obligation Q.invertible(K): OPEN" in d.report()
+    # The ledger theorem takes the open obligation as a premise
+    # (0.53.0).
+    th = d.theorem("x_sol")
+    assert "invertible(K) ∧" in str(th)
+    assert th.verify()
+
+
+def test_obligation_of_a_multiple ():
+    # 2*K*x + c = 0: the obligation is Q.invertible(K), discharged by
+    # the hypothesis (0.53.0).
+    d = Derivation("multiple")
+    d.define(K, B.T*W*B, "K_def")
+    d.hypothesis(Q.invertible(K), "K_inv")
+    d.hypothesis(Eq(2*K*x + B.T*p, ZeroMatrix(m, 1)), "eq")
+    d.solve_linear("x_sol", "eq", x)
+    assert d.check(trials=2)
+    assert d.summary()["open_obligations"] == 0
+    assert "obligation Q.invertible(K): by K_inv" in d.report() \
+        or "Q.invertible(K)" in d.report()
 
 
 def test_scalar_steps ():

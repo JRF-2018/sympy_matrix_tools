@@ -5,6 +5,34 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.53.0] - 2026-12-08
+
+### Fixed
+- In a formula string, `M = 0` of a matrix `M` was `Eq(M, 0)`, which
+  SymPy makes `False`, so a theorem with it as a premise was `True`
+  and "proved" by anything.  It is now `M = ZeroMatrix` of the shape
+  of `M` (`0 = M` too).  Another equation of a matrix and a scalar, or
+  of matrices of different shapes, is a `FormulaSyntaxError` (with the
+  name of the theorem).
+- A ledger theorem (`Derivation.theorem`) of a fact with an open
+  obligation (e.g. `Q.invertible(K)` of `solve_linear` without a
+  hypothesis) now has the obligation among its premises; before, it
+  claimed the fact without it.
+- Patterns of `at=`, `index` and `asm=` did not work with matrices:
+  `Trace(_)` was read as a predicate and `_` only as a scalar.  Now
+  `_` and `?x` are also read as matrices of any shape, a name of a
+  SymPy class (`Trace`, `Transpose`, ...) is a term, and a product in
+  a pattern matches consecutive factors of a longer product (`X.T*_`
+  in `b.T*X.T*(y - X*bh)`).  A rewrite inside the regions of `at=`
+  also rewrites a product of consecutive factors, as without `at=`.
+
+### Added
+- A `Theorem` whose statement SymPy computes to `True` because an
+  equation with symbols in it became `True` or `False` warns.
+- `solve_linear`: for `c*K` with a nonzero number `c` (e.g. `2*K`),
+  the obligation is `Q.invertible(K)`.
+
+
 ## [0.52.0] - 2026-12-08
 
 ### Fixed

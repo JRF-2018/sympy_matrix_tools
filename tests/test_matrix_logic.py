@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -497,15 +497,22 @@ def test_where_a_proof_stops (capsys):
 def test_axioms_computed_by_sympy ():
     # An axiom that SymPy computes to False is an error, one that it
     # computes to True a warning.
-    from sympy import MatrixSymbol
+    from sympy import MatrixSymbol, srepr
     from sympy_matrix_tools import MatrixFunction
     P = MatrixFunction("P", 2, 2)
     A, B = MatrixSymbol("A", 2, 2), MatrixSymbol("B", 2, 2)
     T = {"P": P, "A": A, "B": B}
-    with pytest.raises(ValueError, match="False as SymPy computes it"):
+    # (Since 0.53.0 the parser refuses a matrix = scalar, and reads
+    # M = 0 as M = ZeroMatrix.)
+    with pytest.raises(ValueError, match="bad2: .*SymPy makes False"):
         Theorem("bad2", "P(0) = 5", axiom=True, symbols=T)
+    z = Theorem("z", "P(0) = 0", axiom=True, symbols=T)
+    assert "ZeroMatrix" in srepr(z.statement)
     with pytest.raises(ValueError, match="bad"):
         Theorem("bad", "P(0) = Matrix([[1, 2, 3]])", axiom=True, symbols=T)
+    from sympy import Eq, ZeroMatrix
+    with pytest.raises(ValueError, match="False as SymPy computes it"):
+        Theorem("bad3", Eq(A, 5), axiom=True)
     with pytest.warns(UserWarning, match="Determinant"):
         Theorem("det_mul", "∀A B. det(A * B) = det(A) * det(B)", axiom=True,
                 symbols=T)
@@ -996,3 +1003,69 @@ def test_entry_of_unit_vectors ():
                 "i <= n - 1), (0, True)) = M[i, j]",
                 by_steps(by_rewrite(pw2, side=by_auto()), by_auto()),
                 symbols=S2).verify()
+
+
+def test_matrix_equation_zero ():
+    # M = 0 of a matrix M is M = ZeroMatrix (0.53.0); a matrix = a
+    # scalar or a shape mismatch is an error; a theorem that SymPy
+    # makes True by such an equation warns.
+    import warnings
+    from sympy import srepr
+    from sympy_matrix_tools.fol import Theorem, by_auto
+    from sympy_matrix_tools.logic_parser import FormulaSyntaxError
+    X = MatrixSymbol("X", 3, 2)
+    y = MatrixSymbol("y", 3, 1)
+    S = {"X": X, "y": y}
+    f = parse_formula("X.T*y = 0 → P(y)", symbols=S)
+    assert "ZeroMatrix(Integer(2), Integer(1))" in srepr(f)
+    assert "ZeroMatrix" in srepr(parse_formula("0 = X", symbols=S))
+    for bad in ["X.T*y = 1", "X = y"]:
+        with pytest.raises(FormulaSyntaxError):
+            parse_formula(bad, symbols=S)
+    with pytest.raises(FormulaSyntaxError, match="th: "):
+        Theorem("th", "X = y", axiom=True, symbols=S)
+    x = Symbol("x")
+    with pytest.warns(UserWarning, match="statement is True"):
+        Theorem("t1", "∀x. x = x + 1 → P(x)", by_auto())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Theorem("t2", "A → A", by_auto())
+        Theorem("t3", "0 = 1 → P(a)", by_auto())
+
+
+def test_at_matrix_patterns ():
+    # at= and index= patterns with matrices (0.53.0): _ is also read as
+    # a matrix (Trace(_)), and a product matches consecutive factors
+    # of a longer one (X.T*_ in b.T*X.T*(y - X*bh)).
+    from sympy_matrix_tools.fol import Theorem, by_steps, by_rewrite_asm, \
+        by_cas, by_auto
+    from sympy_matrix_tools.logic_parser import region_matcher, \
+        match_pattern
+    from sympy_matrix_tools.logic_tools import _positions
+    p = Symbol("p", integer=True, positive=True)
+    X = MatrixSymbol("X", p + 1, p)
+    y = MatrixSymbol("y", p + 1, 1)
+    b, bh = MatrixSymbol("b", p, 1), MatrixSymbol("bh", p, 1)
+    S = {"X": X, "y": y, "b": b, "bh": bh}
+    z = parse_formula("[Trace(b.T*X.T*(y - X*bh)) >= Trace(bh.T*bh)]",
+                      symbols=S)
+    def places (pat):
+        f = region_matcher(pat, z, S)
+        return [str(u) for q, u, bd in _positions(z) if f(u)]
+    assert places("Trace(_)") == ["Trace(b.T*X.T*(-X*bh + y))",
+                                  "Trace(bh.T*bh)"]
+    assert places("X.T*_") == ["b.T*X.T*(-X*bh + y)"]
+    assert places("Trace(…(X.T*_))") == ["Trace(b.T*X.T*(-X*bh + y))"]
+    assert match_pattern("…(Trace(_))", z, S)
+    # Rewriting by an assumption at such a place.
+    from sympy_matrix_tools import proofstate_str
+    z0 = make_proofstate(parse_formula(
+        "X.T*(y - X*bh) = 0 → [Trace(b.T*X.T*(y - X*bh)) + "
+        "Trace(bh.T*bh) >= Trace(bh.T*bh)]", symbols=S))
+    for at in ["…(X.T*_)", "Trace(…(X.T*_))", "X.T*_"]:
+        z1 = by_steps(by_rewrite_asm(0, at=at), by_cas("doit"))(z0)
+        assert "⊢ Trace(bh.T*bh) >= Trace(bh.T*bh)" in proofstate_str(z1)
+    with pytest.raises(ValueError, match="matches no place"):
+        Theorem("t", "X.T*(y - X*bh) = 0 → [Trace(b.T*X.T*(y - X*bh)) "
+                ">= 0]", by_rewrite_asm(0, at="…(y.T*_)"),
+                symbols=S).verify()

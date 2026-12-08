@@ -28,7 +28,9 @@ with random values, so that a wrong step is found at once.
     of each step exactly. It finds wrong steps whoever wrote them: a
     human, an AI or a buggy CAS.
   * `solve_linear` records the invertibility it needs as an
-    obligation, which is discharged by a hypothesis or left open.
+    obligation, which is discharged by a hypothesis or left open.  For
+    `2*K*x + c = 0` the obligation is `Q.invertible(K)` (a nonzero
+    number times `K`).
 
 | Name | Purpose |
 |---|---|
@@ -202,7 +204,8 @@ t)` written directly is SymPy's scalar `Derivative`, not a matrix.
 algebra derived in a ledger, e.g. by `by_rewrite`.  The statement is
 `∀vs. (hypotheses → lhs = rhs)`, where `vs` are the symbols and
 matrices of the fact (not the dimensions) and the hypotheses are those
-the fact rests on.  `verify()` of the theorem requires that every step
+the fact rests on, with its open obligations (e.g. `invertible(K)` of
+`solve_linear` without a hypothesis `Q.invertible(K)`).  `verify()` of the theorem requires that every step
 is justified and checked symbolically, and that no numerical check
 fails.
 

@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.52.0' # Time-stamp: <2026-12-08T10:23:18Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 import itertools
 import re
@@ -305,12 +305,18 @@ class Theorem:
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
         self._symbols = symbols
+        evaluated = []
         if isinstance(statement, str):
             # e.g. "∀x. P(x) → (∃y. P(y))"; see parse_formula.
-            from .logic_parser import parse_formula
+            from .logic_parser import parse_formula, _last_evaluated
             _no_turnstile(statement)
             self.source = " ".join(statement.split())
-            statement = parse_formula(statement, symbols=symbols)
+            from .logic_parser import FormulaSyntaxError
+            try:
+                statement = parse_formula(statement, symbols=symbols)
+            except FormulaSyntaxError as e:
+                raise FormulaSyntaxError("%s: %s" % (name, e)) from None
+            evaluated = list(_last_evaluated)
         self.name = name
         _check_bound_shapes(name, statement)
         # The statement as written, for printing.
@@ -340,6 +346,14 @@ class Theorem:
                     "%s: the axiom is True as SymPy computes it, so it "
                     "says nothing (e.g. det is computed; use Determinant "
                     "to keep the form)." % name, stacklevel=2)
+        elif self.kind == "theorem" and self.statement == True \
+                and evaluated:
+            # E.g. a premise that SymPy made False, which makes the
+            # statement True whatever the conclusion.
+            warnings.warn(
+                "%s: the statement is True as SymPy computes it (%s), "
+                "so its proof shows nothing." % (name, ", ".join(evaluated)),
+                stacklevel=_user_stacklevel())
 
     def verify (self, verbose=False):
         """Run the proof (once) and check that it proves the

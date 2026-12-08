@@ -19,12 +19,12 @@ whoever wrote them, a human, an AI or a buggy CAS.
 As in the calc of Lean, the intermediate expressions are written in
 the script, so that the script can be read without running it.
 """
-__version__ = '0.13.0' # Time-stamp: <2026-12-04T07:52:42Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 import random
 from sympy import Basic, Eq, Symbol, MatrixSymbol, MatrixExpr, \
     ImmutableMatrix, Matrix, Rational, Integer, ZeroMatrix, Identity, \
-    MatAdd, MatMul, MatPow, Add, Q, diff, sympify, Dummy, Lambda, Derivative, \
+    MatAdd, MatMul, MatPow, Add, Mul, Q, diff, sympify, Dummy, Lambda, Derivative, \
     Subs, Implies, And
 from sympy import latex as _latex
 from sympy.assumptions.assume import AppliedPredicate
@@ -470,7 +470,8 @@ class Derivation:
 
         The invertibility of K is an obligation.  It is discharged by
         a hypothesis Q.invertible(K), where K may be written by a
-        defined symbol.  If K is a defined expression, the defined
+        defined symbol.  For K = c*M with a nonzero number c (e.g. 2*M),
+        the obligation is Q.invertible(M).  If K is a defined expression, the defined
         symbol is used in the solution.
         """
         prop = self.facts[fact_name].prop
@@ -496,11 +497,22 @@ class Derivation:
         K = MatAdd(*K).doit() if len(K) > 1 else K[0]
         c = MatAdd(*c).doit() if len(c) > 1 else \
             (c[0] if c else ZeroMatrix(*x.shape))
-        Ksym = K
+        # A nonzero number times a matrix (2*K) is invertible when the
+        # matrix is: the obligation is on the matrix.
+        coef, core = 1, K
+        if isinstance(K, MatMul):
+            sc = [a for a in K.args if not getattr(a, 'is_Matrix', False)]
+            ms = [a for a in K.args if getattr(a, 'is_Matrix', False)]
+            c0 = Mul(*sc)
+            if sc and ms and c0.is_number and c0.is_zero is False:
+                coef, core = c0, MatMul(*ms).doit()
+        Ksym = core
         for f in self.facts.values():
-            if f.kind == "definition" and symbolic_equal(f.prop.rhs, K):
+            if f.kind == "definition" and symbolic_equal(f.prop.rhs, core):
                 Ksym = f.prop.lhs
         obligation = Q.invertible(Ksym)
+        K = core
+        Ksym = coef * Ksym if coef != 1 else Ksym
         by = None
         for f in self.facts.values():
             if f.kind == "hypothesis" and f.prop == obligation:
@@ -938,7 +950,8 @@ class Derivation:
         kind "ledger": ForAll vs. (hypotheses -> Eq(lhs, rhs)).
 
         The hypotheses and definitions that the fact rests on become
-        premises.  vs are the symbols and matrices in it (not the
+        premises, and so do its open obligations (e.g. the
+        invertibility of solve_linear without a hypothesis).  vs are the symbols and matrices in it (not the
         dimensions), unless over gives them.  verify() requires that
         every step of the fact (and of the derived facts it rests on)
         is justified and checked symbolically, and that no numerical
@@ -949,8 +962,17 @@ class Derivation:
         f = self.facts[name]
         if f.kind != "derived":
             raise ValueError("%s is not a derived fact." % name)
-        hyps = [self.facts[n].prop for n in self._closure(name)
-                if self.facts[n].kind in ("hypothesis", "definition")]
+        closure = self._closure(name)
+        # The open obligations (e.g. Q.invertible(K) of solve_linear
+        # without a hypothesis) are premises too: the fact is shown
+        # only under them.
+        hyps = []
+        for n in closure:
+            for p, by in self.facts[n].obligations:
+                if by is None and p not in hyps:
+                    hyps.append(p)
+        hyps += [self.facts[n].prop for n in closure
+                 if self.facts[n].kind in ("hypothesis", "definition")]
         prop = Eq(f.prop.lhs, f.prop.rhs)
         body = Implies(And(*hyps), prop) if hyps else prop
         if over is None:

@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 import re
 import itertools
@@ -377,6 +377,25 @@ class Somewhere (Function):
     (see match_pattern)."""
 
 
+class MatrixSomewhere (Somewhere):
+    """…(p) where a matrix is (in the reading of a pattern with matrix
+    _'s): a matrix that contains an instance of p, e.g. Trace(…(X.T*_))."""
+    is_Matrix = True
+    is_square = None
+
+    @property
+    def shape (self):
+        return (Symbol("_some_rows"), Symbol("_some_cols"))
+
+    @property
+    def rows (self):
+        return self.shape[0]
+
+    @property
+    def cols (self):
+        return self.shape[1]
+
+
 class EqHead (Basic):
     """= in …(=) of a pattern: the head of an equation, a place of its
     own beside its sides (as the predicate Q of Q(a) is)."""
@@ -414,19 +433,31 @@ class _Builder:
         # of a proofstate).
         self.pattern = pattern
         self.anon = 0
+        # Equations with symbols that SymPy computed to True or False.
+        self.evaluated = []
         # In a pattern, a name x without a number at its end is any of
         # the symbols x, x1, x11, ... of the formula (families), each
         # occurrence anew: a Wild whose value must be one of them
         # (restrict).
         self.families = {}
         self.restrict = {}
+        # _ and ?x are matrices (see wild).
+        self.matrix_wild = False
 
     def wild (self, name, boolean):
         key = (name, boolean)
         if key not in self.wilds:
             n = "_pat_" + name if self.pattern else name
-            self.wilds[key] = Wild(n, boolean=True) if boolean \
-                else Wild(n)
+            if boolean:
+                w = Wild(n, boolean=True)
+            elif self.matrix_wild:
+                # A matrix of any shape (the reading of a pattern
+                # where _ and ?x are matrices, e.g. Trace(_), X.T*_).
+                from .matrix_symbol import MatrixWild
+                w = MatrixWild(n, Wild(n + "_rows"), Wild(n + "_cols"))
+            else:
+                w = Wild(n)
+            self.wilds[key] = w
         return self.wilds[key]
 
     def fresh (self, boolean):
@@ -439,6 +470,10 @@ class _Builder:
         t = tree[0]
         if t == 'pred' and not tree[2]:
             h = env.get(tree[1], self.symbols.get(tree[1]))
+            if h is None and tree[1] not in self.families:
+                # A class of SymPy, e.g. Trace(_) or Transpose(_).
+                import sympy
+                h = getattr(sympy, tree[1], None)
             if isinstance(h, type) and not issubclass(h, Boolean):
                 return False                # a function, e.g. inv
             return True
@@ -491,7 +526,8 @@ class _Builder:
             if not self.pattern:
                 raise FormulaSyntaxError("…() is for patterns: %r" % text)
             text = _SOME.sub("__some(", text)
-            local['__some'] = Somewhere
+            local['__some'] = MatrixSomewhere if self.matrix_wild \
+                else Somewhere
             # = alone as an argument of …(): the head of an equation.
             text = re.sub(r'(?<=[(,])\s*=\s*(?=[,)])', "__eqhead", text)
             local['__eqhead'] = EqHead()
@@ -572,11 +608,15 @@ class _Builder:
             return FrozenGoal(self.build(node[1], env))
         if t == 'bot':
             return Bot
-        if t == 'eq':
-            return Eq(self.term(node[1], env), self.term(node[2], env))
-        if t == 'ne':
+        if t in ('eq', 'ne'):
+            l, r = self.term(node[1], env), self.term(node[2], env)
+            e = _matrix_eq(l, r)
+            if isinstance(e, BooleanAtom) and (
+                    getattr(l, 'free_symbols', None)
+                    or getattr(r, 'free_symbols', None)):
+                self.evaluated.append("%s = %s is %s" % (l, r, e))
             # s ≠ t is ¬(s = t), as written with ¬.
-            return neg(Eq(self.term(node[1], env), self.term(node[2], env)))
+            return e if t == 'eq' else neg(e)
         if t in ('in', 'notin'):
             r = Contains(self.term(node[1], env), self.set_term(node[2], env))
             return r if t == 'in' else neg(r)
@@ -697,7 +737,44 @@ def parse_formula (text, symbols=None, predicates=None):
     Q.ForAll(Lambda(A, Implies(Implies(Implies(A, Bot), Bot), A)))
     """
     tree = _Parser(text).parse()
-    return _Builder(symbols, predicates).build(tree, {})
+    b = _Builder(symbols, predicates)
+    f = b.build(tree, {})
+    _last_evaluated[:] = b.evaluated
+    return f
+
+
+# The equations of the last parse_formula that SymPy computed to True
+# or False (Theorem warns about them).
+_last_evaluated = []
+
+
+def _matrix_eq (l, r):
+    """Eq(l, r), where 0 beside a matrix is the zero matrix of its shape
+    (M = 0 is M = ZeroMatrix): SymPy makes an equation of a matrix and
+    a scalar False, which would make the formula say nothing.  Other
+    equations of a matrix and a scalar, or of matrices of different
+    shapes, are an error."""
+    from sympy import ZeroMatrix
+    lm = bool(getattr(l, 'is_Matrix', False))
+    rm = bool(getattr(r, 'is_Matrix', False))
+    if lm != rm:
+        m, z = (l, r) if lm else (r, l)
+        if z == 0:
+            zm = ZeroMatrix(*m.shape)
+            return Eq(m, zm) if lm else Eq(zm, m)
+        raise FormulaSyntaxError(
+            "%s = %s is an equation of a matrix and a scalar, which SymPy "
+            "makes False." % (l, r))
+    if lm and rm:
+        try:
+            same = tuple(l.shape) == tuple(r.shape)
+        except Exception:
+            same = True
+        if same is False:
+            raise FormulaSyntaxError(
+                "%s = %s: the shapes %s and %s differ." % (
+                    l, r, tuple(l.shape), tuple(r.shape)))
+    return Eq(l, r)
 
 
 def written_premises (text, symbols=None):
@@ -750,10 +827,11 @@ def _pattern_symbols (z):
     return d
 
 
-def _pattern_builder (z, symbols):
+def _pattern_builder (z, symbols, matrix_wild=False):
     names = _pattern_symbols(z)
     names.update(symbols or {})
     b = _Builder(names, None, pattern=True)
+    b.matrix_wild = matrix_wild
     for a in z.atoms(Symbol, MatrixSymbol):
         if not isinstance(a, Wild):
             b.families.setdefault(_base_name(a.name), []).append(a)
@@ -911,9 +989,18 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
             yield sigma
         return
     if not _has_some(p):
+        found = False
         for d in _unifiers(p, t, sigma, ws, restrict):
             if _scope_ok(d, bound):
+                found = True
                 yield d
+        if not found:
+            # A product of matrices matches consecutive factors of a
+            # longer product: X.T*_ in b.T*X.T*(y - X*bh).
+            for u in _sub_products(p, t):
+                for d in _unifiers(p, u, sigma, ws, restrict):
+                    if _scope_ok(d, bound):
+                        yield d
         return
     if isinstance(p, (Somewhere, SomewhereFormula)):
         if len(p.args) == 1 and not isinstance(p.args[0], EqHead):
@@ -955,6 +1042,29 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
     for ta in orders:
         yield from _pm_args(list(p.args), list(ta), sigma, ws, restrict,
                             bound)
+
+
+def _sub_products (p, t):
+    # The products of consecutive matrix factors of t (a MatMul) with
+    # as many factors as the pattern p (a MatMul without a number),
+    # other than t itself.
+    from sympy import MatMul
+    if not (isinstance(p, MatMul) and isinstance(t, MatMul)):
+        return
+    pc, pm = p.as_coeff_matrices()
+    if pc != 1:
+        return
+    tc, tm = t.as_coeff_matrices()
+    k = len(pm)
+    if len(tm) <= k and tc == 1:
+        return
+    for i in range(len(tm) - k + 1):
+        if tc == 1 and k == len(tm):
+            continue
+        try:
+            yield MatMul(*tm[i:i + k])
+        except Exception:
+            continue
 
 
 def _pm_args (ps, ts, sigma, ws, restrict, bound):
@@ -1025,9 +1135,29 @@ def match_pattern (text, z, symbols=None):
     >>> match_pattern("…(?x = e, P(inv(?x)))", z), match_pattern("…(e, e)", z)
     (True, False)
     """
-    from .logic_tools import get_syms_prems_concl
     tree = _parse_pattern(text)
-    b = _pattern_builder(z, symbols)
+    err = None
+    for mw in (False, True):
+        # _ and ?x as scalars, or else as matrices (see _any_reading);
+        # a reading that SymPy refuses is left out.
+        try:
+            if _match_tree(tree, z, symbols, mw):
+                return True
+            err = False
+        except FormulaSyntaxError:
+            if not mw:
+                raise
+        except (TypeError, ValueError, AttributeError) as e:
+            if err is None:
+                err = e
+    if err:
+        raise err
+    return False
+
+
+def _match_tree (tree, z, symbols, matrix_wild):
+    from .logic_tools import get_syms_prems_concl
+    b = _pattern_builder(z, symbols, matrix_wild=matrix_wild)
     vs, prems, concl = get_syms_prems_concl(z)
     env = {}
 
@@ -1162,11 +1292,34 @@ def region_matcher (text, z, symbols=None):
         formula = False
     if not formula:
         return term_matcher(text, z, symbols)
-    pat = b.build(tree, {})
-    ws = pat.atoms(Wild)
+    return _any_reading(lambda b: b.build(tree, {}), z, symbols)
+
+
+def _any_reading (make, z, symbols):
+    # The predicate "u matches the pattern made by make(builder)" with
+    # _ and ?x read as scalars, or else as matrices of any shape (so
+    # that Trace(_) and X.T*_ work with matrices).  A reading that
+    # SymPy refuses (e.g. Trace of a scalar) is left out.
+    pats = []
+    for mw in (False, True):
+        b = _pattern_builder(z, symbols, matrix_wild=mw)
+        try:
+            pat = make(b)
+        except FormulaSyntaxError:
+            if not mw:
+                raise
+            continue
+        except (TypeError, ValueError, AttributeError) as e:
+            err = e
+            continue
+        if not pat.atoms(Wild) and pats:
+            continue            # the same pattern, without _ or ?x
+        pats.append((pat, pat.atoms(Wild), b.restrict))
+    if not pats:
+        raise err
     def pred (u):
-        return u == pat or next(_pm(pat, u, {}, ws, b.restrict),
-                                None) is not None
+        return any(u == pat or next(_pm(pat, u, {}, ws, r), None)
+                   is not None for pat, ws, r in pats)
     return pred
 
 
@@ -1182,10 +1335,4 @@ def term_matcher (text, z, symbols=None):
     >>> f(F(k1 + 2)), f(F(Symbol("j") + 2))
     (True, False)
     """
-    b = _pattern_builder(z, symbols)
-    pat = b.term(text, {})
-    ws = pat.atoms(Wild)
-    def pred (u):
-        return u == pat or next(_pm(pat, u, {}, ws, b.restrict),
-                                None) is not None
-    return pred
+    return _any_reading(lambda b: b.term(text, {}), z, symbols)

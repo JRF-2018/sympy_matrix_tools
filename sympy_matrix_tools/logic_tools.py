@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
+__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
 
 import re
 import functools
@@ -1540,6 +1540,24 @@ def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
             if not isinstance(i, str):
                 first = (u, i)
                 break
+        if first is None and not bound_why:
+            # As consecutive factors of a MatMul in a region (X.T*(y -
+            # X*bh) in b.T*X.T*(y - X*bh)), the first one found.
+            at_bound = {p: b for p, u, b in _positions(target)}
+            for q in regions:
+                R, bq = _at_path(target, q), at_bound.get(q, frozenset())
+                for u in _subproducts(R):
+                    if u.free_symbols & bq:
+                        continue
+                    i = inst(u, bq)
+                    if isinstance(i, str):
+                        continue
+                    newR = _replace_subproduct(R, u, i[0])
+                    if newR == R:
+                        continue
+                    new = _rewrite_places(target, [q],
+                                          lambda v, b: (newR, []))[0]
+                    return new, i[1]
         if first is None:
             return fail(bound_why[0] if bound_why
                         else "the equation matches nothing")
