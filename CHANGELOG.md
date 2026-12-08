@@ -5,6 +5,30 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.55.0] - 2026-12-08
+
+### Changed
+- A theorem (not an axiom) whose statement SymPy computes to `True`
+  now always warns that its proof shows nothing.  Before 0.55.0, it
+  warned only when an equation with symbols was computed away.  The
+  warning names the terms of a string that lost a variable when SymPy
+  evaluated them (`∀x. x/x = 1`: "(x/x is 1)"); `A → A` warns without
+  a reason.  The steps of a `Proof` do not warn.
+
+### Added
+- `find_countermodel(..., on_limit="stop")`: at a size with more than
+  `max_worlds` worlds, stop with a warning that says the sizes searched
+  and return `None` (the default "error" raises `ValueError` as
+  before).
+
+### Fixed
+- `find_countermodel` with a numeral in a formula (`f(1) = 0`) raised
+  `IndexError` in a world of size 1.  A numeral is the individual of
+  that number, as in `holds`, so the sizes start at the largest
+  numeral + 1.  `holds` with an argument that is not an individual
+  is a `ValueError` that names the application.
+
+
 ## [0.54.0] - 2026-12-08
 
 ### Added

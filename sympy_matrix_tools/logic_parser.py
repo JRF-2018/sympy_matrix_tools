@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.53.1' # Time-stamp: <2026-12-08T11:53:49Z>
+__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
 
 import re
 import itertools
@@ -567,7 +567,21 @@ class _Builder:
         if 'Q' not in local and _Q_CALL.search(text):
             text = _Q_CALL.sub("__Q(", text)
             local['__Q'] = Function("Q")
-        return parse_expr(text, local_dict=local)
+        r = parse_expr(text, local_dict=local)
+        if not self.pattern:
+            self.note_vanished(text, r, local)
+        return r
+
+    def note_vanished (self, text, r, local):
+        # A term where SymPy's evaluation removed a variable, e.g. x/x
+        # is 1 (for the warning of a statement that is True).
+        try:
+            u = parse_expr(text, local_dict=dict(local), evaluate=False)
+            lost = set(u.free_symbols) - set(r.free_symbols)
+        except Exception:
+            return
+        if lost:
+            self.evaluated.append("%s is %s" % (" ".join(text.split()), r))
 
     def set_term (self, text, env):
         # {a, b, c} is FiniteSet(a, b, c) (and {} the empty set);

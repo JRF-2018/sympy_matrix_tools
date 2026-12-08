@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
+__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1027,10 +1027,16 @@ def test_matrix_equation_zero ():
     x = Symbol("x")
     with pytest.warns(UserWarning, match="statement is True"):
         Theorem("t1", "∀x. x = x + 1 → P(x)", by_auto())
+    # Since 0.55.0, any theorem that SymPy computes to True warns,
+    # with the reason if a term or an equation lost its variables.
+    for st in ["A → A", "0 = 1 → P(a)"]:
+        with pytest.warns(UserWarning, match=r"True as SymPy computes it, "):
+            Theorem("t2", st, by_auto())
+    with pytest.warns(UserWarning, match=r"\(x/x is 1\)"):
+        Theorem("div_self", "∀x. x/x = 1", by_auto())
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Theorem("t2", "A → A", by_auto())
-        Theorem("t3", "0 = 1 → P(a)", by_auto())
+        Theorem("t4", "P(a) → P(a)", axiom=False, kind="instance")
 
 
 def test_at_matrix_patterns ():

@@ -175,7 +175,14 @@ An axiom that SymPy computes to `False` (e.g. `P(0) = 5` for a 2×2
 `P(0)`, or a matrix of another shape) is an error, since everything
 would follow from it; one that it computes to `True` (e.g.
 `det(A * B) = det(A) * det(B)`, which SymPy expands) gives a warning,
-since it says nothing.
+since it says nothing.  So does a theorem (not an axiom) that SymPy
+computes to `True` (since 0.55.0, whatever the reason), since its proof
+shows nothing: `∀x. x/x = 1` warns "the statement is True as SymPy
+computes it (x/x is 1), ...", naming the terms that lost a variable
+and the equations computed to `True` or `False`; `A → A` or `(P(a) ∧
+Q(a)) → (Q(a) ∧ P(a))` warns without a reason (SymPy's logic).  The
+steps of a `Proof` (`have`, `show`) do not warn, since a step often
+repeats an assumption; the theorem of the `Proof` does.
 
 `by_auto(*rules, depth=6, max_nodes=2000, safe=())` makes a proof by
 the tactic `auto` (see [logic.md](logic.md)):
@@ -334,7 +341,23 @@ tables too, and `holds(..., domain=...)` takes any individuals, e.g.
 matrices; see "Theories and their models".  Predicate variables are
 not supported, and the number of worlds grows fast (a binary
 predicate has 2**9 tables on 3 individuals, a binary function 3**9);
-`max_worlds` (10**6) limits it.
+`max_worlds` (10**6) limits it: a size with more worlds is a
+`ValueError`, or with `on_limit="stop"`, the search stops there with a
+warning that says the sizes searched ("searched sizes 1 to 2"), and
+returns `None`.
+
+A numeral `0`, `1`, ... in an argument or an equation is the individual
+of that number (the individuals are `0`, ..., `size - 1`), so
+`find_countermodel` starts at the size of the largest numeral + 1, and
+distinct numerals are distinct individuals:
+
+```python
+>>> find_countermodel("¬((∀x. f(x) = 0) ∧ f(1) = 0)")
+(2, {'f': (0, 0)})
+>>> find_countermodel("¬((∀x. f(x) = 0) ∧ f(1) = 1)") is None
+True
+
+```
 
 
 ## A classical theorem
@@ -409,7 +432,8 @@ is the equation `Eq(s, t)`.  `M = 0` (or `0 = M`) of a matrix `M` is
 scalar, or of matrices of different shapes, is an error, since SymPy
 would make it `False` (and a premise `False` makes a statement `True`
 whatever it concludes).  A `Theorem` whose statement SymPy computes to
-`True` because an equation in it became `True` or `False` warns.
+`True` warns (above), e.g. because an equation in it became `True` or
+`False`.
 
 An explicit matrix such as `Matrix([[1, 1], [0, 1]])` may appear in a
 formula, in a string (`"∀k. P(k) = Matrix([[1, k], [0, 1]])"`, `eye(2)`,

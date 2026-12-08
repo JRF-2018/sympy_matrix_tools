@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
+__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1471,3 +1471,23 @@ def test_linear_equations ():
     with pytest.raises(ValueError, match="No fact named h9"):
         Proof("q", "∀x y. x - y = 0 → x = y").have(
             "e", "x = y", by_auto("h9"))
+
+
+def test_countermodel_numerals ():
+    # Numerals are individuals (0.55.0): the sizes start at the largest
+    # numeral + 1; before, f(1) in a world of size 1 was an IndexError.
+    assert find_countermodel("¬((∀x. f(x) = 0) ∧ f(1) = 1)") is None
+    assert find_countermodel("¬((∀x. f(x) = 0) ∧ f(1) = 0)") \
+        == (2, {'f': (0, 0)})
+    with pytest.raises(ValueError, match="numeral 3 needs 4"):
+        find_countermodel("P(3)", max_size=3)
+    with pytest.raises(ValueError, match="Cannot evaluate f\\(1\\) at 1"):
+        holds("f(1) = 0", {"f": [1]})
+    # on_limit="stop": the sizes searched, in a warning.
+    with pytest.warns(UserWarning, match="searched sizes 1 to 2"):
+        assert find_countermodel("∀a. m(a, a) = a ∨ ¬(m(a, a) = a)",
+                                 max_size=4, max_worlds=1000,
+                                 on_limit="stop") is None
+    with pytest.raises(ValueError, match="more than max_worlds"):
+        find_countermodel("∀a. m(a, a) = a ∨ ¬(m(a, a) = a)",
+                          max_size=4, max_worlds=1000)

@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
+__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
 
 import itertools
 import re
@@ -347,13 +347,14 @@ class Theorem:
                     "%s: the axiom is True as SymPy computes it, so it "
                     "says nothing (e.g. det is computed; use Determinant "
                     "to keep the form)." % name, stacklevel=2)
-        elif self.kind == "theorem" and self.statement == True \
-                and evaluated:
+        elif self.kind == "theorem" and self.statement == True:
             # E.g. a premise that SymPy made False, which makes the
-            # statement True whatever the conclusion.
+            # statement True whatever the conclusion, x/x = 1, or A → A
+            # (SymPy's logic).
+            why = " (%s)" % ", ".join(evaluated) if evaluated else ""
             warnings.warn(
-                "%s: the statement is True as SymPy computes it (%s), "
-                "so its proof shows nothing." % (name, ", ".join(evaluated)),
+                "%s: the statement is True as SymPy computes it%s, "
+                "so its proof shows nothing." % (name, why),
                 stacklevel=_user_stacklevel())
 
     def verify (self, verbose=False):
@@ -2240,7 +2241,13 @@ class Proof:
         st = ForAll(Lambda(vs, body)) if vs else body
         if hasattr(by, 'resolve'):
             by.resolve(self.facts)      # Names of facts in by_rewrite_asm.
-        th = Theorem("%s.%s" % (self.name, name), st, by)
+        with warnings.catch_warnings():
+            # A step may be True as SymPy computes it (e.g. it repeats
+            # an assumption); the whole theorem is warned of.
+            warnings.filterwarnings("ignore", "%s.%s: the statement is "
+                                    "True" % (re.escape(self.name),
+                                              re.escape(name)))
+            th = Theorem("%s.%s" % (self.name, name), st, by)
         th.lemma_of = self.name
         th.body = body          # The lemma at the fixed variables.
         th.verify()
@@ -2298,8 +2305,12 @@ class Proof:
         stuck = []
         def chain (z):
             return _chain(z, rules, budget, stuck, targets)
-        inner = Theorem("%s.body" % self.name, body,
-                        _tactic(chain, "chain", lemmas))
+        with warnings.catch_warnings():
+            # The theorem itself is warned of, if it is True.
+            warnings.filterwarnings("ignore", "%s.body: the statement is "
+                                    "True" % re.escape(self.name))
+            inner = Theorem("%s.body" % self.name, body,
+                            _tactic(chain, "chain", lemmas))
         inner.lemma_of = self.name
         vs = tuple(v for v in self.fixed if v in occurring_symbols(body))
         closed = Theorem("%s.closed" % self.name,
@@ -2458,6 +2469,20 @@ def _lookup (v, args):
     return v
 
 
+def _lookup_at (t, v, args):
+    # _lookup, with an error that names the application t, e.g. f(1)
+    # in a world of size 1 (the individuals are 0, 1, ..., size - 1).
+    try:
+        return _lookup(v, args)
+    except (IndexError, KeyError, TypeError) as ex:
+        raise ValueError("Cannot evaluate %s at %s in the world (%s: %s);"
+                         " an argument is not an individual?"
+                         % (formula_str(t) if isinstance(t, PredApply)
+                            else _term_str(t),
+                            ", ".join(str(a) for a in args),
+                            type(ex).__name__, ex)) from None
+
+
 def _value (world, name):
     if name not in world:
         raise ValueError("The world gives no value of %s." % name)
@@ -2475,11 +2500,11 @@ def _term (t, world, env):
         if t.function in env:
             raise ValueError("Cannot evaluate %s (a function variable "
                              "is not supported)." % t)
-        return _lookup(_value(world, t.function.name),
-                       [_term(a, world, env) for a in t.args[1:]])
+        return _lookup_at(t, _value(world, t.function.name),
+                          [_term(a, world, env) for a in t.args[1:]])
     if isinstance(t, AppliedUndef):
-        return _lookup(_value(world, t.func.__name__),
-                       [_term(a, world, env) for a in t.args])
+        return _lookup_at(t, _value(world, t.func.__name__),
+                          [_term(a, world, env) for a in t.args])
     if t.args and not isinstance(t, (Apply, Lambda)) \
        and not t.is_Boolean:
         # An operation of SymPy (e.g. Mod(a + b, 12)) on the values.
@@ -2512,8 +2537,8 @@ def _holds (f, world, n, env):
         if f.function in env or not isinstance(f.function, Symbol):
             raise ValueError("Cannot evaluate %s (a predicate variable "
                              "is not supported)." % formula_str(f))
-        return bool(_lookup(_value(world, f.function.name),
-                            [_term(a, world, env) for a in f.args[1:]]))
+        return bool(_lookup_at(f, _value(world, f.function.name),
+                               [_term(a, world, env) for a in f.args[1:]]))
     if isinstance(f, Symbol):
         if f in env:
             return bool(env[f])
@@ -2616,8 +2641,25 @@ def _tables (n, k, values=(0, 1)):
         yield bool(bits[0]) if k == 0 else nest(bits, k)
 
 
+def _numerals (f):
+    # The integers used as individuals: arguments of applications and
+    # sides of equations (numerals are individuals, as in holds).
+    l = set()
+    for a in preorder_traversal(f):
+        if isinstance(a, PredApply) or isinstance(a, Apply):
+            args = a.args[1:]
+        elif isinstance(a, AppliedUndef):
+            args = a.args
+        elif isinstance(a, Eq):
+            args = a.args
+        else:
+            continue
+        l.update(int(u) for u in args if getattr(u, 'is_Integer', False))
+    return l
+
+
 def find_countermodel (formula, max_size=3, symbols=None,
-                       max_worlds=10 ** 6):
+                       max_worlds=10 ** 6, on_limit="error"):
     """Search a finite world where formula is false, trying every
     world of size 1, 2, ..., max_size.  Return (size, world) of the
     first one found (see holds), or None.
@@ -2628,7 +2670,14 @@ def find_countermodel (formula, max_size=3, symbols=None,
     predicates, function symbols, propositional letters and constants
     are given all their values (a k-ary function has n**(n**k) tables
     on n individuals); predicate variables are not supported.
-    ValueError is raised if a size has more than max_worlds worlds.
+    ValueError is raised if a size has more than max_worlds worlds;
+    with on_limit="stop", the search stops there instead, with a
+    warning that says the sizes searched, and returns None.
+
+    A numeral 0, 1, ... in an argument or an equation is the individual
+    of that number (as in holds), so the sizes start at the largest
+    numeral + 1, e.g. f(1) needs 2 individuals.  Distinct numerals are
+    distinct individuals.
 
     >>> find_countermodel("(∀x. ∃y. L(x, y)) → (∃y. ∀x. L(x, y))")
     (2, {'L': ((0, 1), (1, 0))})
@@ -2637,15 +2686,32 @@ def find_countermodel (formula, max_size=3, symbols=None,
     >>> find_countermodel("∀a b. m(a, b) = m(b, a)")
     (2, {'m': ((0, 0), (1, 0))})
     """
+    if on_limit not in ("error", "stop"):
+        raise ValueError("on_limit is 'error' or 'stop'.")
     f = _formula(formula, symbols)
     preds, funcs, letters, consts = _signature(f)
-    for n in range(1, max_size + 1):
+    nums = _numerals(f)
+    if nums and min(nums) < 0:
+        raise ValueError("A negative numeral %d cannot be an individual "
+                         "(0, 1, ...)." % min(nums))
+    first = max(nums) + 1 if nums else 1
+    if first > max_size:
+        raise ValueError("The numeral %d needs %d individuals, more than "
+                         "max_size=%d." % (max(nums), first, max_size))
+    for n in range(first, max_size + 1):
         count = 2 ** len(letters) * n ** len(consts)
         for p, k in preds:
             count *= 2 ** (n ** k)
         for p, k in funcs:
             count *= n ** (n ** k)
         if count > max_worlds:
+            if on_limit == "stop":
+                searched = "sizes %d to %d" % (first, n - 1) \
+                    if n > first else "no size"
+                warnings.warn("find_countermodel: %d worlds of size %d "
+                              "(more than max_worlds); searched %s."
+                              % (count, n, searched), stacklevel=2)
+                return None
             raise ValueError("%d worlds of size %d (more than max_worlds)."
                              % (count, n))
         choices = [list(_tables(n, k)) for p, k in preds] \
