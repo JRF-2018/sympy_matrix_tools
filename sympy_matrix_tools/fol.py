@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
+__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
 
 import itertools
 import re
@@ -1176,11 +1176,12 @@ def by_rewrite (eq, index=None, reverse=False, num=0, occurrence=None,
 
     An at= whose outer pattern has ⊢ (or |-), the arrow of the
     subgoal ("⊢ C", "X ⊢", "X ⊢ C", or ("in", that, inner)), chooses
-    the subgoal by its shape, as index does; its region is the whole
-    subgoal, the premises too, which are rewritten without asm=.  E.g.
-    at=("in", "⊢ R(_)", "P(_)") is P(…) in a subgoal whose conclusion
-    is R(…), in a premise or not.  Without index, such an at= chooses
-    the first subgoal where it applies."""
+    by the shape of the subgoal, as index does, and its regions are
+    the sides written: "⊢ C" the conclusion, "X ⊢" the premises that
+    match X (rewritten without asm=), "X ⊢ C" both ("_ ⊢ _" the
+    whole).  E.g. at=("in", "(P(_) → _) ⊢", "P(_)") is P(…) in a
+    premise P(…) → ….  Without index, such an at= chooses the first
+    subgoal where it applies."""
     cond = pattern_cond(0 if index is None else index, symbols)
     cell = [asm]
     def resolve (facts):

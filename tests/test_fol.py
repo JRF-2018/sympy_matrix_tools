@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
+__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
@@ -1009,9 +1009,10 @@ def test_rewrite_at_in ():
 
 def test_rewrite_at_shape ():
     # An at= with ⊢ (the arrow of the subgoal) in its outer pattern
-    # chooses the subgoal by its shape, as index does, and its region is
-    # the whole subgoal, the premises too.  "X ⊢" is a premise X.  The
-    # → inside the subgoal is never ⊢.  Without index it chooses the
+    # chooses by the shape of the subgoal, as index does, and its
+    # regions are the written sides: "⊢ C" the conclusion, "X ⊢" the
+    # premises that match X, "X ⊢ C" both ("_ ⊢ _" the whole).  The →
+    # inside the subgoal is never ⊢.  Without index it chooses the
     # subgoal.
     from sympy_matrix_tools import parse_formula, make_proofstate, \
         get_syms_prems_concl, formula_str
@@ -1025,33 +1026,43 @@ def test_rewrite_at_shape ():
     z = make_proofstate(parse_formula("(P(f(a)) → Q(f(b))) → R(f(c))"))
     rw = lambda at, **kw: res(z, by_rewrite(eq, occurrence="any", at=at,
                                             **kw))
-    assert rw(("in", "⊢ R(_)", "P(_)")) == ["(P(g(a)) → Q(f(b))) → R(f(c))"]
-    assert rw(("in", "(P(_) → Q(_)) ⊢", "R(_)")) \
-        == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
-    assert rw(("in", "P(_) → Q(_) |-", "R(_)")) \
-        == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
-    assert rw("⊢ R(_)") == ["(P(g(a)) → Q(g(b))) → R(g(c))"]
-    assert rw(("in", "⊢ Q(_)", "P(_)")) is None    # the conclusion is R
-    assert rw(("in", "P(_) ⊢", "R(_)")) is None    # no premise P(…)
-    assert rw(("in", "R(_) ⊢", "P(_)")) is None    # no premise R(…)
-    # Inside it, → is an implication (a region).
-    assert rw(("in", ("in", "⊢ R(_)", "P(_) → _"), "Q(_)")) \
+    assert rw("⊢ _") == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
+    assert rw("_ ⊢") == ["(P(g(a)) → Q(g(b))) → R(f(c))"]
+    assert rw("_ ⊢ _") == ["(P(g(a)) → Q(g(b))) → R(g(c))"]
+    assert rw("(P(_) → Q(_)) |- R(_)") == ["(P(g(a)) → Q(g(b))) → R(g(c))"]
+    assert rw(("in", "_ ⊢", "P(_)")) == ["(P(g(a)) → Q(f(b))) → R(f(c))"]
+    assert rw(("in", "(P(_) → Q(_)) ⊢", "Q(_)")) \
         == ["(P(f(a)) → Q(g(b))) → R(f(c))"]
-    assert rw(("in", "⊢ R(_)", ["f(_)", 1])) \
+    assert rw(("in", "⊢ R(_)", "R(_)")) == ["(P(f(a)) → Q(f(b))) → R(g(c))"]
+    assert rw(("in", "⊢ R(_)", "P(_)")) is None    # P is not in R(…)
+    assert rw("⊢ Q(_)") is None                    # the conclusion is R
+    assert rw("P(_) ⊢") is None                    # no premise P(…)
+    # Inside a region, → is an implication.
+    assert rw(("in", "_ ⊢", ["P(_) → _", "…(b)"])) \
+        == ["(P(g(a)) → Q(g(b))) → R(f(c))"]
+    assert rw(("in", "_ ⊢", ["f(_)", 1])) \
         == ["(P(f(a)) → Q(g(b))) → R(f(c))"]
+    # Several premises: each that matches is a region; a number picks one.
+    z = make_proofstate(parse_formula("P(f(a)) ∧ P(f(b)) ∧ S(f(d)) → R(f(c))"))
+    assert rw("P(_) ⊢") == ["(P(g(a)) ∧ P(g(b)) ∧ S(f(d))) → R(f(c))"]
+    assert rw(["P(_) ⊢", -1]) == ["(P(f(a)) ∧ P(g(b)) ∧ S(f(d))) → R(f(c))"]
+    with pytest.raises(ValueError):
+        rw(["P(_) ⊢", "…(a)"])
     # Without index, the first subgoal where at= applies.
     z = make_proofstate(parse_formula(
         "(S(f(e)) → T(f(e))) ∧ ((P(f(a)) → Q(f(b))) → R(f(c)))"))
-    assert rw(("in", "⊢ R(_)", "P(_)")) \
-        == ["S(f(e)) → T(f(e))", "(P(g(a)) → Q(f(b))) → R(f(c))"]
-    assert rw(("in", "⊢ R(_)", "P(_)"), index=0) is None
+    assert rw("⊢ R(_)") \
+        == ["S(f(e)) → T(f(e))", "(P(f(a)) → Q(f(b))) → R(g(c))"]
+    assert rw("⊢ R(_)", index=0) is None
     assert rw("f(_)") == ["S(f(e)) → T(g(e))",
                           "(P(f(a)) → Q(f(b))) → R(f(c))"]
     # By a premise: the equation itself is not rewritten.
     z = make_proofstate(parse_formula(
         "∀a. f(a) = g(a) ∧ (P(f(a)) → Q(f(a))) → R(f(a))"))
-    assert res(z, by_rewrite_asm(0, at="⊢ R(_)", occurrence="any")) \
+    assert res(z, by_rewrite_asm(0, at="_ ⊢ _", occurrence="any")) \
         == ["∀a. (f(a) = g(a) ∧ (P(g(a)) → Q(g(a)))) → R(g(a))"]
+    assert res(z, by_rewrite_asm(0, at="_ ⊢", occurrence="any")) \
+        == ["∀a. (f(a) = g(a) ∧ (P(g(a)) → Q(g(a)))) → R(f(a))"]
     # In index: "X ⊢" is a premise X; "X → Y" without ⊢ is the subgoal
     # X ⊢ Y, or a premise or the conclusion X → Y.
     z1 = parse_formula("∀a. P(a) → Q(a)")

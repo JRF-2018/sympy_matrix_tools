@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.47.0' # Time-stamp: <2026-12-07T23:28:59Z>
+__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
 
 import re
 import functools
@@ -1632,9 +1632,10 @@ _TURNSTILE = re.compile(r'⊢|\|-')
 
 
 def at_by_shape (at):
-    """Whether at= chooses the subgoal by its shape (its outer pattern
-    has ⊢: "⊢ C", "X ⊢", "X ⊢ C"), and so looks at the whole
-    subgoal, its premises too, unless asm= is given."""
+    """Whether at= chooses by the shape of the subgoal (its outer
+    pattern has ⊢), and so its regions are the written sides: "⊢ C"
+    the conclusion, "X ⊢" the premises that match X, "X ⊢ C" both;
+    asm= may not be given then."""
     if isinstance(at, tuple) and len(at) == 3 and at[0] == "in":
         return at_by_shape(at[1])
     if isinstance(at, str):
@@ -1646,13 +1647,27 @@ def at_by_shape (at):
 
 
 def _shape_regions (at, x, t, top, symbols=None):
-    # [()] if the subgoal x matches the pattern with ⊢ (as by index)
-    # and t is the whole of it (top), else [].
+    # The regions (paths in t = Tuple(*premises, conclusion), top) of a
+    # pattern with ⊢: its written sides, "⊢ C" the conclusion, "X ⊢"
+    # the premises that match X, "X ⊢ C" both (see
+    # logic_parser.sequent_regions), if the subgoal x matches it.
+    from .logic_parser import sequent_regions
     if not top:
         raise ValueError("at=%r: ⊢ is the arrow of the subgoal; only "
                          "the outer pattern of at= may have it." % (at,))
-    m, i = separate_cond_num(pattern_cond(at, symbols))
-    l = [()] if formula_match(m, x) else []
+    if isinstance(at, str):
+        text, i = at, None
+    else:
+        texts = [a for a in at if isinstance(a, str)
+                 and _TURNSTILE.search(a)]
+        nums = [a for a in at if isinstance(a, int)]
+        rest = [a for a in at if a not in texts and a not in nums]
+        if len(texts) != 1 or len(nums) > 1 or rest:
+            raise ValueError("at=%r: a pattern with ⊢ takes a number "
+                             "only (use (\"in\", ...) for more)." % (at,))
+        text, i = texts[0], (nums[0] if nums else None)
+    ks = sequent_regions(text, x, symbols) or []
+    l = [(k,) for k in ks]
     if i is None:
         return l
     return [l[i]] if -len(l) <= i < len(l) else []

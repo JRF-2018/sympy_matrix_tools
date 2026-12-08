@@ -555,8 +555,9 @@ Limits to tell the user about:
     give `at="F(_)"` (or of a formula, `at="P(_)"` or
     `at="P(_) → _"`; inside another region, `at=("in", "Q(_)",
     ["m(_, _)", 1])`; by the shape of the subgoal, premises too,
-    `at=("in", "⊢ R(_)", "P(_)")` or `at=("in", "(P(_) → Q(_)) ⊢",
-    "R(_)")`, which also chooses the subgoal when `index` is not
+    `at="⊢ R(_)"` (the conclusion), `at="_ ⊢"` (the premises) or
+    `at=("in", "(P(_) → Q(_)) ⊢", "P(_)")` (`P(…)` in that
+    premise), which also chooses the subgoal when `index` is not
     given); for every instance, `occurrence="any"` or
     `by_repeat(by_rewrite(eq))`; for some occurrences, a number or a
     list.  Write `at="F(k + 2)"` for the term itself; `_` unifies

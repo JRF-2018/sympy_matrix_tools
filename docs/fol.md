@@ -1215,36 +1215,41 @@ be an instance of `s = t ∧ P(t) → P(s)` (under `∀c` it needs
 fails on such a subterm.
 
 **Choosing by shape, premises too.**  An `at=` whose outer pattern has
-`⊢` (`"⊢ C"`, `"X ⊢"`, `"X ⊢ C"`, or the outer of `("in", ...)`)
-chooses the subgoal by its shape, as `index` does.  Its region is then
-the whole subgoal, premises included, and the rewrite goes where the
-inner pattern lands, in a premise or the conclusion, without `asm=`.
-`⊢` is only the arrow of the subgoal, never an `→` inside it.
-Without `index`, such an `at=` chooses the first subgoal where it
-applies.
+`⊢` (or the outer of `("in", ...)` has it) chooses by the shape of the
+subgoal, as `index` does, and its regions are the sides written: `"⊢
+C"` is the conclusion (if it matches `C`), `"X ⊢"` the premises that
+match `X`, and `"X ⊢ C"` both; `"_ ⊢"` is all the premises, and `"_ ⊢
+_"` the whole subgoal.  So a premise is rewritten without `asm=`.  `⊢`
+is only the arrow of the subgoal, never an `→` inside it.  A number
+in a list picks one of the regions (`["P(_) ⊢", -1]`), and `("in",
+...)` looks inside them.  Without `index`, such an `at=` chooses the
+first subgoal where it applies.
 
 ```python
 >>> fg = Theorem("fg", "∀x. f(x) = g(x)", axiom=True)
 >>> zs = make_proofstate(parse_formula("(S(f(e)) → T(f(e))) ∧ "
 ...                                    "((P(f(a)) → Q(f(b))) → R(f(c)))"))
->>> for place in [("in", "⊢ R(_)", "P(_)"), ("in", "(P(_) → Q(_)) ⊢", "R(_)"),
-...               ("in", "⊢ T(_)", "S(_)")]:
+>>> for place in ["⊢ R(_)", ("in", "(P(_) → Q(_)) ⊢", "P(_)"), "_ ⊢ R(_)",
+...               ("in", "⊢ T(_)", "T(_)")]:
 ...     zr = by_rewrite(fg, at=place)(zs)
 ...     print([formula_str(g) for g in get_syms_prems_concl(zr)[1]])
-['S(f(e)) → T(f(e))', '(P(g(a)) → Q(f(b))) → R(f(c))']
 ['S(f(e)) → T(f(e))', '(P(f(a)) → Q(f(b))) → R(g(c))']
-['S(g(e)) → T(f(e))', '(P(f(a)) → Q(f(b))) → R(f(c))']
->>> by_rewrite(fg, at=("in", "⊢ Q(_)", "P(_)"))(zs) is None
+['S(f(e)) → T(f(e))', '(P(g(a)) → Q(f(b))) → R(f(c))']
+['S(f(e)) → T(f(e))', '(P(g(a)) → Q(f(b))) → R(f(c))']
+['S(f(e)) → T(g(e))', '(P(f(a)) → Q(f(b))) → R(f(c))']
+>>> by_rewrite(fg, at=("in", "⊢ R(_)", "P(_)"))(zs) is None
 True
 
 ```
 
-The first is `P(…)` in the subgoal whose conclusion is `R(…)` (here in
-a premise), the second `R(…)` in the subgoal with a premise `P(…) →
-Q(…)`.  No subgoal has the conclusion `Q(…)`, so the last fails.
-Inside the region, an `→` is an implication: `("in", "⊢ R(_)", "P(_)
-→ _")` is that premise.  With `asm=`, `at=` stays inside that premise,
-and `⊢` there is an error.
+The first is the conclusion `R(…)`, the second `P(…)` in the premise
+`P(…) → Q(…)`, the third the whole subgoal whose conclusion is
+`R(…)` (where the first instance is `f(a)`; `occurrence="any"` would
+rewrite them all), and the fourth the conclusion of the first subgoal (chosen as
+the first where `at=` applies).  `P(…)` is not in the conclusion
+`R(…)`, so the last fails.  Inside a region, an `→` is an
+implication.  With `asm=`, `at=` stays inside that premise, and `⊢`
+there is an error.
 
 **Finite models.**  The instance of a discharged theorem is printed as
 written: the axioms of the model that remain, then the theorem.  On a

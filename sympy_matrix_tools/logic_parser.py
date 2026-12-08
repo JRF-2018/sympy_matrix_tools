@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.46.0' # Time-stamp: <2026-12-07T22:10:02Z>
+__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
 
 import re
 import itertools
@@ -1081,6 +1081,43 @@ def match_pattern (text, z, symbols=None):
             if next(_pm(pat, p, {}, ws2, b.restrict), None) is not None:
                 return True
     return False
+
+
+def sequent_regions (text, z, symbols=None):
+    """For a pattern text with ⊢ and a subgoal z (∀vs. P1 ∧ ... ∧ Pn
+    → C): None if z does not match it (see match_pattern), or the
+    numbers of the parts that its written sides choose, the regions of
+    at=: k for a premise Pk that matches one of the premises of the
+    pattern, and n for C if the pattern has a conclusion.  So "⊢ D" is
+    C, "Q ⊢" the premises that match Q, and "Q ⊢ D" both.
+
+    >>> from sympy_matrix_tools import parse_formula
+    >>> z = parse_formula("(P(a) → Q(b)) ∧ S(c) → R(c)")
+    >>> sequent_regions("⊢ _", z), sequent_regions("_ ⊢", z)
+    ([2], [0, 1])
+    >>> sequent_regions("(P(_) → _) ⊢ R(_)", z), sequent_regions("⊢ P(_)", z)
+    ([1, 2], None)
+    """
+    from .logic_tools import get_syms_prems_concl
+    tree = _parse_pattern(text)
+    if tree[0] != 'seq':
+        raise FormulaSyntaxError("%r has no ⊢." % text)
+    if not match_pattern(text, z, symbols):
+        return None
+    b = _pattern_builder(z, symbols)
+    vs, prems, concl = get_syms_prems_concl(z)
+    env = dict(zip(tree[1], vs)) if tree[1] is not None else {}
+    pps = [b.build(n, env) for n in tree[2]]
+    l = []
+    for k, p in enumerate(prems):
+        for pp in pps:
+            if next(_pm(pp, p, {}, set(pp.atoms(Wild)), b.restrict),
+                    None) is not None:
+                l.append(k)
+                break
+    if tree[3] is not None:
+        l.append(len(prems))
+    return l
 
 
 def term_pattern (text, z, symbols=None):

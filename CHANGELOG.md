@@ -5,6 +5,23 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.48.0] - 2026-12-08
+
+### Changed
+- `at=` with `⊢`: the regions are the sides written, no longer the
+  whole subgoal.  `"⊢ C"` is the conclusion (if it matches `C`), `"X
+  ⊢"` the premises that match `X`, and `"X ⊢ C"` both; `"_ ⊢"` is all
+  the premises and `"_ ⊢ _"` the whole subgoal (what `"⊢ C"` was in
+  0.45.0).  In `(P(a) → Q(b)) → R(c)`, `at=("in", "⊢ R(_)", "P(_)")`
+  now fails, and `at=("in", "(P(_) → _) ⊢", "P(_)")` is `P(a)`.  A
+  number in a list picks one region (`["P(_) ⊢", -1]`).  Without
+  `index`, the first subgoal where such an `at=` applies is chosen, as
+  before.
+
+### Added
+- `logic_parser.sequent_regions`.
+
+
 ## [0.47.0] - 2026-12-08
 
 ### Changed
