@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
+__version__ = '0.49.0' # Time-stamp: <2026-12-08T08:26:29Z>
 
 import pytest
-from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols
+from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
+    Function, sqrt
 from sympy_matrix_tools import PredApply, ForAll
 from sympy_matrix_tools.fol import *
 
@@ -1219,6 +1220,75 @@ def test_turnstile_display ():
     with pytest.raises(ValueError) as e:
         th.verify()
     assert "prem 0: ∀a. P(a) ∧ (P(a) → Q(a)) ⊢ Q(a)" in str(e.value)
+
+
+def test_instance_given ():
+    # instance(..., given=...): the hypotheses that remain after the
+    # values are put in are discharged by modus ponens.
+    import warnings
+    phs, pss = symbols("phi psi")
+    T = {"phi": phs, "psi": pss}
+    phi_sq = Theorem("phi_sq", "phi**2 = phi + 1", axiom=True, symbols=T)
+    psi_sq = Theorem("psi_sq", "psi**2 = psi + 1", axiom=True, symbols=T)
+    psi_pow = Theorem("psi_pow", "psi**2 - psi = 1",
+                      by_steps(by_rewrite(psi_sq), by_cas("expand")),
+                      symbols=T)
+    assert psi_pow.verify()
+    g = psi_pow.discharge([psi_sq], over=["psi"])
+    # phi is not a variable of psi_pow: over=[] keeps it free.
+    inst = g.instance(psi=1 - phs, over=[])
+    assert str(inst) == "instance psi_pow.discharged[psi := 1 - phi]: " \
+        "(1 - phi)**2 = 2 - phi → phi + (1 - phi)**2 - 1 = 1"
+    tac = by_steps(by_cas("expand"), by_rewrite(phi_sq), by_cas("expand"))
+    lem = Theorem("lem", "(1 - phi)**2 = (1 - phi) + 1", tac, symbols=T)
+    for gv in [{psi_sq: lem}, {"psi_sq": tac}, tac, lem]:
+        r = g.instance(name="r", psi=1 - phs, over=[], given=gv)
+        assert str(r) == "theorem r: phi + (1 - phi)**2 - 1 = 1"
+        assert r.verify()
+        e = r.explain()
+        assert "axioms: phi_sq" in e
+        assert "given psi_sq: " in e
+        assert "proof: mp(psi_pow.discharged[psi := 1 - phi], " in e
+    assert "r.given.psi_sq\n    (1 - phi)**2 = 2 - phi\n" \
+        "    proof: cas(expand); rewrite(phi_sq); cas(expand)" in e or \
+        "given psi_sq: lem" in e
+    r = g.instance(name="r", psi=1 - phs, over=[], given=tac)
+    assert "given psi_sq: r.given.psi_sq\n    (1 - phi)**2 = 2 - phi\n" \
+        "    proof: cas(expand); rewrite(phi_sq); cas(expand)" in r.explain()
+    # A proof that fails shows the hypothesis.
+    r = g.instance(name="r", psi=1 - phs, over=[], given=by_cas("expand"))
+    with pytest.raises(ProofError, match="r.given.psi_sq"):
+        r.verify()
+    r = g.instance(name="r", psi=1 - phs, over=[], given=by_auto(phi_sq))
+    with pytest.raises(ProofError, match="The goal:"):
+        r.verify()
+    # No given for a hypothesis, an unknown key, and no discharge.
+    with pytest.raises(ValueError, match="no given"):
+        g.instance(psi=1 - phs, over=[], given={})
+    with pytest.raises(ValueError, match="not an axiom discharged"):
+        g.instance(psi=1 - phs, over=[], given={phi_sq: lem})
+    with pytest.raises(ValueError, match="discharge"):
+        psi_pow.instance(given=tac)
+    # A hypothesis that SymPy computes to be True: given is not used.
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = g.instance(name="gold", psi=(1 - sqrt(5))/2, over=[], given=tac)
+        assert any("no hypothesis remains" in str(x.message) for x in w)
+    assert r.verify()
+    # Function variables, and a hypothesis under the variables of the
+    # values (∀c).
+    f, h = Function("f"), Function("h")
+    S = {"f": f, "h": h}
+    fix = Theorem("fix", "∀x. f(x) = x", axiom=True, symbols=S)
+    ff = Theorem("ff", "∀a. f(f(a)) = a", by_steps(by_rewrite(fix),
+                 by_rewrite(fix), by_auto()), symbols=S)
+    hx = Theorem("hx", "∀c y. h(c, y) = y", axiom=True, symbols=S)
+    x, c = symbols("x c")
+    gf = ff.discharge([fix], over=["f"])
+    r = gf.instance(name="hh", f=Lambda(x, h(c, x)), given={fix: hx})
+    assert str(r) == "theorem hh: ∀c a. h(c, h(c, a)) = a"
+    assert r.verify()
+    assert "axioms: hx" in r.explain()
 
 
 def test_turnstile_default ():

@@ -5,6 +5,25 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.49.0] - 2026-12-08
+
+### Added
+- `instance(..., given=...)`: the hypotheses of a discharged theorem
+  that remain after the values are put in (not `True` by SymPy's
+  computation) are discharged by modus ponens, and the result is the
+  theorem of the conclusion alone.  `given` maps the axioms (or their
+  names) to a theorem that gives the hypothesis or a tactic that
+  proves it on the spot (`given={psi_sq: by_steps(...)}`), or is one
+  theorem or tactic for all of them.  `explain()` shows
+  `mp(th.discharged[psi := 1 - phi], r.given.psi_sq)`, the proof of
+  each hypothesis, and the axioms that it uses.  A hypothesis without
+  a given, or `given` for a theorem not made by `discharge()`, is a
+  `ValueError`; a given for a hypothesis that SymPy made `True` is
+  ignored with a warning.
+- A proof of a lemma made by `cut` or `given` that fails in one tactic
+  shows the goal in its `ProofError`.
+
+
 ## [0.48.0] - 2026-12-08
 
 ### Changed

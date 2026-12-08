@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.48.0' # Time-stamp: <2026-12-08T05:09:33Z>
+__version__ = '0.49.0' # Time-stamp: <2026-12-08T08:26:29Z>
 
 import itertools
 import re
@@ -380,6 +380,11 @@ class Theorem:
             ps = "\nThe proofstate before it:\n%s" % proofstate_str(
                 before, turnstile=True) \
                 if path else ""
+            if not path and getattr(self, 'lemma_of', None):
+                # A hypothesis of instance(given=...) or a bridge of
+                # cut: show what it had to prove.
+                ps = "\nThe goal:\n%s" % proofstate_str(before,
+                                                        turnstile=True)
             raise ProofError(
                 "%s: the proof failed%s.%s%s" % (self.name, at, why, ps),
                 self.name, step, getattr(t, 'desc', '?'), before)
@@ -413,9 +418,19 @@ class Theorem:
         """The outer bound variables of the statement."""
         return get_forall_symbols(self.display)[0]
 
-    def instance (self, name=None, over=None, **subs):
+    def instance (self, name=None, over=None, given=None, **subs):
         """The instance where the bound variables named by the keys
         of subs are replaced by the values (forall elimination).
+
+        given discharges the hypotheses of a theorem made by
+        discharge() that remain after the values are put in (those
+        that SymPy does not compute to True), by modus ponens: the
+        result is the theorem of the conclusion alone.  given is a
+        dict from the axioms (or their names) to a theorem that gives
+        the hypothesis (its statement, or one from which by_auto
+        derives it) or a tactic that proves it on the spot; or one
+        theorem or tactic for all the hypotheses that remain.  The
+        proofs run when the result is verified.  See _instance_given.
 
         The new free symbols of the values are bound again by ForAll
         (forall introduction), unless over gives the symbols to bind.
@@ -481,6 +496,7 @@ class Theorem:
         over = [v for v in over if v not in rest]
         bound = rest + tuple(over)
         st = ForAll(Lambda(bound, body)) if bound else body
+        rname, name = (name, None) if given is not None else (None, name)
         if name is None:
             name = "%s[%s]" % (self.name, ", ".join(
                 "%s := %s" % (str(v.name), _term_str(t))
@@ -490,22 +506,37 @@ class Theorem:
         # instance of a discharged theorem keeps its written form
         # (axioms) → (∀a b. ...), if it has the same normal form.
         th.given = th.display
+        hyps = getattr(self, '_hyps', None)
         if getattr(self, 'discharged', None) is not None \
            or getattr(self, '_written', False):
-            g = self._given_instance(subs, [str(v.name) for v in vs
-                                            if v not in d], over, ren)
+            rest_names = [str(v.name) for v in vs if v not in d]
+            g = self._given_instance(subs, rest_names, over, ren)
             if g is not None and and_implication_normal_form(g) \
                == th.statement:
                 th.given = g
                 th._written = True
+                # The hypotheses and the conclusion, for given.
+                if hyps is not None:
+                    r = self._given_instance(
+                        subs, rest_names, over, ren,
+                        parts=[h for a, h in hyps] + [self._concl])
+                    if r is not None:
+                        th._bound = r[0]
+                        th._hyps = list(zip([a for a, h in hyps],
+                                            r[1][:-1]))
+                        th._concl = r[1][-1]
+        if given is not None:
+            return self._instance_given(th, given, rname)
         return th
 
-    def _given_instance (self, subs, rest, over, ren):
+    def _given_instance (self, subs, rest, over, ren, parts=None):
         # The instance of the written form, or None.  rest are the
         # names of the remaining variables, renamed by ren.
         # The normal form may have more outer variables (it takes
         # them out of the conclusion), but the substituted ones must
-        # be outer variables of the written form.
+        # be outer variables of the written form.  With parts
+        # (formulas under the outer ∀ of the written form), return
+        # the bound variables and their instances instead.
         gvs, gbody = get_forall_symbols(self.given)
         gby = {str(v.name): v for v in gvs}
         if len(gby) != len(gvs) or not set(subs) <= set(gby):
@@ -514,24 +545,117 @@ class Theorem:
         gren = {gby[str(v.name)]: w for v, w in ren.items()
                 if str(v.name) in gby}
         grest = tuple(gren.get(gby[n], gby[n]) for n in rest if n in gby)
-        gbody = gbody.xreplace(gren)
-        fv = {v.name for t in d.values() for v in t.free_symbols}
-        bv = {v.name for lam in gbody.atoms(Lambda)
-              for v in lam.signature}
-        if fv & bv:
-            gbody = rename_bound_symbols_uniquely(
-                [[gbody] + list(d.values())], free_wild=False,
-                free_dummy=False)[0][0]
-        try:
+        bound = grest + tuple(over)
+
+        def inst (gbody):
+            gbody = gbody.xreplace(gren)
+            fv = {v.name for t in d.values() for v in t.free_symbols}
+            bv = {v.name for lam in gbody.atoms(Lambda)
+                  for v in lam.signature}
+            if fv & bv:
+                gbody = rename_bound_symbols_uniquely(
+                    [[gbody] + list(d.values())], free_wild=False,
+                    free_dummy=False)[0][0]
             gbody = eval_matrix_ops(gbody.xreplace(d))
             # ∀a. True, e.g. an axiom that SymPy computes to be true.
-            gbody = gbody.replace(
+            return gbody.replace(
                 lambda a: is_ForAll(a) and isinstance(a.arguments[0], Lambda)
                 and a.arguments[0].expr == True, lambda a: true)
+
+        try:
+            if parts is not None:
+                return bound, [inst(p) for p in parts]
+            gbody = inst(gbody)
         except _SUBST_ERRORS:
             return None
-        bound = grest + tuple(over)
         return ForAll(Lambda(bound, gbody)) if bound else gbody
+
+    def _instance_given (self, th, given, name):
+        # The theorem of the conclusion of the instance th of a
+        # discharged theorem, whose hypotheses that remain are given
+        # by given (see instance()): modus ponens with th.
+        hyps = getattr(th, '_hyps', None)
+        if hyps is None:
+            if getattr(self, '_hyps', None) is None:
+                raise ValueError(
+                    "%s: given is for the hypotheses of a theorem made by "
+                    "discharge(), and %s has none." % (th.name, self.name))
+            raise ValueError("%s: the hypotheses of the instance are not "
+                             "found; give them to by_auto with it."
+                             % th.name)
+        name = name or "%s.given" % th.name
+        left = [(a, h) for a, h in hyps if h != True]
+        gone = [a.name for a, h in hyps if h == True]
+        if isinstance(given, dict):
+            byname = {}
+            for k, v in given.items():
+                n = k if isinstance(k, str) else getattr(k, 'name', None)
+                ax = [a for a, h in hyps if a.name == n and (
+                    isinstance(k, str) or a is k)]
+                if not ax:
+                    raise ValueError(
+                        "%s: %s is not an axiom discharged; they are %s."
+                        % (name, n, ", ".join(a.name for a, h in hyps)))
+                if n in byname:
+                    raise ValueError("%s: %s is given twice." % (name, n))
+                byname[n] = v
+            for n in byname:
+                if n in gone:
+                    warnings.warn(
+                        "%s: the hypothesis %s is True as SymPy computes "
+                        "it; its given is not used." % (name, n),
+                        stacklevel=3)
+            missing = [(a, h) for a, h in left if a.name not in byname]
+            if missing:
+                raise ValueError(
+                    "%s: no given for the hypotheses that remain:\n%s"
+                    % (name, "\n".join("  %s: %s" % (a.name, formula_str(
+                        self._closed(th, h))) for a, h in missing)))
+            pairs = [(a, h, byname[a.name]) for a, h in left]
+        else:
+            if not left:
+                warnings.warn(
+                    "%s: no hypothesis remains (SymPy computes %s to be "
+                    "True); given is not used." % (name, ", ".join(gone)),
+                    stacklevel=3)
+            pairs = [(a, h, given) for a, h in left]
+        lemmas = []
+        for a, h, v in pairs:
+            goal = self._closed(th, h)
+            if isinstance(v, Theorem):
+                if v.statement == and_implication_normal_form(goal):
+                    lemmas.append(v)
+                    continue
+                proof = by_auto(v)
+            elif callable(v):
+                proof = v
+            else:
+                raise ValueError("%s: the given for %s is not a theorem "
+                                 "or a tactic." % (name, a.name))
+            b = Theorem("%s.given.%s" % (name, a.name), goal, proof)
+            b.lemma_of = name
+            lemmas.append(b)
+        concl = self._closed(th, th._concl)
+        if lemmas:
+            proof = _mp_proof(and_implication_normal_form(concl), th, lemmas)
+        else:
+            proof = by_auto(th)
+        r = Theorem(name, concl, proof)
+        r.given_of = (th, [(a.name, l) for (a, h, v), l
+                           in zip(pairs, lemmas)])
+        return r
+
+    @staticmethod
+    def _closed (th, f):
+        # ∀vs. f with the bound variables of th that f mentions.
+        vs = tuple(v for v in th._bound if v in f.free_symbols)
+        if not vs:
+            return f
+        # ∀c a. rather than ∀c. ∀a.
+        ws, body = get_forall_symbols(f)
+        if ws and not {v.name for v in vs} & {w.name for w in ws}:
+            return ForAll(Lambda(vs + tuple(ws), body))
+        return ForAll(Lambda(vs, f))
 
     def cas (self, func="doit", name=None):
         """The theorem whose terms are computed by SymPy (a function or
@@ -663,6 +787,9 @@ class Theorem:
                      ForAll(Lambda(tuple(vs), body)) if vs else body,
                      kind="instance", uses=[self])
         th.discharged = axioms
+        # The hypotheses and the conclusion, for instance(given=...).
+        th._hyps = list(zip(axioms, hyps))
+        th._concl = conv(self.given)
         return th
 
     def cut (self, axiom, proved=None, name=None):
@@ -722,19 +849,7 @@ class Theorem:
             # of the axioms (or their conjunction).
             proof = by_auto(*bridges)
         else:
-            # Modus ponens: each subgoal (the conclusion of self may be
-            # split, an And) is resolved with d.  When resolution does
-            # not apply (e.g. a variable of d only in its premises, as
-            # in A -> (∀x. R(x) -> B)), auto does it.
-            step = by_each(by_rule(d))
-            try:
-                ok = step(make_proofstate(self.statement)) is not None
-            except Exception:
-                ok = False
-            if ok:
-                proof = by_steps(step, by_each(by_auto(*bridges)))
-            else:
-                proof = by_auto(d, *bridges)
+            proof = _mp_proof(self.statement, d, bridges)
         th = Theorem(name, self.given, proof)
         th.source = self.source
         th.display = self.display
@@ -779,8 +894,20 @@ class Theorem:
             if cut:
                 how = "cut(%s, %s)" % (cut[0].name, ", ".join(
                     "%s := %s" % ap for ap in cut[1]))
+            given = getattr(self, 'given_of', None)
+            if given:
+                how = "mp(%s, %s)" % (given[0].name, ", ".join(
+                    l.name for a, l in given[1])) if given[1] \
+                    else "auto(%s)" % given[0].name
             if how:
                 lines.append("  proof: %s" % how)
+            for a, l in (given[1] if given else ()):
+                lines.append("  given %s: %s" % (a, l.name))
+                if getattr(l, 'lemma_of', None) == self.name:
+                    lines.append("    %s" % formula_str(l.given))
+                    lp = getattr(l.proof, 'desc', None)
+                    if lp:
+                        lines.append("    proof: %s" % lp)
         if self.kind == "ledger":
             d, name = self.ledger
             lines.append("  by %s" % d._fact_status(name)[1])
@@ -802,6 +929,23 @@ class Theorem:
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
                               self.source or formula_str(self.given))
+
+
+def _mp_proof (statement, d, lemmas):
+    """The proof of statement by modus ponens with d, (A1 & ... & An)
+    -> statement, and the lemmas that give A1, ..., An."""
+    # Each subgoal (the conclusion may be split, an And) is resolved
+    # with d.  When resolution does not apply (e.g. a variable of d
+    # only in its premises, as in A -> (∀x. R(x) -> B)), auto does
+    # it.
+    step = by_each(by_rule(d))
+    try:
+        ok = step(make_proofstate(statement)) is not None
+    except Exception:
+        ok = False
+    if ok:
+        return by_steps(step, by_each(by_auto(*lemmas)))
+    return by_auto(d, *lemmas)
 
 
 def _st (r):

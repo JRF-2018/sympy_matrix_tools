@@ -490,6 +490,13 @@ Limits to tell the user about:
     by the theorem, and its `explain()` lists the axioms of `ext_e`
     instead of `ext` (docs/fol.md, "Replacing an axiom by a theorem").
     Several axioms: `th.cut({ext: ext_e, ax: ax_thm})`.
+  * When the instance of a discharged theorem keeps a hypothesis that
+    SymPy does not compute to `True` (e.g. `(1 - phi)**2 = 2 - phi`),
+    do not restate the conclusion: `g.instance(psi=1 - phi,
+    given={psi_sq: by_steps(...)})` proves the hypothesis on the spot
+    (or `given={psi_sq: lemma}`) and gives the theorem of the
+    conclusion (docs/fol.md, "Hypotheses that remain after an
+    instance").
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

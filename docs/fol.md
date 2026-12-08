@@ -382,7 +382,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
-| `th.instance(x=t, ...)` | the instance of `th` at `x := t` |
+| `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses of a discharged theorem that remain |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
 | `Proof(name, statement)` | a structured proof in forward style: `have(...)`, then `show(...)` |
@@ -1337,6 +1337,55 @@ theorem inv_uniq.cut: ∀a b. m(a, b) = e → b = inv(a)
   verified: yes
 
 ```
+
+**Hypotheses that remain after an instance (given).**  When the
+values of an instance do not make the hypotheses of a discharged
+theorem `True` by SymPy's computation, `instance(..., given=...)`
+discharges them on the spot by modus ponens, and the result is the
+theorem of the conclusion alone.  `given` is a dict from the axioms
+(or their names) to a theorem that gives the hypothesis (its
+statement, or one from which `by_auto` derives it) or to a tactic that
+proves it; or one theorem or tactic for all the hypotheses that
+remain.  The hypothesis is the one after the values are put in (here
+`(1 - phi)**2 = 2 - phi`), closed by `∀` over the variables of the
+values that it mentions.  The proofs run when the result is verified
+(`ProofError` names the hypothesis, e.g. `r.given.psi_sq`, and shows
+its goal); a hypothesis without a given is a `ValueError` at once,
+and a given for a hypothesis that SymPy has made `True` is ignored
+with a warning.  `explain()` shows the two steps (forall elimination
+and modus ponens) and the proof of each hypothesis, and the axioms
+that these proofs use are listed.
+
+```python
+>>> phi, psi = symbols("phi psi")
+>>> T = {"phi": phi, "psi": psi}
+>>> phi_sq = Theorem("phi_sq", "phi**2 = phi + 1", axiom=True, symbols=T)
+>>> psi_sq = Theorem("psi_sq", "psi**2 = psi + 1", axiom=True, symbols=T)
+>>> psi_two = Theorem("psi_two", "psi**2 - psi = 1",
+...                    by_steps(by_rewrite(psi_sq), by_cas("expand")), symbols=T)
+>>> g = psi_two.discharge([psi_sq], over=["psi"])
+>>> g.instance(psi=1 - phi, over=[])
+instance psi_two.discharged[psi := 1 - phi]: (1 - phi)**2 = 2 - phi → phi + (1 - phi)**2 - 1 = 1
+>>> r = g.instance(name="r", psi=1 - phi, over=[], given={psi_sq: by_steps(
+...     by_cas("expand"), by_rewrite(phi_sq), by_cas("expand"))})
+>>> r.verify()
+True
+>>> print(r.explain())
+theorem r: phi + (1 - phi)**2 - 1 = 1
+  proof: mp(psi_two.discharged[psi := 1 - phi], r.given.psi_sq)
+  given psi_sq: r.given.psi_sq
+    (1 - phi)**2 = 2 - phi
+    proof: cas(expand); rewrite(phi_sq); cas(expand)
+  axioms: phi_sq
+  theorems: psi_two
+  verified: yes
+
+```
+
+`over=[]` keeps `phi` free: by default the new symbols of the values
+are bound by `∀`, and `∀phi. (1 - phi)**2 = 2 - phi` is false.  (In a
+theorem that mentions `phi` already, it stays free.)  Like `cut`, the
+result is verified by `verify()`.
 
 
 ## Remarks
