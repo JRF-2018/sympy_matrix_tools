@@ -524,7 +524,9 @@ proof but the sign that the subgoal is false.
     Inside the regions of `at=`, it is tried in the same way.
   * Patterns (of `at=`, `index` and `asm=`) work with matrices: `_`
     and `?x` are read as scalars, and also as matrices of any shape,
-    so `Trace(_)`, `X.T*_` and `Trace(…(X.T*_))` find matrix terms.
+    so `Trace(_)`, `X.T*_` and `Trace(…(X.T*_))` find matrix terms,
+    and `…()` may be a factor of a product: `X.T*(…(bh))` is `X.T`
+    times a factor that contains `bh`.
     A product in a pattern also matches consecutive factors of a
     longer product (`X.T*_` matches `b.T*X.T*(y - X*bh)`, as the
     product that contains them), with one factor for each `_`.  E.g.

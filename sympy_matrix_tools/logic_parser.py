@@ -8,13 +8,13 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
+__version__ = '0.53.1' # Time-stamp: <2026-12-08T11:53:49Z>
 
 import re
 import itertools
 from sympy import Symbol, Wild, Lambda, Implies, And, Or, Equivalent, \
     sympify, Eq, MatrixSymbol, Not, Dummy, preorder_traversal, Function, \
-    Basic, Add, Mul, Contains, FiniteSet
+    Basic, Add, Mul, Contains, FiniteSet, MatrixExpr, MatMul, MatAdd
 from sympy.core.function import AppliedUndef
 from sympy.core.relational import Equality
 from sympy.assumptions import AppliedPredicate
@@ -377,23 +377,19 @@ class Somewhere (Function):
     (see match_pattern)."""
 
 
-class MatrixSomewhere (Somewhere):
+class MatrixSomewhere (MatrixExpr):
     """…(p) where a matrix is (in the reading of a pattern with matrix
-    _'s): a matrix that contains an instance of p, e.g. Trace(…(X.T*_))."""
-    is_Matrix = True
+    _'s): a matrix that contains an instance of p, e.g. Trace(…(X.T*_))
+    or a factor of a product, (…(bh))*X.T*_."""
     is_square = None
+
+    def __new__ (cls, *ps):
+        return Basic.__new__(cls, *[sympify(a) for a in ps])
 
     @property
     def shape (self):
         return (Symbol("_some_rows"), Symbol("_some_cols"))
 
-    @property
-    def rows (self):
-        return self.shape[0]
-
-    @property
-    def cols (self):
-        return self.shape[1]
 
 
 class EqHead (Basic):
@@ -409,6 +405,9 @@ class SomewhereFormula (Boolean):
     …(p, q, ...) instances of all of them at distinct places."""
     def __new__ (cls, *ps):
         return Basic.__new__(cls, *ps)
+
+
+_SOMES = (Somewhere, SomewhereFormula, MatrixSomewhere)
 
 
 _Q_CALL = re.compile(r'(?<![A-Za-z0-9_.])Q\s*\(')
@@ -906,7 +905,7 @@ def _unifiers (p, t, sigma, ws, restrict=None):
 
 
 def _has_some (p):
-    return p.has(Somewhere, SomewhereFormula)
+    return p.has(*_SOMES)
 
 
 def _subterms_bound (t, bound):
@@ -1002,7 +1001,7 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
                     if _scope_ok(d, bound):
                         yield d
         return
-    if isinstance(p, (Somewhere, SomewhereFormula)):
+    if isinstance(p, _SOMES):
         if len(p.args) == 1 and not isinstance(p.args[0], EqHead):
             q = p.args[0]
             for u, b in _subterms_bound(t, bound):
@@ -1022,7 +1021,7 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
         return
     h = _head_len(p)
     if h is not None and p.func == t.func and len(p.args) == h + 1 \
-       and isinstance(p.args[h], (Somewhere, SomewhereFormula)) \
+       and isinstance(p.args[h], _SOMES) \
        and len(t.args) >= h:
         # Q(…(a)): the arguments of Q, however many, contain a (and
         # Q(…(a, b)) a and b at distinct places).
@@ -1033,9 +1032,20 @@ def _pm (p, t, sigma, ws, restrict, bound=frozenset()):
             yield from _pm_apart(list(p.args[h].args), places, [], d, ws,
                                  restrict)
         return
+    if isinstance(p, MatMul) and isinstance(t, MatMul):
+        # The factors in order, also as consecutive factors of a longer
+        # product: (…(bh))*X.T*_ in b.T*X.T*(y - X*bh) + ...
+        pc, pm = p.as_coeff_matrices()
+        tc, tm = t.as_coeff_matrices()
+        if pc == 1 and len(pm) <= len(tm):
+            k = len(pm)
+            for i in range(len(tm) - k + 1):
+                yield from _pm_args(list(pm), list(tm[i:i + k]), sigma,
+                                    ws, restrict, bound)
+            return
     if p.func != t.func or len(p.args) != len(t.args):
         return
-    if p.func in (Add, Mul, And, Or) and len(t.args) <= 5:
+    if p.func in (Add, MatAdd, Mul, And, Or) and len(t.args) <= 5:
         orders = itertools.permutations(t.args)
     else:
         orders = [t.args]
@@ -1147,7 +1157,8 @@ def match_pattern (text, z, symbols=None):
         except FormulaSyntaxError:
             if not mw:
                 raise
-        except (TypeError, ValueError, AttributeError) as e:
+        except (TypeError, ValueError, AttributeError,
+                NotImplementedError) as e:
             if err is None:
                 err = e
     if err:
@@ -1309,7 +1320,8 @@ def _any_reading (make, z, symbols):
             if not mw:
                 raise
             continue
-        except (TypeError, ValueError, AttributeError) as e:
+        except (TypeError, ValueError, AttributeError,
+                NotImplementedError) as e:
             err = e
             continue
         if not pat.atoms(Wild) and pats:

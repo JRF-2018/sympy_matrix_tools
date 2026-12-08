@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.53.0' # Time-stamp: <2026-12-08T11:19:59Z>
+__version__ = '0.53.1' # Time-stamp: <2026-12-08T11:53:49Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1056,13 +1056,18 @@ def test_at_matrix_patterns ():
                                   "Trace(bh.T*bh)"]
     assert places("X.T*_") == ["b.T*X.T*(-X*bh + y)"]
     assert places("Trace(…(X.T*_))") == ["Trace(b.T*X.T*(-X*bh + y))"]
+    # …() as a factor of a product (0.53.1).
+    assert places("(…(b))*X.T*_") == ["b.T*X.T*(-X*bh + y)"]
+    assert places("X.T*(…(bh))") == ["b.T*X.T*(-X*bh + y)"]
+    assert places("(…(bh))*X.T*_") == []
     assert match_pattern("…(Trace(_))", z, S)
     # Rewriting by an assumption at such a place.
     from sympy_matrix_tools import proofstate_str
     z0 = make_proofstate(parse_formula(
         "X.T*(y - X*bh) = 0 → [Trace(b.T*X.T*(y - X*bh)) + "
         "Trace(bh.T*bh) >= Trace(bh.T*bh)]", symbols=S))
-    for at in ["…(X.T*_)", "Trace(…(X.T*_))", "X.T*_"]:
+    for at in ["…(X.T*_)", "Trace(…(X.T*_))", "X.T*_", "X.T*(…(bh))",
+               "(…(b))*X.T*_"]:
         z1 = by_steps(by_rewrite_asm(0, at=at), by_cas("doit"))(z0)
         assert "⊢ Trace(bh.T*bh) >= Trace(bh.T*bh)" in proofstate_str(z1)
     with pytest.raises(ValueError, match="matches no place"):

@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.53.1] - 2026-12-08
+
+### Fixed
+- `…()` as a factor of a matrix product in a pattern (`(…(bh))*X.T*_`,
+  `X.T*(…(bh))`) raised `NotImplementedError`.  In the reading of a
+  pattern with matrices, `…()` is now a matrix expression, and a
+  product with `…()` also matches consecutive factors of a longer
+  product.
+
+
 ## [0.53.0] - 2026-12-08
 
 ### Fixed
