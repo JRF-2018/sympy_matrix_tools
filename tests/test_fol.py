@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.51.0' # Time-stamp: <2026-12-08T09:57:01Z>
+__version__ = '0.52.0' # Time-stamp: <2026-12-08T10:23:18Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1387,6 +1387,44 @@ def test_instance_given_cut ():
         step.instance(given=by_auto(base))
     with pytest.raises(ValueError, match="or an axiom"):
         step.instance(given={qa: pa_thm})
+
+
+def test_cut_circular ():
+    # An axiom replaced by a proof that rests on it stays among the
+    # axioms (0.52.0), with a warning and a line of explain().
+    import warnings
+    ax = Theorem("ax", "P(a)", axiom=True)
+    lem = Theorem("lem", "Q(a) → P(a)", by_auto(ax))
+    qa = Theorem("qa", "Q(a)", axiom=True)
+    p = Theorem("p", "P(a)", by_auto(lem, qa))
+    th = Theorem("th", "R(a) → P(a)", by_auto(lem, qa))
+    d = th.discharge([ax], over=[])
+    makers = [lambda: th.cut(ax, p, name="r"),
+              lambda: th.instance(name="r", given={ax: p}),
+              lambda: th.instance(name="r", given={ax: by_auto(lem, qa)}),
+              lambda: d.instance(name="r", given={ax: p})]
+    for make in makers:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            r = make()
+            assert any("itself rests on ax" in str(x.message) for x in w)
+            # The warning points at the caller, not at fol.py.
+            assert all(not x.filename.endswith("sympy_matrix_tools/fol.py") for x in w
+                       if "itself rests" in str(x.message))
+        assert r.verify()
+        e = r.explain()
+        assert "circular: ax := " in e, e
+        names = [u.name for u in r.dependencies() if u.kind == "axiom"]
+        assert "ax" in names, e
+    # Not circular: no line, and the axiom is gone.
+    pa = Theorem("pa", "R(a) ∧ (R(a) → P(a))", axiom=True)
+    p2 = Theorem("p2", "P(a)", by_auto(pa))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = th.cut(ax, p2)
+    assert r.verify()
+    assert "circular" not in r.explain()
+    assert {u.name for u in r.dependencies() if u.kind == "axiom"} == {"pa", "qa"}
 
 
 def test_turnstile_default ():

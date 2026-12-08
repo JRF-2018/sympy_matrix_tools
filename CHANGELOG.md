@@ -5,6 +5,22 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.52.0] - 2026-12-08
+
+### Fixed
+- `dependencies()` and the axioms of `explain()` missed an axiom that
+  a theorem replaced by `cut` (or by `instance(..., given=...)`) when
+  the replacing proof rested on that axiom itself (a theorem reached
+  first under the discharged axiom was not visited again).  Since
+  0.39.0.
+
+### Added
+- Such a circular replacement warns and adds a line `circular: ax :=
+  p, which rests on ax` to `explain()`; the axiom stays among the
+  axioms.  A `given` without a key is not tried on a hypothesis of an
+  axiom that it rests on.
+
+
 ## [0.51.0] - 2026-12-08
 
 ### Added

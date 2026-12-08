@@ -489,7 +489,9 @@ Limits to tell the user about:
     prove the theorem again: `th.cut(ext, ext_e)` replaces the axiom
     by the theorem, and its `explain()` lists the axioms of `ext_e`
     instead of `ext` (docs/fol.md, "Replacing an axiom by a theorem").
-    Several axioms: `th.cut({ext: ext_e, ax: ax_thm})`.
+    Several axioms: `th.cut({ext: ext_e, ax: ax_thm})`.  If `ext_e`
+    itself rests on `ext`, `ext` stays among the axioms and explain()
+    marks the cut `circular`.
   * When the instance of a discharged theorem keeps a hypothesis that
     SymPy does not compute to `True` (e.g. `(1 - phi)**2 = 2 - phi`),
     do not restate the conclusion: `g.instance(psi=1 - phi,

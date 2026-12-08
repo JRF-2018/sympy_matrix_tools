@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.51.0' # Time-stamp: <2026-12-08T09:57:01Z>
+__version__ = '0.52.0' # Time-stamp: <2026-12-08T10:23:18Z>
 
 import itertools
 import re
@@ -710,6 +710,9 @@ class Theorem:
             rest = []
             for a, o, h in left:
                 n = label(a)
+                if any(a is u for u in own):
+                    rest.append(h)
+                    continue
                 b = tried(n, self._closed(th, h))
                 if b is None:
                     rest.append(h)
@@ -758,6 +761,10 @@ class Theorem:
                 ", ".join("%s := %s" % (a.name, l.name)
                           for a, l in ax_lemmas))
         r.given_lemmas = hyp_lemmas + [(a.name, l) for a, l in ax_lemmas]
+        hyp_ax = {label(a): a for a, o, h in hyps}
+        r._circular = _circular(name, [(hyp_ax[n], n, l)
+                                       for n, l in hyp_lemmas]) \
+            + list(getattr(r, '_circular', ()) if ax_lemmas else ())
         return r
 
     @staticmethod
@@ -970,6 +977,8 @@ class Theorem:
         th.source = self.source
         th.display = self.display
         th.cut_of = (self, [(a.name, p.name) for a, p in pairs])
+        th._circular = _circular(name, [(a, a.name, b) for (a, p), b
+                                        in zip(pairs, bridges)])
         return th
 
     def dependencies (self):
@@ -979,20 +988,26 @@ class Theorem:
         return self._dependencies(())
 
     def _dependencies (self, stop):
-        seen = []
+        # A theorem may be reached under different stops (e.g. through
+        # a discharged theorem, where its axiom is stopped, and through
+        # a proof that replaces that axiom by cut, where it is not), so
+        # it is visited once for each set of stops.
+        seen, done = [], set()
         def visit (t):
             st = list(stop) + list(getattr(t, 'discharged', ()))
             for u in t.uses:
-                if u not in seen:
-                    visit_under(u, st)
+                visit_under(u, st)
         def visit_under (u, stop):
-            if u in stop:
+            if any(u is s for s in stop):
                 return
             stop = list(stop) + list(getattr(u, 'discharged', ()))
+            key = (id(u), frozenset(id(s) for s in stop))
+            if key in done:
+                return
+            done.add(key)
             for w in u.uses:
-                if w not in seen:
-                    visit_under(w, stop)
-            if u not in seen:
+                visit_under(w, stop)
+            if not any(u is v for v in seen):
                 seen.append(u)
         visit(self)
         return seen
@@ -1013,6 +1028,9 @@ class Theorem:
             how = getattr(self, 'given_how', None) or how
             if how:
                 lines.append("  proof: %s" % how)
+            for a, b in getattr(self, '_circular', ()):
+                lines.append("  circular: %s := %s, which rests on %s"
+                             % (a, b, a))
             for a, l in getattr(self, 'given_lemmas', ()):
                 lines.append("  given %s: %s" % (a, l.name))
                 if getattr(l, 'lemma_of', None) == self.name:
@@ -1058,6 +1076,33 @@ def _mp_proof (statement, d, lemmas):
     if ok:
         return by_steps(step, by_each(by_auto(*lemmas)))
     return by_auto(d, *lemmas)
+
+
+def _circular (name, items):
+    # [(axiom name, theorem name)] of the items (axiom, label, theorem)
+    # where the theorem that replaces (or gives) the axiom rests on it,
+    # with a warning: the proof is right, but the axiom stays.
+    l = [(n, b.name) for a, n, b in items
+         if isinstance(a, Theorem)
+         and any(a is u for u in [b] + b.dependencies())]
+    for n, bn in l:
+        warnings.warn("%s: %s is replaced by %s, which itself rests on %s; "
+                      "%s remains an axiom." % (name, n, bn, n, n),
+                      stacklevel=_user_stacklevel())
+    return l
+
+
+def _user_stacklevel ():
+    # The stacklevel of warnings.warn (called by the caller of this)
+    # that points at the first frame outside this package.
+    import os
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    f, level = sys._getframe(2), 2
+    while f is not None and os.path.dirname(
+            os.path.abspath(f.f_code.co_filename)) == here:
+        f, level = f.f_back, level + 1
+    return level
 
 
 def _st (r):

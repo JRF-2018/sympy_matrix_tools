@@ -1321,7 +1321,12 @@ two ways:
 
 So a theorem proved from an axiom (e.g. `ext` stated as an axiom) need
 not be proved again when the axiom is proved later: `explain()` of the
-cut theorem lists the axioms of the proof instead of the axiom.
+cut theorem lists the axioms of the proof instead of the axiom.  If
+that proof rests on the axiom itself (a circle, e.g. `psi_sq` proved
+again from `psi_pow`, which was proved from `psi_sq`), the axiom
+stays among the axioms, `explain()` adds a line `circular: psi_sq :=
+psi_sq_again, which rests on psi_sq`, and a warning says so.  The same
+holds for `given` (below).
 
 ```python
 >>> same_thm = Theorem("same_thm", "∀x y z. x = y ∧ x = z → y = z",
