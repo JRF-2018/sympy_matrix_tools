@@ -496,7 +496,9 @@ Limits to tell the user about:
     given={psi_sq: by_steps(...)})` proves the hypothesis on the spot
     (or `given={psi_sq: lemma}`) and gives the theorem of the
     conclusion (docs/fol.md, "Hypotheses that remain after an
-    instance").
+    instance").  The same for the premises written in a theorem
+    (`∀psi. psi**2 = psi + 1 → ...`): `given={0: ...}` (the number in
+    the order written) or `given={"_ = _ + 1": ...}` (a pattern).
   * For a proof that must be rigorous, translate the result to Lean or
     Isabelle.
 

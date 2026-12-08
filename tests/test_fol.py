@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.49.0' # Time-stamp: <2026-12-08T08:26:29Z>
+__version__ = '0.50.0' # Time-stamp: <2026-12-08T08:51:56Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1265,10 +1265,14 @@ def test_instance_given ():
     # No given for a hypothesis, an unknown key, and no discharge.
     with pytest.raises(ValueError, match="no given"):
         g.instance(psi=1 - phs, over=[], given={})
-    with pytest.raises(ValueError, match="not an axiom discharged"):
+    with pytest.raises(ValueError, match="is not a hypothesis"):
         g.instance(psi=1 - phs, over=[], given={phi_sq: lem})
-    with pytest.raises(ValueError, match="discharge"):
+    with pytest.raises(ValueError, match="has none"):
         psi_pow.instance(given=tac)
+    # Keys also by the number and by a pattern of the original.
+    for k in [0, "psi**2 = _"]:
+        r = g.instance(name="r", psi=1 - phs, over=[], given={k: tac})
+        assert r.verify()
     # A hypothesis that SymPy computes to be True: given is not used.
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
@@ -1289,6 +1293,48 @@ def test_instance_given ():
     assert str(r) == "theorem hh: ∀c a. h(c, h(c, a)) = a"
     assert r.verify()
     assert "axioms: hx" in r.explain()
+
+
+def test_instance_given_written ():
+    # given for the premises written in a theorem (0.50.0): the keys
+    # are the numbers in the order written, or patterns.
+    phs, pss, x = symbols("phi psi x")
+    T = {"phi": phs, "psi": pss}
+    phi_sq = Theorem("phi_sq", "phi**2 = phi + 1", axiom=True, symbols=T)
+    tac = by_steps(by_cas("expand"), by_rewrite(phi_sq), by_cas("expand"))
+    w = Theorem("w", "∀psi. psi**2 = psi + 1 → psi**2 - psi = 1",
+                by_steps(by_rewrite_asm(0), by_cas("expand")), symbols=T)
+    for gv in [tac, {0: tac}, {"_ = _ + 1": tac}]:
+        r = w.instance(name="r", psi=1 - phs, over=[], given=gv)
+        assert str(r) == "theorem r: phi + (1 - phi)**2 - 1 = 1"
+        assert r.verify()
+    e = r.explain()
+    assert "proof: mp(w[psi := 1 - phi], r.given.0)" in e
+    assert "given 0: r.given.0\n    (1 - phi)**2 = 2 - phi" in e
+    assert "axioms: phi_sq" in e
+    # Two premises, in the order written (SymPy sorts And), the
+    # second one True by computation; a chain A → B → C.
+    v = Theorem("v", "∀x. Q(x) ∧ x = 1 → P(x)", axiom=True)
+    a1 = Theorem("a1", "Q(1)", axiom=True)
+    r = v.instance(name="r", x=1, given={0: a1})
+    assert str(r) == "theorem r: P(1)"
+    assert r.verify()
+    v2 = Theorem("v2", "∀x. x = 1 → Q(x) → P(x)", axiom=True)
+    r = v2.instance(name="r", x=1, given={1: a1})
+    assert r.verify()
+    with pytest.raises(ValueError, match="no given"):
+        v.instance(x=2, given={0: a1})
+    with pytest.raises(ValueError, match="given twice"):
+        v.instance(x=2, given={0: a1, "Q(_)": a1})
+    with pytest.raises(ValueError, match="is not a hypothesis"):
+        v.instance(x=1, given={2: a1})
+    # A premise with a variable left: closed by ∀ (no values here).
+    w2 = Theorem("w2", "∀x. Q(x) → P(x)", axiom=True)
+    all_q = Theorem("all_q", "∀y. Q(y)", axiom=True)
+    r = w2.instance(name="r", given={"Q(_)": all_q})
+    assert str(r) == "theorem r: ∀x. P(x)"
+    assert r.verify()
+    assert "given 0: r.given.0\n    ∀x. Q(x)" in r.explain()
 
 
 def test_turnstile_default ():

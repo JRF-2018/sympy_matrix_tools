@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.50.0] - 2026-12-08
+
+### Added
+- `instance(..., given=...)` also discharges the premises written in a
+  theorem (`∀xs. H1 ∧ H2 → C`, the premises of the outermost `→`),
+  not only the hypotheses of a discharged theorem.  The keys of
+  `given` may be the numbers of the hypotheses in the order written
+  (`given={0: ...}`) or patterns that match them before the values are
+  put in (`given={"_ = _ + 1": ...}`), besides the axioms and their
+  names.
+
+
 ## [0.49.0] - 2026-12-08
 
 ### Added

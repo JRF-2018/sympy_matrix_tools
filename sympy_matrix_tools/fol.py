@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.49.0' # Time-stamp: <2026-12-08T08:26:29Z>
+__version__ = '0.50.0' # Time-stamp: <2026-12-08T08:51:56Z>
 
 import itertools
 import re
@@ -304,6 +304,7 @@ class Theorem:
         # The string as written (with the spaces normalized), which is
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
+        self._symbols = symbols
         if isinstance(statement, str):
             # e.g. "∀x. P(x) → (∃y. P(y))"; see parse_formula.
             from .logic_parser import parse_formula
@@ -422,15 +423,19 @@ class Theorem:
         """The instance where the bound variables named by the keys
         of subs are replaced by the values (forall elimination).
 
-        given discharges the hypotheses of a theorem made by
-        discharge() that remain after the values are put in (those
-        that SymPy does not compute to True), by modus ponens: the
-        result is the theorem of the conclusion alone.  given is a
-        dict from the axioms (or their names) to a theorem that gives
-        the hypothesis (its statement, or one from which by_auto
-        derives it) or a tactic that proves it on the spot; or one
-        theorem or tactic for all the hypotheses that remain.  The
-        proofs run when the result is verified.  See _instance_given.
+        given discharges the hypotheses that remain after the values
+        are put in (those that SymPy does not compute to True), by
+        modus ponens: the result is the theorem of the conclusion
+        alone.  The hypotheses are those of a theorem made by
+        discharge(), or else the premises of the outermost → (∀xs. H1
+        ∧ H2 → C).  given is a dict from the hypotheses to a theorem
+        that gives the hypothesis (its statement, or one from which
+        by_auto derives it) or a tactic that proves it on the spot;
+        or one theorem or tactic for all the hypotheses that remain.
+        A hypothesis is named by its axiom (or the axiom's name), its
+        number (0, 1, ... in the order written) or a pattern that
+        matches it before the values are put in (see match_pattern).
+        The proofs run when the result is verified.
 
         The new free symbols of the values are bound again by ForAll
         (forall introduction), unless over gives the symbols to bind.
@@ -506,25 +511,27 @@ class Theorem:
         # instance of a discharged theorem keeps its written form
         # (axioms) → (∀a b. ...), if it has the same normal form.
         th.given = th.display
-        hyps = getattr(self, '_hyps', None)
+        th._symbols = self._symbols
+        rest_names = [str(v.name) for v in vs if v not in d]
         if getattr(self, 'discharged', None) is not None \
            or getattr(self, '_written', False):
-            rest_names = [str(v.name) for v in vs if v not in d]
             g = self._given_instance(subs, rest_names, over, ren)
             if g is not None and and_implication_normal_form(g) \
                == th.statement:
                 th.given = g
                 th._written = True
-                # The hypotheses and the conclusion, for given.
-                if hyps is not None:
-                    r = self._given_instance(
-                        subs, rest_names, over, ren,
-                        parts=[h for a, h in hyps] + [self._concl])
-                    if r is not None:
-                        th._bound = r[0]
-                        th._hyps = list(zip([a for a, h in hyps],
-                                            r[1][:-1]))
-                        th._concl = r[1][-1]
+        # The hypotheses and the conclusion, for given.
+        hc = self._hyp_parts()
+        if hc is not None:
+            hyps, concl = hc
+            r = self._given_instance(
+                subs, rest_names, over, ren,
+                parts=[h for a, o, h in hyps] + [concl])
+            if r is not None:
+                th._bound = r[0]
+                th._hyps = [(a, o, h) for (a, o, _), h
+                            in zip(hyps, r[1][:-1])]
+                th._concl = r[1][-1]
         if given is not None:
             return self._instance_given(th, given, rname)
         return th
@@ -570,57 +577,104 @@ class Theorem:
             return None
         return ForAll(Lambda(bound, gbody)) if bound else gbody
 
+    def _hyp_parts (self):
+        # The hypotheses [(key, original, hypothesis)] and the
+        # conclusion under the outer ∀ of the written form, or None:
+        # those of discharge() (key: the axiom), or the premises of
+        # the outermost → (key: the number in the order written).
+        if getattr(self, '_hyps', None) is not None:
+            return self._hyps, self._concl
+        gvs, body = get_forall_symbols(self.given)
+        prems = []
+        while isinstance(body, Implies):
+            a, body = body.args
+            prems.extend(a.args if isinstance(a, And) else [a])
+        if not prems:
+            return None
+        if self.source is not None:
+            # SymPy sorts And.
+            syms = dict(getattr(self, '_symbols', None) or {})
+            syms.update({str(v.name): v for v in gvs})
+            prems = _written_order(prems, self.source, syms)
+        return [(i, p, p) for i, p in enumerate(prems)], body
+
     def _instance_given (self, th, given, name):
-        # The theorem of the conclusion of the instance th of a
-        # discharged theorem, whose hypotheses that remain are given
-        # by given (see instance()): modus ponens with th.
+        # The theorem of the conclusion of the instance th, whose
+        # hypotheses that remain (of a discharged theorem, or the
+        # premises written) are given by given (see instance()):
+        # modus ponens with th.
+        from .logic_parser import match_pattern
         hyps = getattr(th, '_hyps', None)
         if hyps is None:
-            if getattr(self, '_hyps', None) is None:
+            if self._hyp_parts() is None:
                 raise ValueError(
                     "%s: given is for the hypotheses of a theorem made by "
-                    "discharge(), and %s has none." % (th.name, self.name))
+                    "discharge() or the premises of a theorem (A → C), "
+                    "and %s has none." % (th.name, self.name))
             raise ValueError("%s: the hypotheses of the instance are not "
                              "found; give them to by_auto with it."
                              % th.name)
         name = name or "%s.given" % th.name
-        left = [(a, h) for a, h in hyps if h != True]
-        gone = [a.name for a, h in hyps if h == True]
+
+        def label (a):
+            return a.name if isinstance(a, Theorem) else str(a)
+
+        def what ():
+            return ", ".join(
+                "%s: %s" % (label(a), formula_str(o)) for a, o, h in hyps)
+
+        left = [e for e in hyps if e[2] != True]
+        gone = [label(e[0]) for e in hyps if e[2] == True]
         if isinstance(given, dict):
             byname = {}
             for k, v in given.items():
-                n = k if isinstance(k, str) else getattr(k, 'name', None)
-                ax = [a for a, h in hyps if a.name == n and (
-                    isinstance(k, str) or a is k)]
-                if not ax:
+                if isinstance(k, Theorem):
+                    es = [e for e in hyps if e[0] is k]
+                elif isinstance(k, bool):
+                    es = []
+                elif isinstance(k, int):
+                    es = [hyps[k]] if -len(hyps) <= k < len(hyps) else []
+                elif isinstance(k, str):
+                    es = [e for e in hyps if isinstance(e[0], Theorem)
+                          and e[0].name == k]
+                    if not es:
+                        # A pattern (see match_pattern), e.g. "_ = _ + 1".
+                        es = [e for e in hyps
+                              if match_pattern(k, e[1], th._symbols)]
+                else:
+                    es = []
+                if not es:
                     raise ValueError(
-                        "%s: %s is not an axiom discharged; they are %s."
-                        % (name, n, ", ".join(a.name for a, h in hyps)))
-                if n in byname:
-                    raise ValueError("%s: %s is given twice." % (name, n))
-                byname[n] = v
+                        "%s: %r is not a hypothesis; they are %s."
+                        % (name, label(k), what()))
+                for e in es:
+                    n = label(e[0])
+                    if n in byname:
+                        raise ValueError("%s: %s is given twice."
+                                         % (name, n))
+                    byname[n] = v
             for n in byname:
                 if n in gone:
                     warnings.warn(
                         "%s: the hypothesis %s is True as SymPy computes "
                         "it; its given is not used." % (name, n),
                         stacklevel=3)
-            missing = [(a, h) for a, h in left if a.name not in byname]
+            missing = [e for e in left if label(e[0]) not in byname]
             if missing:
                 raise ValueError(
                     "%s: no given for the hypotheses that remain:\n%s"
-                    % (name, "\n".join("  %s: %s" % (a.name, formula_str(
-                        self._closed(th, h))) for a, h in missing)))
-            pairs = [(a, h, byname[a.name]) for a, h in left]
+                    % (name, "\n".join("  %s: %s" % (label(a), formula_str(
+                        self._closed(th, h))) for a, o, h in missing)))
+            pairs = [(label(a), h, byname[label(a)]) for a, o, h in left]
         else:
             if not left:
                 warnings.warn(
                     "%s: no hypothesis remains (SymPy computes %s to be "
                     "True); given is not used." % (name, ", ".join(gone)),
                     stacklevel=3)
-            pairs = [(a, h, given) for a, h in left]
+            pairs = [(label(a), h, given) for a, o, h in left]
         lemmas = []
-        for a, h, v in pairs:
+        for n, h, v in pairs:
             goal = self._closed(th, h)
             if isinstance(v, Theorem):
                 if v.statement == and_implication_normal_form(goal):
@@ -631,8 +685,8 @@ class Theorem:
                 proof = v
             else:
                 raise ValueError("%s: the given for %s is not a theorem "
-                                 "or a tactic." % (name, a.name))
-            b = Theorem("%s.given.%s" % (name, a.name), goal, proof)
+                                 "or a tactic." % (name, n))
+            b = Theorem("%s.given.%s" % (name, n), goal, proof)
             b.lemma_of = name
             lemmas.append(b)
         concl = self._closed(th, th._concl)
@@ -641,8 +695,7 @@ class Theorem:
         else:
             proof = by_auto(th)
         r = Theorem(name, concl, proof)
-        r.given_of = (th, [(a.name, l) for (a, h, v), l
-                           in zip(pairs, lemmas)])
+        r.given_of = (th, [(n, l) for (n, h, v), l in zip(pairs, lemmas)])
         return r
 
     @staticmethod
@@ -788,7 +841,7 @@ class Theorem:
                      kind="instance", uses=[self])
         th.discharged = axioms
         # The hypotheses and the conclusion, for instance(given=...).
-        th._hyps = list(zip(axioms, hyps))
+        th._hyps = [(a, h, h) for a, h in zip(axioms, hyps)]
         th._concl = conv(self.given)
         return th
 

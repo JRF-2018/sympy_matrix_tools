@@ -382,7 +382,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
-| `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses of a discharged theorem that remain |
+| `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
 | `d.theorem(name)` | the derived fact `name` of a `Derivation` `d` as a theorem |
 | `Proof(name, statement)` | a structured proof in forward style: `have(...)`, then `show(...)` |
@@ -1346,7 +1346,12 @@ theorem of the conclusion alone.  `given` is a dict from the axioms
 (or their names) to a theorem that gives the hypothesis (its
 statement, or one from which `by_auto` derives it) or to a tactic that
 proves it; or one theorem or tactic for all the hypotheses that
-remain.  The hypothesis is the one after the values are put in (here
+remain.  The same works for the premises written in a theorem
+(`∀xs. H1 ∧ H2 → C`, the premises of the outermost `→`): name them by
+their numbers in the order written (`given={0: ...}`) or by a pattern
+that matches them before the values are put in (`given={"_ = _ + 1":
+...}`); a pattern may also name a hypothesis of a discharged theorem.
+The hypothesis is the one after the values are put in (here
 `(1 - phi)**2 = 2 - phi`), closed by `∀` over the variables of the
 values that it mentions.  The proofs run when the result is verified
 (`ProofError` names the hypothesis, e.g. `r.given.psi_sq`, and shows
@@ -1378,6 +1383,27 @@ theorem r: phi + (1 - phi)**2 - 1 = 1
     proof: cas(expand); rewrite(phi_sq); cas(expand)
   axioms: phi_sq
   theorems: psi_two
+  verified: yes
+
+```
+
+The premises of a theorem as written:
+
+```python
+>>> w = Theorem("w", "∀psi. psi**2 = psi + 1 → psi**2 - psi = 1",
+...             by_steps(by_rewrite_asm(0), by_cas("expand")), symbols=T)
+>>> r = w.instance(name="r", psi=1 - phi, over=[], given={0: by_steps(
+...     by_cas("expand"), by_rewrite(phi_sq), by_cas("expand"))})
+>>> r.verify()
+True
+>>> print(r.explain())
+theorem r: phi + (1 - phi)**2 - 1 = 1
+  proof: mp(w[psi := 1 - phi], r.given.0)
+  given 0: r.given.0
+    (1 - phi)**2 = 2 - phi
+    proof: cas(expand); rewrite(phi_sq); cas(expand)
+  axioms: phi_sq
+  theorems: w
   verified: yes
 
 ```
