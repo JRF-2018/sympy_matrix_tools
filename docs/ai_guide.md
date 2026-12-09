@@ -620,6 +620,11 @@ Limits to tell the user about:
     the sides is a nonzero number times that of the assumption, by
     SymPy's expansion; `explain()` shows a `linear:` line).  It does
     not divide by a symbol or a matrix.
+  * A fact in the middle of one `Theorem` (without a `Proof`):
+    `by_steps(by_have("X.T*y = X.T*X*bh", by_auto(), symbols=S),
+    by_cas(mat_expand), by_rewrite_asm("X.T*y = X.T*X*bh", symbols=S))`.
+    `by_have` adds the formula as a premise, proved from the premises
+    of the subgoal by its tactic.
   * Proof by contradiction about inequalities: `by_auto(ccontr, W)`
     proves `[a <= 0]` from a rule `W` that derives `[a <= 0]` from
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split

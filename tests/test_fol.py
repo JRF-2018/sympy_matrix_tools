@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
+__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1491,3 +1491,28 @@ def test_countermodel_numerals ():
     with pytest.raises(ValueError, match="more than max_worlds"):
         find_countermodel("∀a. m(a, a) = a ∨ ¬(m(a, a) = a)",
                           max_size=4, max_worlds=1000)
+
+
+def test_by_have ():
+    th = Theorem("m2", "∀a b. a - 2*b = 0 → (a - b)**2 = b**2",
+                 by_steps(by_have("a = 2*b", by_auto()),
+                          by_rewrite_asm("a = 2*b")))
+    assert th.verify()
+    # A have that does not follow fails with the reason.
+    with pytest.raises(ProofError, match=r"have\(x = 2\*y\): auto\(\) did "
+                       r"not prove ∀x y\. x - y = 0 ⊢ x = 2\*y"):
+        Theorem("bad", "∀x y. x - y = 0 → P(x)",
+                by_steps(by_have("x = 2*y", by_auto()), by_auto())).verify()
+    # Without by: the new subgoal must be proved too (cut).
+    rq = Theorem("rq", "∀x. R(x) → Q(x)", axiom=True)
+    pr = Theorem("pr", "∀x. P(x) → R(x)", axiom=True)
+    with pytest.raises(ProofError, match="not finished"):
+        Theorem("open", "∀x. P(x) → Q(x)",
+                by_steps(by_have("R(x)"), by_focus(by_auto(rq), 1))).verify()
+    assert Theorem("closed", "∀x. P(x) → Q(x)",
+                   by_steps(by_have("R(x)"), by_focus(by_auto(rq), 1),
+                            by_auto(pr))).verify()
+    th = Theorem("pq", "∀x. P(x) → Q(x)",
+                 by_steps(by_have("R(x)", by_auto(pr)), by_auto(rq)))
+    assert th.verify()
+    assert {u.name for u in th.dependencies()} >= {"pr", "rq"}

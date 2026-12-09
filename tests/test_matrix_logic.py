@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
+__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1113,3 +1113,36 @@ def test_linear_equations ():
     assert linear_multiple(Eq(A*B, A*C), Eq(B - C, ZeroMatrix(n, n))) \
         is None
     assert linear_multiple(Eq(A, B), Eq(a_, 0)) is None
+
+
+def test_by_have ():
+    # by_have: a fact in the middle of a proof (0.56.0).
+    from sympy_matrix_tools.fol import by_have, by_focus
+    p_, m_ = Symbol("p", integer=True, positive=True), \
+        Symbol("m", integer=True, positive=True)
+    X = MatrixSymbol("X", p_ + m_, p_)
+    y = MatrixSymbol("y", p_ + m_, 1)
+    bh = MatrixSymbol("bh", p_, 1)
+    T = {"X": X, "y": y, "bh": bh}
+    claim = "X.T*(y - X*bh) = 0 → (X*bh).T*(y - X*bh) = 0"
+    th = Theorem("perp", claim, by_steps(
+        by_have("X.T*y = X.T*X*bh", by_auto(), symbols=T),
+        by_cas(mat_expand),
+        by_rewrite_asm("X.T*y = X.T*X*bh", symbols=T)), symbols=T)
+    assert th.verify()
+    e = th.explain()
+    assert "proof: have(X.T*y = X.T*X*bh, auto()); cas(mat_expand)" in e
+    assert "linear: X.T*y = X.T*X*bh" in e
+    # Bound variables by their names; without by, a new subgoal first.
+    th = Theorem("q", "∀X y bh. " + claim, by_steps(
+        by_have("X.T*y = X.T*X*bh", symbols=T),
+        by_focus(by_auto(), 0),
+        by_cas(mat_expand), by_rewrite_asm(1)), symbols=T)
+    assert th.verify()
+    # In a Proof, with a name of a fact.
+    pf = Proof("pp", claim, symbols=T)
+    th = pf.show(by_steps(by_have("X.T*y = X.T*X*bh", by_auto("h1"),
+                                  symbols=T),
+                          by_cas(mat_expand),
+                          by_rewrite_asm("X.T*y = X.T*X*bh", symbols=T)))
+    assert "by have(X.T*y = X.T*X*bh, auto(h1))" in str(pf)

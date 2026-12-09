@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
+__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
 
 import itertools
 import re
@@ -1358,6 +1358,89 @@ def by_focus (tactic, index=0):
     return _forward(_tactic(proof, "focus(%s, %s)" % (
         getattr(tactic, 'desc', '?'), _index_str(index)),
         getattr(tactic, 'uses', ()), index), tactic)
+
+
+def _have_formula (formula, lvs, symbols):
+    # formula of by_have, where the names of the bound variables of the
+    # subgoal (x1, or x for x1 when only one is x...) are those
+    # variables.
+    if not isinstance(formula, str):
+        return sympify(formula)
+    from .logic_parser import parse_formula
+    names = dict(symbols or {})
+    bases = {}
+    for v in lvs:
+        bases.setdefault(_base_name(str(v.name)), []).append(v)
+    for b, vs in bases.items():
+        if b and len(vs) == 1:
+            names[b] = vs[0]
+    for v in lvs:
+        names[str(v.name)] = v
+    return parse_formula(formula, symbols=names)
+
+
+def by_have (formula, by=None, index=0, symbols=None):
+    """A step that adds formula as a premise of the subgoal of the
+    index (subgoal_tac of Isabelle, have of Lean): ∀xs. H → C becomes
+    ∀xs. H ∧ formula → C, and formula must follow from H.  With by (a
+    tactic), formula is proved from H by it at once, e.g.
+    by_have("X.T*y = X.T*X*bh", by_auto()); otherwise ∀xs. H →
+    formula is a new subgoal before it, for the next steps.  formula
+    may be a string (parsed with symbols, where the names of the
+    variables of the subgoal, as x1 or as x for the only x..., are
+    those variables) or a formula.  index chooses the subgoal as in
+    by_focus.  The proof by by is part of the proof (its theorems
+    are used); explain() shows it in the proof line."""
+    cond = pattern_cond(index, symbols)
+    text = formula if isinstance(formula, str) else formula_str(formula)
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        gvs, prems, il = get_syms_prems_concl(z)
+        x = prems[i]
+        if x.has(Wild):
+            _failure[0] = "have(%s): the subgoal has metavariables." % text
+            return None
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        f = _have_formula(formula, lvs, symbols)
+        def close (body):
+            vs = tuple(v for v in lvs if v in occurring_symbols(body))
+            return ForAll(Lambda(vs, body)) if vs else body
+        lem = close(Implies(And(*xprems), f) if xprems else f)
+        new = [lem]
+        if by is not None:
+            st = and_implication_normal_form(lem)
+            if st != True:
+                z0 = make_proofstate(st)
+                _failure[0] = None
+                y = by(z0)
+                if y is None or get_syms_prems_concl(y)[1]:
+                    why = " " + _failure[0] if _failure[0] else ""
+                    left = "" if y is None else " (subgoals remain:\n%s)" \
+                        % proofstate_str(y, turnstile=True)
+                    _failure[0] = "have(%s): %s did not prove %s%s.%s" % (
+                        text, getattr(by, 'desc', '?'),
+                        formula_str(st, turnstile=True), left, why)
+                    return None
+                if and_implication_normal_form(melt_theorem(y)) != st:
+                    _failure[0] = "have(%s): %s proved %s." % (
+                        text, getattr(by, 'desc', '?'),
+                        formula_str(melt_theorem(y)))
+                    return None
+            new = []
+        main = close(Implies(And(*xprems, f), xil))
+        nprems = prems[:i] + new + [main] + prems[i + 1:]
+        r = Implies(And(*nprems), il)
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        return and_implication_normal_form(r, free_dummy=False)
+    desc = "have(%s%s%s)" % (text, "" if by is None
+                             else ", " + getattr(by, 'desc', '?'),
+                             _index_opt(index))
+    t = _tactic(proof, desc, getattr(by, 'uses', ()) if by is not None
+                else (), cond)
+    return _forward(t, by) if by is not None else t
 
 
 def by_each (tactic, index=None):

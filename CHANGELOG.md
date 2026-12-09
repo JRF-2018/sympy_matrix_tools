@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.56.0] - 2026-12-09
+
+### Added
+- `by_have(formula, by=None, index=0, symbols=None)`: a fact in the
+  middle of a proof (`subgoal_tac` of Isabelle, `have` of Lean).  The
+  subgoal `∀xs. H → C` becomes `∀xs. H ∧ formula → C`, and `∀xs. H →
+  formula` is proved by the tactic `by` at once (its failure says what
+  it did not prove), or, without `by`, is a new subgoal before it.  In
+  a string, the names of the variables of the subgoal are those
+  variables.  It is the `have` of a `Proof` inside one `Theorem`.
+
+
 ## [0.55.0] - 2026-12-08
 
 ### Changed

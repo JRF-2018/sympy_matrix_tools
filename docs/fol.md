@@ -413,6 +413,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
+| `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean) |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
@@ -639,6 +640,14 @@ proof but the sign that the subgoal is false.
     `by_each(tactic, index=None)` applies it to every subgoal (that
     matches `index`) where it works (`any_goals` of Lean), and fails
     if it works nowhere.
+  * `by_have(formula, by=None, index=0, symbols=None)` adds a fact
+    in the middle of a proof (since 0.56.0; `subgoal_tac` of Isabelle,
+    `have` of Lean): the subgoal `∀xs. H → C` becomes `∀xs. H ∧
+    formula → C`, and `∀xs. H → formula` is proved by the tactic `by`
+    at once, or, without `by`, is a new subgoal before it (prove it
+    by `by_focus(..., 0)`).  In a string, the names of the variables
+    of the subgoal (`x1`, or `x` for the only `x...`) are those
+    variables.  It is the `have` of a `Proof` inside one `Theorem`.
 
 The steps can be run by hand to see the proofstates.  Here the
 algebra x.T*(M + N)*x = x.T*M*x + x.T*N*x is assumed as an axiom; the
@@ -882,6 +891,22 @@ Moving terms across `=` by `by_auto` (the `linear:` line of
 theorem move: ∀a b. a - 2*b = 0 → (a - b)**2 = b**2
   proof: structured proof (2 steps)
     linear: a = 2*b from a - 2*b = 0, as A - B = 1*(L - R) by SymPy's expansion (in e)
+  verified: yes
+
+```
+
+The same in one `Theorem`, by `by_have`:
+
+```python
+>>> move2 = Theorem("move2", "∀a b. a - 2*b = 0 → (a - b)**2 = b**2",
+...                 by_steps(by_have("a = 2*b", by_auto()),
+...                          by_rewrite_asm("a = 2*b")))
+>>> move2.verify()
+True
+>>> print(move2.explain())
+theorem move2: ∀a b. a - 2*b = 0 → (a - b)**2 = b**2
+  proof: have(a = 2*b, auto()); rewrite_asm(a = 2*b)
+    linear: a = 2*b from a - 2*b = 0, as A - B = 1*(L - R) by SymPy's expansion
   verified: yes
 
 ```
