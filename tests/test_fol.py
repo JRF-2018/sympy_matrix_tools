@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
+__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1555,3 +1555,31 @@ def test_premise_names ():
     pf.show(by_steps(by_have("x = y", by_auto("h1"), name="e"),
                      by_rewrite_asm("e"), by_rewrite_asm("h2")))
     assert "name=e" in str(pf)
+
+
+def test_by_name_and_rename ():
+    # by_name, naming steps in by_each, by_rename (0.58.0).
+    st = "∀x y. x - y = 0 → (x = y ∧ 2*x = 2*y)"
+    for first in [by_each(by_name("d", "_ - _ = 0")),
+                  by_each(by_have("x - y = 0", by_auto(), name="d"))]:
+        th = Theorem("c", st, by_steps(
+            first,
+            by_each(by_have("x = y", by_auto(), using=["d"], name="e")),
+            by_each(by_rewrite_asm("e"))))
+        assert th.verify()
+    with pytest.raises(ProofError, match="no premise of the subgoal"):
+        Theorem("c", st, by_name("d", "P(_)")).verify()
+    # Renaming: x1 → y is y2 here (y and y1 are used in the proofstate).
+    from sympy_matrix_tools import make_proofstate, proofstate_str
+    z = by_rename("x1", "y", index=1)(make_proofstate(
+        Theorem("c", st).statement))
+    assert "prem 1: ∀y1 y2. -y1 + y2 = 0 ⊢ 2*y2 = 2*y1" \
+        in proofstate_str(z), proofstate_str(z)
+    th = Theorem("c", st, by_steps(
+        by_rename({"x": "a", "y": "b"}, index=0),
+        by_have("a = b", by_auto("h1"), index=0, name="e"),
+        by_rewrite_asm("e", index=0), by_auto()))
+    assert th.verify()
+    assert "rename(x → a, y → b)" in th.explain()
+    with pytest.raises(ProofError, match="has no variable z"):
+        Theorem("c", st, by_rename("z", "w")).verify()

@@ -413,6 +413,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
+| `by_name(name, asm)`, `by_rename("x1", "y")` | name a premise; rename a variable of a subgoal |
 | `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
@@ -664,6 +665,22 @@ proof but the sign that the subgoal is false.
     anyway).  A name finds the premise of the subgoal up to the
     variables renamed in the subgoal (`x` as `x1`); a premise that a
     step rewrote is no longer found by its name.
+  * `by_name(name, asm, index=0)` (since 0.58.0) names a premise of the
+    subgoal, chosen as `asm=` (a number, a pattern such as `"_ - _ =
+    0"`, a formula or a name), and changes nothing else.
+    `by_each(by_name("d", "_ - _ = 0"))` names that premise in every
+    subgoal that has one; then `by_each(by_have("x = y", by_auto(),
+    using=["d"], name="e"))` derives a fact from it in each.  (A step
+    that only names, such as `by_have` of a premise, works in
+    `by_each` and `by_focus` although the proofstate stays the same.)
+  * `by_rename("x1", "y", index=0)` (or a dict, `by_rename({"x": "a",
+    "y": "b"})`) renames variables of a subgoal (`rename_tac` of
+    Isabelle); `x` is the only variable `x`, `x1`, ...  The variables of
+    a proofstate have distinct names, so a name used already gets a
+    number (`y1`, `y2`, ...), and the numbers may change when other
+    subgoals change; the names of premises still find them.  The
+    shapes of matrices follow a renamed size (`M` of `k + 1` by `k +
+    1`).
 
 The steps can be run by hand to see the proofstates.  Here the
 algebra x.T*(M + N)*x = x.T*M*x + x.T*N*x is assumed as an axiom; the

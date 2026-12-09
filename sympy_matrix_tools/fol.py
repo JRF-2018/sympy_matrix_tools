@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
+__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
 
 import itertools
 import re
@@ -1210,8 +1210,18 @@ _named_outside = {}     # tactics run by hand, outside verify
 _symbols_now = []
 
 
+# The number of names given so far: a step that only names a premise
+# (by_name, or by_have of a premise) changes no proofstate, but works.
+_name_events = [0]
+
+
 def _names_now ():
     return _named[-1] if _named else _named_outside
+
+
+def _add_name (name, f, lvs):
+    _names_now().setdefault(name, []).append((f, tuple(lvs)))
+    _name_events[0] += 1
 
 
 def _is_premise_name (spec):
@@ -1423,7 +1433,10 @@ def _focus_step (tactic, z, i):
     if x.has(Wild):
         return None
     z0 = make_proofstate(x)
+    named = _name_events[0]
     y = tactic(z0)
+    if y is not None and y == z0 and _name_events[0] != named:
+        return z               # it only named a premise
     if y is None or y == z0 or y.has(Wild):
         return None
     ygvs, yprems, yil = get_syms_prems_concl(y)
@@ -1556,7 +1569,7 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
         if gvs:
             r = ForAll(Lambda(gvs, r))
         if name is not None:
-            _names_now().setdefault(name, []).append((f, tuple(lvs)))
+            _add_name(name, f, lvs)
         return and_implication_normal_form(r, free_dummy=False)
     opts = ([", name=%s" % name] if name is not None else []) \
         + ([", using=[%s]" % ", ".join(str(u) for u in using)]
@@ -1571,6 +1584,93 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
     if name is not None:
         t.defined_names = list(getattr(t, 'defined_names', ())) + [name]
     return t
+
+
+def by_name (name, asm, index=0, symbols=None):
+    """A step that names a premise of the subgoal of the index, for the
+    later steps (e.g. by_rewrite_asm("d"), using=["d"] of by_have),
+    and changes nothing else.  asm chooses the premise as asm of
+    by_rewrite: a number, a pattern (e.g. "_ - _ = 0"), a formula or a
+    name.  by_each(by_name("d", "_ - _ = 0")) names the premise of
+    that form in every subgoal that has one."""
+    cond = pattern_cond(index, symbols)
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        x = get_syms_prems_concl(z)[1][i]
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        a = _named_premise(z, i, asm)
+        if a is _NoPremise:
+            return None
+        j = _premise_index(a, xprems, symbols)
+        if j is None:
+            _failure[0] = "name(%s, %s): no premise of the subgoal %d " \
+                "(%s) is so." % (name, asm, i, _goal_str(x))
+            return None
+        _add_name(name, xprems[j], lvs)
+        return z
+    return _tactic(proof, "name(%s, %s%s)" % (
+        name, asm if isinstance(asm, (str, int)) else formula_str(asm),
+        _index_opt(index)), (), cond)
+
+
+def _rename_target (lvs, old):
+    for v in lvs:
+        if str(v.name) == old:
+            return v
+    l = [v for v in lvs if _base_name(str(v.name)) == old]
+    return l[0] if len(l) == 1 else None
+
+
+def by_rename (old, new=None, index=0, symbols=None):
+    """A step that renames variables of the subgoal of the index
+    (rename_tac of Isabelle): by_rename("x1", "y"), or several at
+    once by a dict, by_rename({"x1": "y", "y1": "z"}).  old is the
+    name of a variable of the subgoal (∀x1 ... ⊢ ...), or x for the
+    only variable x, x1, ...  If the new name is used in the
+    proofstate already, a number is added (y1, y2, ...), as the names
+    of the variables of a proofstate are all distinct.  The names of
+    premises (by_name, h1, ...) still find them."""
+    pairs = list(old.items()) if isinstance(old, dict) else [(old, new)]
+    cond = pattern_cond(index, symbols)
+    def proof (z):
+        from .unif_tools import renamed_symbol
+        from .matrix_symbol import fresh_symbols
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        gvs, prems, il = get_syms_prems_concl(z)
+        x = prems[i]
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        used = {str(a.name) for a in z.atoms(Symbol, MatrixSymbol)}
+        newname = {}
+        for o, n in pairs:
+            v = _rename_target(lvs, o)
+            if v is None:
+                _failure[0] = "rename: the subgoal %d (%s) has no variable" \
+                    " %s." % (i, _goal_str(x), o)
+                return None
+            cand, k = n, 0
+            while cand in used - {str(v.name)} or cand in newname.values():
+                k += 1
+                cand = "%s%d" % (n, k)
+            newname[v] = cand
+        used_after = used - {str(v.name) for v in newname}
+        if any(c in used_after for c in newname.values()):
+            return None
+        d = fresh_symbols(list(lvs), lambda w, v: renamed_symbol(
+            w, newname[v]) if v in newname else w)
+        body = Implies(And(*xprems), xil) if xprems else xil
+        nx = ForAll(Lambda(tuple(d[v] for v in lvs), body.xreplace(d)))
+        nprems = prems[:i] + [nx] + prems[i + 1:]
+        r = Implies(And(*nprems), il)
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        return and_implication_normal_form(r, free_dummy=False)
+    desc = ", ".join("%s → %s" % p for p in pairs)
+    return _tactic(proof, "rename(%s%s)" % (desc, _index_opt(index)), (),
+                   cond)
 
 
 def by_each (tactic, index=None):

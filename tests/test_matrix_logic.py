@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
+__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1165,3 +1165,18 @@ def test_premise_names_matrices ():
                     using=["h1"]),
             by_cas(mat_expand), by_rewrite_asm("ne")), symbols=T)
         assert th.verify()
+
+
+def test_rename_dependent_shape ():
+    # by_rename renames k in the shape of M too (0.58.0).
+    from sympy_matrix_tools.fol import by_rename
+    k = Symbol("k", integer=True, nonnegative=True)
+    T = {"M": MatrixSymbol("M", k + 1, k + 1), "k": k}
+    ax = Theorem("ax", "∀k M. P(k, M) → Q(k, M)", axiom=True, symbols=T)
+    th = Theorem("m", "∀k M. P(k, M) → Q(k, M)", by_steps(
+        by_rename({"k": "n", "M": "A"}), by_auto(ax)), symbols=T)
+    assert th.verify()
+    z = by_rename({"k": "n", "M": "A"})(make_proofstate(th.statement))
+    lvs = get_syms_prems_concl(get_syms_prems_concl(z)[1][0])[0]
+    n_ = [v for v in lvs if str(v) == "n"][0]
+    assert [v.shape for v in lvs if str(v) == "A"] == [(n_ + 1, n_ + 1)]

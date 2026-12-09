@@ -5,6 +5,23 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.58.0] - 2026-12-09
+
+### Added
+- `by_name(name, asm, index=0)`: name a premise of a subgoal, chosen
+  by a number, a pattern, a formula or a name, for the later steps.
+  `by_each(by_name("d", "_ - _ = 0"))` names it in every subgoal.
+- `by_rename("x1", "y", index=0)` (or a dict of names): rename
+  variables of a subgoal (`rename_tac` of Isabelle).  A name used
+  already in the proofstate gets a number; the shapes of matrices
+  follow a renamed size.
+
+### Fixed
+- A step that only names a premise (`by_have` of a premise with
+  `name=`) failed in `by_each` and `by_focus`, which took the
+  unchanged proofstate for a failure.
+
+
 ## [0.57.0] - 2026-12-09
 
 ### Added
