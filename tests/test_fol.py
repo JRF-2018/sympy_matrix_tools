@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
+__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1466,8 +1466,10 @@ def test_linear_equations ():
     th = pf.show(by_steps(by_rewrite_asm("e"), by_auto()))
     assert "using h1  by auto(h1)" in str(pf)
     assert "linear: y = 1" not in th.explain()  # an assumption as it is
-    with pytest.raises(ValueError, match="only in a Proof"):
-        Theorem("t", "∀x y. x - y = 0 → x = y", by_auto("h1")).verify()
+    # Since 0.57.0, h1, h2, ... name the premises of a Theorem too.
+    assert Theorem("t", "∀x y. x - y = 0 → x = y", by_auto("h1")).verify()
+    with pytest.raises(ValueError, match="no fact or premise is named"):
+        Theorem("t", "∀x y. x - y = 0 → x = y", by_auto("h9")).verify()
     with pytest.raises(ValueError, match="No fact named h9"):
         Proof("q", "∀x y. x - y = 0 → x = y").have(
             "e", "x = y", by_auto("h9"))
@@ -1516,3 +1518,40 @@ def test_by_have ():
                  by_steps(by_have("R(x)", by_auto(pr)), by_auto(rq)))
     assert th.verify()
     assert {u.name for u in th.dependencies()} >= {"pr", "rq"}
+
+
+def test_premise_names ():
+    # Names of premises in a Theorem, by_have(name=, using=) (0.57.0).
+    th = Theorem("g", "∀x y. x - y = 0 ∧ y = 1 → x = 1", by_steps(
+        by_have("x = y", by_auto(), using=["d"], name="e"),
+        by_rewrite_asm("e"), by_rewrite_asm("one")), assume=["d", "one"])
+    assert th.verify()
+    assert list(th.premise_names()) == ["d", "one"]
+    assert "have(x = y, auto(), name=e, using=[d])" in th.explain()
+    # Written order: h1 is x - y = 0 (SymPy's order differs).
+    th = Theorem("g2", "∀x y. x - y = 0 ∧ y = 1 → x = 1", by_steps(
+        by_rewrite_asm("h2", asm="h1"), by_auto()))
+    assert [str(f) for f in th.premise_names().values()] == \
+        ["Eq(x - y, 0)", "Eq(y, 1)"]
+    assert th.verify()
+    # using: only the premises named; a step that needs another fails.
+    with pytest.raises(ProofError, match="did not prove"):
+        Theorem("g3", "∀x y. y = 1 ∧ x - y = 0 → x = 1",
+                by_steps(by_have("x = y", by_auto(), using=["h1"]),
+                         by_auto())).verify()
+    # A have in each subgoal, by the same name.
+    th = Theorem("c", "∀x y. x - y = 0 → (x = y ∧ 2*x = 2*y)", by_steps(
+        by_each(by_have("x = y", by_auto("h1"), name="e")),
+        by_each(by_rewrite_asm("e"))))
+    assert th.verify()
+    # Unknown names.
+    with pytest.raises(ProofError, match="No premise is named h9"):
+        Theorem("u", "∀x y. x - y = 0 → x = y",
+                by_rewrite_asm("h9")).verify()
+    with pytest.raises(ValueError, match="has 2 assumptions"):
+        Theorem("a", "P(a) ∧ Q(a) → P(a)", by_auto(), assume=["p"])
+    # A name in a Proof's step, defined by by_have there.
+    pf = Proof("pp", "∀x y. x - y = 0 ∧ y = 1 → x = 1")
+    pf.show(by_steps(by_have("x = y", by_auto("h1"), name="e"),
+                     by_rewrite_asm("e"), by_rewrite_asm("h2")))
+    assert "name=e" in str(pf)

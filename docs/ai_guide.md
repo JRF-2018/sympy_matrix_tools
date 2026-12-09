@@ -621,10 +621,12 @@ Limits to tell the user about:
     SymPy's expansion; `explain()` shows a `linear:` line).  It does
     not divide by a symbol or a matrix.
   * A fact in the middle of one `Theorem` (without a `Proof`):
-    `by_steps(by_have("X.T*y = X.T*X*bh", by_auto(), symbols=S),
-    by_cas(mat_expand), by_rewrite_asm("X.T*y = X.T*X*bh", symbols=S))`.
+    `by_steps(by_have("X.T*y = X.T*X*bh", by_auto(), name="ne",
+    using=["h1"]), by_cas(mat_expand), by_rewrite_asm("ne"))`.
     `by_have` adds the formula as a premise, proved from the premises
-    of the subgoal by its tactic.
+    of the subgoal (or those of `using`) by its tactic.  The premises
+    of a `Theorem` are named `h1`, `h2`, ... in the order written (or
+    by `assume=`), as in a `Proof`.
   * Proof by contradiction about inequalities: `by_auto(ccontr, W)`
     proves `[a <= 0]` from a rule `W` that derives `[a <= 0]` from
     `[a > 0]` (an assumption `¬[a <= 0]` is `[a > 0]`).  A case split

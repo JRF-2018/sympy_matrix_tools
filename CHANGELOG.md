@@ -5,6 +5,29 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.57.0] - 2026-12-09
+
+### Added
+- The premises of a `Theorem` are named `h1`, `h2`, ... in the order
+  written, or by `Theorem(..., assume=[...])`, as in a `Proof`
+  (`th.premise_names()`).  A name works where a premise is chosen:
+  `by_rewrite_asm("h1")`, `asm=` of `by_rewrite`, `by_rewrite_asm` and
+  `by_cas`, and `by_auto("h1")`.  A name finds the premise up to the
+  variables renamed in the subgoal (`x` as `x1`), so it works under
+  `∀`.
+- `by_have(..., name="ne")` names the new premise for the later steps
+  (also in a `Proof`, and in each subgoal with `by_each`), and
+  `by_have(..., using=["h1"])` proves the formula from those premises
+  only.  `by_have` knows the `symbols` of the `Theorem` or `Proof`.
+
+### Changed
+- `by_auto("h1")` outside a `Proof` is no longer an error when `h1`
+  names a premise; an unknown name is a `ValueError`.  In
+  `by_rewrite_asm`, a string that looks like a name and names no
+  premise fails with "No premise is named ..." instead of being read
+  as a proposition.
+
+
 ## [0.56.0] - 2026-12-09
 
 ### Added

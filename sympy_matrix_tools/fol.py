@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
+__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
 
 import itertools
 import re
@@ -52,7 +52,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
     formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal, \
-    iter_linear_equations
+    iter_linear_equations, _premise_index
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -301,7 +301,7 @@ class Theorem:
     """
 
     def __init__ (self, name, statement, proof=None, axiom=False,
-                  symbols=None, kind=None, uses=()):
+                  symbols=None, kind=None, uses=(), assume=None):
         # The string as written (with the spaces normalized), which is
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
@@ -333,6 +333,11 @@ class Theorem:
                                   if isinstance(u, Theorem)]
         self.verified = self.axiom
         self.ledger = None      # (Derivation, fact name) for "ledger"
+        # The names of the premises for the tactics (h1, h2, ... in the
+        # order written, or assume), as in a Proof.
+        self._names = {}
+        if self.kind == "theorem":
+            self._names = self._premise_names(statement, symbols, assume)
         if self.kind == "axiom":
             # SymPy computes some equations, e.g. P(0) = 5 for a
             # matrix P(0), or det(A*B) = det(A)*det(B).
@@ -356,6 +361,28 @@ class Theorem:
                 "%s: the statement is True as SymPy computes it%s, "
                 "so its proof shows nothing." % (name, why),
                 stacklevel=_user_stacklevel())
+
+    def _premise_names (self, statement, symbols, assume):
+        fixed, prems, concl = _peel(statement)
+        if self.source is not None:
+            syms = dict(symbols or {})
+            for v in fixed:
+                syms[str(v.name)] = v
+            prems = _written_order(prems, self.source, syms)
+        if assume is not None:
+            if len(assume) != len(prems):
+                raise ValueError("%s: the statement has %d assumptions."
+                                 % (self.name, len(prems)))
+            names = list(assume)
+        else:
+            names = ["h%d" % (i + 1) for i in range(len(prems))]
+        return {a: [(p, tuple(fixed))] for a, p in zip(names, prems)}
+
+    def premise_names (self):
+        """The names of the premises (h1, h2, ... in the order written,
+        or those of assume) and the premises, which tactics such as
+        by_rewrite_asm("h1") and by_have(..., using=["h1"]) use."""
+        return {a: l[0][0] for a, l in self._names.items()}
 
     def verify (self, verbose=False):
         """Run the proof (once) and check that it proves the
@@ -387,7 +414,13 @@ class Theorem:
             print("%s: %s" % (self.name, formula_str(self.statement)))
             print(_indent(proofstate_str(z0, turnstile=True)))
         last = [None]
-        z, stuck = _run_steps(self.proof, z0, (), verbose, last)
+        _named.append({a: list(l) for a, l in self._names.items()})
+        _symbols_now.append(self._symbols or {})
+        try:
+            z, stuck = _run_steps(self.proof, z0, (), verbose, last)
+        finally:
+            _named.pop()
+            _symbols_now.pop()
         if z is None:
             path, t, before = stuck
             why = " " + _failure[0] if _failure[0] else ""
@@ -1163,6 +1196,69 @@ def _rules (rules):
 _failure = [None]
 
 
+# The names of premises while a proof runs (a stack, one per verify):
+# name -> [(formula, variables)], where the variables of the formula
+# are those of the subgoal where it was named (the ∀ variables of the
+# statement for h1, h2, ... of a Theorem, the fixed variables in a
+# Proof, those of the subgoal for by_have(..., name=...)).  A name
+# finds the premise of a subgoal that is its formula up to the names of
+# those variables, which renaming changes (x to x1).
+_named = []
+_named_outside = {}     # tactics run by hand, outside verify
+# The symbols of the Theorem (or Proof) being verified, for formulas in
+# tactics such as by_have.
+_symbols_now = []
+
+
+def _names_now ():
+    return _named[-1] if _named else _named_outside
+
+
+def _is_premise_name (spec):
+    return isinstance(spec, str) and spec in _names_now()
+
+
+def _match_premise (f, vs, xprems, lvs):
+    # The premise among xprems that is f up to the variables vs (as
+    # variables lvs of the subgoal, one to one), or None.
+    from .matrix_symbol import make_wild, fresh_symbols
+    f = and_implication_normal_form(f, free_dummy=False)
+    for p in xprems:
+        if p == f:
+            return p
+    vs = [v for v in vs if v in occurring_symbols(f)]
+    d0 = fresh_symbols(vs, lambda w, o: make_wild(w, "_nm_" + str(o.name)))
+    pat = f.xreplace(d0)
+    ws = set(d0.values())
+    ok = set(lvs) | set(vs)
+    for p in xprems:
+        for d in itertools.islice(ho_unify(pat, p), 5):
+            vals = [d[w] for w in ws if w in d]
+            if all(v in ok for v in vals) and len(set(vals)) == len(vals):
+                return p
+    return None
+
+
+class _NoPremise:
+    pass
+
+
+def _named_premise (z, i, spec):
+    # spec itself unless it is a name of a premise; then the premise of
+    # the subgoal i that it names, or _NoPremise (with _failure).
+    if not _is_premise_name(spec):
+        return spec
+    x = get_syms_prems_concl(z)[1][i]
+    lvs, xprems, xil = get_syms_prems_concl(x)
+    for f, vs in reversed(_names_now()[spec]):
+        p = _match_premise(f, vs, xprems, lvs)
+        if p is not None:
+            return p
+    _failure[0] = "%s is not a premise of the subgoal %d (%s); was it " \
+        "rewritten, or named in another subgoal?" % (spec, i, _goal_str(x))
+    return _NoPremise
+
+
 def _tactic (f, desc, uses, index=None):
     """The tactic f with its description and the theorems it uses.  A
     step that makes a subgoal False (e.g. rewriting s(0) = 1 to 0 = 1)
@@ -1313,6 +1409,7 @@ def _forward (t, tactic):
     if hasattr(tactic, 'resolve'):
         t.resolve = tactic.resolve
     t.fact_names = list(getattr(tactic, 'fact_names', ()))
+    t.defined_names = list(getattr(tactic, 'defined_names', ()))
     return t
 
 
@@ -1367,7 +1464,8 @@ def _have_formula (formula, lvs, symbols):
     if not isinstance(formula, str):
         return sympify(formula)
     from .logic_parser import parse_formula
-    names = dict(symbols or {})
+    names = dict(_symbols_now[-1]) if _symbols_now else {}
+    names.update(symbols or {})
     bases = {}
     for v in lvs:
         bases.setdefault(_base_name(str(v.name)), []).append(v)
@@ -1379,7 +1477,8 @@ def _have_formula (formula, lvs, symbols):
     return parse_formula(formula, symbols=names)
 
 
-def by_have (formula, by=None, index=0, symbols=None):
+def by_have (formula, by=None, index=0, symbols=None, name=None,
+             using=None):
     """A step that adds formula as a premise of the subgoal of the
     index (subgoal_tac of Isabelle, have of Lean): ∀xs. H → C becomes
     ∀xs. H ∧ formula → C, and formula must follow from H.  With by (a
@@ -1390,7 +1489,14 @@ def by_have (formula, by=None, index=0, symbols=None):
     variables of the subgoal, as x1 or as x for the only x..., are
     those variables) or a formula.  index chooses the subgoal as in
     by_focus.  The proof by by is part of the proof (its theorems
-    are used); explain() shows it in the proof line."""
+    are used); explain() shows it in the proof line.
+
+    name names the new premise for the later steps, e.g.
+    by_rewrite_asm("ne") (as h1, h2, ... name the premises of a
+    Theorem; in by_each, the premise of each subgoal).  using is a
+    list of the premises that formula follows from (names, numbers,
+    patterns, as asm of by_rewrite); then only they are the premises
+    of ∀xs. ... → formula (all of them otherwise)."""
     cond = pattern_cond(index, symbols)
     text = formula if isinstance(formula, str) else formula_str(formula)
     def proof (z):
@@ -1407,7 +1513,22 @@ def by_have (formula, by=None, index=0, symbols=None):
         def close (body):
             vs = tuple(v for v in lvs if v in occurring_symbols(body))
             return ForAll(Lambda(vs, body)) if vs else body
-        lem = close(Implies(And(*xprems), f) if xprems else f)
+        sel = xprems
+        if using is not None:
+            sel = []
+            for u in using:
+                a = _named_premise(z, i, u)
+                if a is _NoPremise:
+                    return None
+                j = _premise_index(a, xprems, symbols)
+                if j is None:
+                    _failure[0] = "have(%s): using %r is not a premise " \
+                        "of the subgoal %d (%s)." % (text, u, i,
+                                                      _goal_str(x))
+                    return None
+                if xprems[j] not in sel:
+                    sel.append(xprems[j])
+        lem = close(Implies(And(*sel), f) if sel else f)
         new = [lem]
         if by is not None:
             st = and_implication_normal_form(lem)
@@ -1434,13 +1555,22 @@ def by_have (formula, by=None, index=0, symbols=None):
         r = Implies(And(*nprems), il)
         if gvs:
             r = ForAll(Lambda(gvs, r))
+        if name is not None:
+            _names_now().setdefault(name, []).append((f, tuple(lvs)))
         return and_implication_normal_form(r, free_dummy=False)
-    desc = "have(%s%s%s)" % (text, "" if by is None
-                             else ", " + getattr(by, 'desc', '?'),
-                             _index_opt(index))
+    opts = ([", name=%s" % name] if name is not None else []) \
+        + ([", using=[%s]" % ", ".join(str(u) for u in using)]
+           if using is not None else [])
+    desc = "have(%s%s%s%s)" % (text, "" if by is None
+                               else ", " + getattr(by, 'desc', '?'),
+                               "".join(opts), _index_opt(index))
     t = _tactic(proof, desc, getattr(by, 'uses', ()) if by is not None
                 else (), cond)
-    return _forward(t, by) if by is not None else t
+    if by is not None:
+        t = _forward(t, by)
+    if name is not None:
+        t.defined_names = list(getattr(t, 'defined_names', ())) + [name]
+    return t
 
 
 def by_each (tactic, index=None):
@@ -1522,10 +1652,13 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
              if e is not None]
     resolved = [False]
     def proof (z):
-        if names and not resolved[0]:
-            raise ValueError("by_auto(%s): a name of a fact works only in"
-                             " a Proof (have or show)."
-                             % ", ".join(repr(u) for u in names))
+        missing = [u for u in names if not resolved[0]
+                   and not _is_premise_name(u)]
+        if missing:
+            raise ValueError("by_auto(%s): no fact or premise is named so "
+                             "(names are those of a Proof, h1, h2, ... of "
+                             "a Theorem, or by_have(..., name=...))."
+                             % ", ".join(repr(u) for u in missing))
         # A rule that is the subgoal itself (e.g. one with function
         # variables, which resolution lifts badly).
         for r in rules:
@@ -1650,10 +1783,13 @@ def by_rewrite (eq, index=None, reverse=False, num=0, occurrence=None,
         i = _pick_at(z, cond, index, at, cell[0], symbols)
         if i is None:
             return None
-        y = _why(attempt(z, i, cell[0]), at)
+        a = _named_premise(z, i, cell[0])
+        if a is _NoPremise:
+            return None
+        y = _why(attempt(z, i, a), at)
         if y is None and _failure[0] is None:
             _failure[0] = _rewrite_hint(z, i, attempt, _name(eq),
-                                        _st(eq), cell[0])
+                                        _st(eq), a)
         return y
     opt = _occ_opt(occurrence)
     opt += _index_opt(index) + _asm_opt(at, asm)
@@ -1693,18 +1829,26 @@ def by_rewrite_asm (num=0, index=None, reverse=False, occurrence=None,
         if isinstance(asm, str) and asm in facts:
             cell[1] = facts[asm]
     def proof (z):
-        n = cell[0]
-        if isinstance(n, str):
-            from .logic_parser import parse_formula
-            n = cell[0] = parse_formula(n, symbols=symbols)
         i = _pick_at(z, cond, index, at, cell[1], symbols)
         if i is None:
             return None
+        n = _named_premise(z, i, cell[0])
+        a = _named_premise(z, i, cell[1])
+        if n is _NoPremise or a is _NoPremise:
+            return None
+        if isinstance(n, str):
+            from .logic_parser import parse_formula
+            if _is_name(n) and n not in (symbols or {}):
+                _failure[0] = "No premise is named %s (names are those " \
+                    "of a Proof, h1, h2, ... of a Theorem, or " \
+                    "by_have(..., name=...))." % n
+                return None
+            n = parse_formula(n, symbols=symbols)
         return _why(rewrite_goal_by_assumption(z, index=i, num=n,
                                                reverse=reverse,
                                                occurrence=occurrence,
                                                side=_side(side),
-                                               at=at, asm=cell[1],
+                                               at=at, asm=a,
                                                symbols=symbols),
                     at)
     arg = num if isinstance(num, (int, str)) else formula_str(num)
@@ -2100,9 +2244,12 @@ def by_cas (func="doit", index=0, asm=None, symbols=None):
             cell[0] = facts[asm]
     def proof (z):
         i = _pick(z, cond)
-        return None if i is None else cas_goal(z, func, index=i,
-                                               asm=cell[0],
-                                               symbols=symbols)
+        if i is None:
+            return None
+        a = _named_premise(z, i, cell[0])
+        if a is _NoPremise:
+            return None
+        return cas_goal(z, func, index=i, asm=a, symbols=symbols)
     name = func if isinstance(func, str) else getattr(func, '__name__',
                                                        str(func))
     t = _tactic(proof, "cas(%s%s%s)" % (name, _index_opt(index),
@@ -2158,6 +2305,8 @@ def by_steps (*tactics):
     r.steps = tactics
     r.fact_names = sum([list(getattr(t, 'fact_names', ()))
                         for t in tactics], [])
+    r.defined_names = sum([list(getattr(t, 'defined_names', ()))
+                           for t in tactics], [])
     def resolve (facts):
         for t in tactics:
             if hasattr(t, 'resolve'):
@@ -2312,8 +2461,9 @@ class Proof:
         if isinstance(formula, str):
             formula = parse_formula(formula, symbols=self.symbols)
         used = list(self.facts) if using is None else list(using)
+        defined = set(getattr(by, 'defined_names', ()))
         for u in getattr(by, 'fact_names', ()):
-            if u not in used:
+            if u not in used and u not in defined:
                 used.append(u)
         for u in used:
             if u not in self.facts:
@@ -2331,6 +2481,8 @@ class Proof:
                                     "True" % (re.escape(self.name),
                                               re.escape(name)))
             th = Theorem("%s.%s" % (self.name, name), st, by)
+        th._names = {u: [(self.facts[u], tuple(self.fixed))] for u in used}
+        th._symbols = self.symbols
         th.lemma_of = self.name
         th.body = body          # The lemma at the fixed variables.
         th.verify()

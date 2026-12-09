@@ -413,7 +413,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
-| `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean) |
+| `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
@@ -647,7 +647,23 @@ proof but the sign that the subgoal is false.
     at once, or, without `by`, is a new subgoal before it (prove it
     by `by_focus(..., 0)`).  In a string, the names of the variables
     of the subgoal (`x1`, or `x` for the only `x...`) are those
-    variables.  It is the `have` of a `Proof` inside one `Theorem`.
+    variables, and the `symbols` of the `Theorem` (or `Proof`) are
+    known.  It is the `have` of a `Proof` inside one `Theorem`.
+    `name="ne"` names the new premise for the later steps
+    (`by_rewrite_asm("ne")`), and `using=["h1"]` proves it from those
+    premises only (names, numbers or patterns, as `asm=`).  To add a
+    fact to one subgoal of several, choose it by `index=` (a number or
+    a pattern); `by_each(by_have(...))` adds it to every subgoal where
+    it is proved, with the same name in each.
+  * The premises of a `Theorem` are named `h1`, `h2`, ... in the order
+    written (since 0.57.0), or by `assume=[...]`, as in a `Proof`
+    (`th.premise_names()` shows them).  A name works where a premise is
+    chosen: `by_rewrite_asm("h1")`, `asm="h2"` (of `by_rewrite`,
+    `by_rewrite_asm` and `by_cas`), `using=` of `by_have`, and
+    `by_auto("h1")` (which checks the name; the premises are there
+    anyway).  A name finds the premise of the subgoal up to the
+    variables renamed in the subgoal (`x` as `x1`); a premise that a
+    step rewrote is no longer found by its name.
 
 The steps can be run by hand to see the proofstates.  Here the
 algebra x.T*(M + N)*x = x.T*M*x + x.T*N*x is assumed as an axiom; the
@@ -895,17 +911,18 @@ theorem move: ∀a b. a - 2*b = 0 → (a - b)**2 = b**2
 
 ```
 
-The same in one `Theorem`, by `by_have`:
+The same in one `Theorem`, by `by_have` (with the names of premises,
+as in a `Proof`):
 
 ```python
 >>> move2 = Theorem("move2", "∀a b. a - 2*b = 0 → (a - b)**2 = b**2",
-...                 by_steps(by_have("a = 2*b", by_auto()),
-...                          by_rewrite_asm("a = 2*b")))
+...                 by_steps(by_have("a = 2*b", by_auto("h1"), name="e"),
+...                          by_rewrite_asm("e")))
 >>> move2.verify()
 True
 >>> print(move2.explain())
 theorem move2: ∀a b. a - 2*b = 0 → (a - b)**2 = b**2
-  proof: have(a = 2*b, auto()); rewrite_asm(a = 2*b)
+  proof: have(a = 2*b, auto(h1), name=e); rewrite_asm(e)
     linear: a = 2*b from a - 2*b = 0, as A - B = 1*(L - R) by SymPy's expansion
   verified: yes
 

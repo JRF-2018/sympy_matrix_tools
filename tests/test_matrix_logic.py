@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.56.0' # Time-stamp: <2026-12-09T06:21:44Z>
+__version__ = '0.57.0' # Time-stamp: <2026-12-09T06:52:30Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1146,3 +1146,22 @@ def test_by_have ():
                           by_cas(mat_expand),
                           by_rewrite_asm("X.T*y = X.T*X*bh", symbols=T)))
     assert "by have(X.T*y = X.T*X*bh, auto(h1))" in str(pf)
+
+
+def test_premise_names_matrices ():
+    # Names under ∀ (renamed variables) and the symbols of the Theorem
+    # in by_have (0.57.0).
+    from sympy_matrix_tools.fol import by_have
+    p_, m_ = Symbol("p", integer=True, positive=True), \
+        Symbol("m", integer=True, positive=True)
+    X = MatrixSymbol("X", p_ + m_, p_)
+    y = MatrixSymbol("y", p_ + m_, 1)
+    bh = MatrixSymbol("bh", p_, 1)
+    T = {"X": X, "y": y, "bh": bh}
+    claim = "X.T*(y - X*bh) = 0 → (X*bh).T*(y - X*bh) = 0"
+    for pre in ["", "∀X y bh. "]:
+        th = Theorem("perp", pre + claim, by_steps(
+            by_have("X.T*y = X.T*X*bh", by_auto("h1"), name="ne",
+                    using=["h1"]),
+            by_cas(mat_expand), by_rewrite_asm("ne")), symbols=T)
+        assert th.verify()
