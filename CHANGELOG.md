@@ -5,6 +5,19 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.61.0] - 2026-12-13
+
+### Added
+- `by_case(index, tactic, rename=None)`: `case` of Lean.  The tactic
+  works on one subgoal, usually chosen by a name (`by_case("step",
+  ...)`), and must prove it; otherwise the step fails and shows the
+  subgoals that remain.  `rename=` renames variables first.
+- `by_all(tactic, index=None, close=False)`: `all_goals` of Lean.  The
+  tactic must work on every subgoal (or every one chosen); with
+  `close=True` it must prove each.  The error says on which subgoal
+  it failed.
+
+
 ## [0.60.0] - 2026-12-13
 
 ### Added

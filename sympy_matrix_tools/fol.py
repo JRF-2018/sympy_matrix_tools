@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.60.0' # Time-stamp: <2026-12-13T14:37:33Z>
+__version__ = '0.61.0' # Time-stamp: <2026-12-13T14:43:32Z>
 
 import itertools
 import re
@@ -1741,18 +1741,32 @@ def _forward (t, tactic):
     return t
 
 
-def _focus_step (tactic, z, i):
+def _focus_step (tactic, z, i, close=None, shown=None):
     # The tactic applied to the subgoal i of z alone: its proofstate
     # replaces the subgoal by the subgoals that remain (the subgoal
     # follows from them), and None if it fails, changes nothing or
-    # leaves metavariables (which other subgoals might share).
+    # leaves metavariables (which other subgoals might share).  With
+    # close (a description of the step), the tactic must prove the
+    # subgoal: None (with _failure) if subgoals remain.  shown is the
+    # number of the subgoal in the messages (i by default).
+    shown = i if shown is None else shown
     gvs, prems, il = get_syms_prems_concl(z)
     x = prems[i]
     if x.has(Wild):
+        if close is not None:
+            _failure[0] = "%s: the subgoal %d (%s) has metavariables." % (
+                close, shown, _goal_str(x))
         return None
     z0 = make_proofstate(x)
     named = _name_events[0]
     y = tactic(z0)
+    if close is not None and y is not None \
+       and get_syms_prems_concl(y)[1]:
+        _failure[0] = "%s: %s did not prove the subgoal %d (%s); " \
+            "subgoals remain:\n%s" % (
+                close, getattr(tactic, 'desc', '?'), shown, _goal_str(x),
+                proofstate_str(y, turnstile=True))
+        return None
     if y is not None and y == z0 and _name_events[0] != named:
         return z               # it only named a premise
     if y is None or y == z0 or y.has(Wild):
@@ -1786,6 +1800,83 @@ def by_focus (tactic, index=0):
     return _forward(_tactic(proof, "focus(%s, %s)" % (
         getattr(tactic, 'desc', '?'), _index_str(index)),
         getattr(tactic, 'uses', ()), index), tactic)
+
+
+def by_case (index, tactic, rename=None):
+    """The tactic applied to one subgoal alone, chosen by index (a
+    name of subgoals such as "step", given by by_name_goal or goals=,
+    or a number, a pattern or a condition, as in by_focus), which it
+    must prove, like case of Lean: by_case("step", by_steps(...)).  It
+    fails, saying which subgoals remain, if the tactic leaves any.
+    rename renames variables of the subgoal first, as by_rename (e.g.
+    rename={"k1": "n"}, as case succ n ih of Lean)."""
+    t = tactic if rename is None \
+        else by_steps(by_rename(rename), tactic)
+    label = "case(%s)" % _index_str(index)
+    def proof (z):
+        i = _pick(z, index)
+        if i is None:
+            if not _failure[0]:
+                _failure[0] = "%s: no subgoal is chosen." % label
+            return None
+        _failure[0] = None
+        y = _focus_step(t, z, i, close=label)
+        if y is None and not _failure[0]:
+            _failure[0] = "%s: %s failed on the subgoal %d (%s)." % (
+                label, getattr(tactic, 'desc', '?'), i,
+                _goal_str(get_syms_prems_concl(z)[1][i]))
+        return y
+    opt = "" if rename is None else ", rename=%s" % ", ".join(
+        "%s → %s" % p for p in rename.items())
+    return _forward(_tactic(proof, "case(%s, %s%s)" % (
+        _index_str(index), getattr(tactic, 'desc', '?'), opt),
+        getattr(tactic, 'uses', ()), index), tactic)
+
+
+def by_all (tactic, index=None, close=False):
+    """The tactic applied to every subgoal alone (or to every one
+    chosen by index, e.g. a name of subgoals or a pattern), which must
+    work on each of them, like all_goals of Lean; it fails, saying
+    where, if the tactic fails on one.  With close=True, it must also
+    prove each of them (all_goals (tac; done) of Lean).  by_each is
+    the one that applies the tactic only where it works."""
+    label = "all(%s)" % getattr(tactic, 'desc', '?')
+    def proof (z):
+        prems = get_syms_prems_concl(z)[1]
+        m, n = separate_cond_num(index)
+        # (number in z, subgoal)
+        if index is None:
+            targets = list(enumerate(prems))
+        elif n is not None:
+            i = get_prems_index(prems, index)
+            targets = [] if i is None else [(i, prems[i])]
+        else:
+            targets = [(j, x) for j, x in enumerate(prems)
+                       if formula_match(m, x)]
+        if not targets:
+            _failure[0] = "%s: no subgoal is chosen by %s." % (
+                label, _index_str(index))
+            return None
+        for j, x in targets:
+            i = _find_subgoal(z, x)
+            if i is None:
+                continue        # proved with another (the same) subgoal
+            _failure[0] = None
+            y = _focus_step(tactic, z, i, close=label if close else None,
+                            shown=j)
+            if y is None:
+                if not (close and _failure[0]):
+                    why = " " + _failure[0] if _failure[0] else ""
+                    _failure[0] = "%s failed on the subgoal %d (%s).%s" % (
+                        label, j, _goal_str(x), why)
+                return None
+            z = y
+        return z
+    opt = ("" if index is None else ", %s" % _index_str(index)) \
+        + (", close=True" if close else "")
+    return _forward(_tactic(proof, "all(%s%s)" % (
+        getattr(tactic, 'desc', '?'), opt),
+        getattr(tactic, 'uses', ())), tactic)
 
 
 def _have_formula (formula, lvs, symbols):

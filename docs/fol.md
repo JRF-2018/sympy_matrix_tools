@@ -413,6 +413,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
+| `by_case(index, tactic)`, `by_all(tactic, index=None)` | prove one subgoal (by a name such as `"step"`) by a tactic, which must prove it (`case` of Lean); apply a tactic to every subgoal (or every one chosen), which must work on each (`all_goals`; `close=True`: and prove each) |
 | `by_name(name, asm)`, `by_rename("x1", "y")` | name a premise; rename a variable of a subgoal |
 | `by_name_goal(name, index=0)` | name a subgoal; the name follows the subgoals made of it, and `index="g1"` or `("goal", "g1")` chooses them; `goals=["base", "step"]` of `by_rule`, `by_induct` and `by_have` names the subgoals they make |
 | `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
@@ -738,6 +739,29 @@ proof but the sign that the subgoal is false.
     ...     by_rule(ax, index="main", goals=["p", "q"]),
     ...     by_auto(index="q"), by_auto(index="p"),
     ...     by_each(by_auto(pq), "pq")))
+    >>> th.verify()
+    True
+
+    ```
+  * `by_case(index, tactic, rename=None)` (since 0.61.0) is `case` of
+    Lean: the tactic works on the subgoal chosen by `index`, usually a
+    name (`by_case("step", by_steps(...))`), and must prove it; if
+    subgoals remain, the step fails and says which.  (`by_focus`
+    leaves them in place.)  `rename={"k1": "n"}` renames variables of
+    the subgoal first, as `by_rename` (as `case succ n ih` of Lean).
+  * `by_all(tactic, index=None, close=False)` (since 0.61.0) is
+    `all_goals` of Lean: the tactic works on every subgoal (or every
+    one chosen by `index`, e.g. a name), and must work on each; the
+    step fails on the first where it does not, with its number before
+    the step.  With `close=True` it must also prove each (`all_goals
+    (tac; done)`).  `by_each` is `any_goals`: it applies the tactic
+    only where it works.
+
+    ```python
+    >>> th = Theorem("t", "∀x. R(x) → N(x) ∧ (R(x) ∨ S(x))", by_steps(
+    ...     by_rule(ax, index="⊢ N(_)", goals=["p", "q"]),
+    ...     by_case("p", by_auto(pq)),
+    ...     by_all(by_auto(pq, disjI1), close=True)))
     >>> th.verify()
     True
 

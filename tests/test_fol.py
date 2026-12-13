@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.60.0' # Time-stamp: <2026-12-13T14:37:33Z>
+__version__ = '0.61.0' # Time-stamp: <2026-12-13T14:43:32Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1673,3 +1673,33 @@ def test_goals_of_rule_and_have ():
                                  "c2": [1]}
     finally:
         fol._goals.pop()
+
+
+def test_by_case_and_by_all ():
+    # by_case (case of Lean) and by_all (all_goals) (0.61.0).
+    ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
+    pq = Theorem("pq", "∀a. R(a) → P(a) ∧ Q(a)", axiom=True)
+    st = "∀x. R(x) → N(x) ∧ (R(x) ∨ S(x))"
+    split = by_rule(ax, index="⊢ N(_)", goals=["p", "q"])
+    th = Theorem("t", st, by_steps(
+        split, by_case("p", by_auto(pq)),
+        by_case("q", by_auto(pq), rename={"x": "y"}), by_auto(disjI1)))
+    assert th.verify()
+    assert "case('q', auto(pq), rename=x → y)" in th.explain()
+    th = Theorem("t", st, by_steps(
+        split, by_all(by_auto(pq), index="p"),
+        by_all(by_auto(pq, disjI1), close=True)))
+    assert th.verify()
+    def fails (tac, msg):
+        with pytest.raises(ProofError, match=msg):
+            Theorem("t", st, by_steps(split, tac, by_auto(pq, disjI1))) \
+                .verify()
+    fails(by_case("p", by_auto()), r"case\('p'\): auto\(\) failed on the "
+          r"subgoal 0")
+    fails(by_case("q", by_have("S(x)")), r"did not prove the subgoal 1 "
+          r".*; subgoals remain:\nprem 0: ∀x. R\(x\) ⊢ S\(x\)")
+    # The number is that of the subgoal before the step.
+    fails(by_all(by_auto(pq)), r"all\(auto\(pq\)\) failed on the subgoal 2")
+    fails(by_all(by_have("S(x)"), index="⊢ Q(_)", close=True),
+          "did not prove the subgoal 1")
+    fails(by_all(by_auto(pq), index="zz"), "no subgoal is chosen")
