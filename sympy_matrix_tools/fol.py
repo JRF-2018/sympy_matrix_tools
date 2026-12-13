@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
+__version__ = '0.60.0' # Time-stamp: <2026-12-13T14:37:33Z>
 
 import itertools
 import re
@@ -1239,7 +1239,7 @@ def _names_now ():
 # to tell which came from which (e.g. by_cas on all of them) loses
 # them.
 _goals = []
-_goals_outside = {"names": {}, "edges": [], "cache": {}}
+_goals_outside = {"names": {}, "edges": [], "cache": {}, "pending": []}
 
 
 def _goal_state ():
@@ -1247,7 +1247,16 @@ def _goal_state ():
 
 
 def _new_goal_state ():
-    return {"names": {}, "edges": [], "cache": {}}
+    return {"names": {}, "edges": [], "cache": {}, "pending": []}
+
+
+def _add_goal_name (name, x):
+    # Name the subgoal x (of the proofstate after the step that runs).
+    # The name takes effect after the step is recorded (_log_goals), so
+    # that the edges of the step itself do not apply to x: a
+    # metavariable renamed by the step may make x look like a subgoal
+    # before it.
+    _goal_state()["pending"].append((name, x))
 
 
 _shape_keys = {}
@@ -1292,55 +1301,70 @@ def _is_instance (p, q, ws):
     return False
 
 
-def _log_goals (z, y, focus=None):
-    # Record the step z -> y of the subgoals (see _goals): the
-    # subgoals that stay (maybe renamed), and, if one subgoal is gone,
-    # the new ones as coming from it.  focus is the number of the
-    # subgoal that the step worked on, if known: the other subgoals
-    # that changed are instances of themselves (by a metavariable).
-    st = _goal_state()
-    if not st["names"] or y is None:
-        return
+def _step_edges (z, y, focus=None):
+    # The steps of the subgoals from z to y: a list of (j, the
+    # subgoal j of z, the subgoals of y that replaced it).  A subgoal
+    # that stays (maybe renamed) is replaced by itself; if one subgoal
+    # is gone, the new ones come from it.  focus is the number of the
+    # subgoal that the step worked on, if known: it is replaced (even
+    # by a subgoal that looks the same, as a metavariable may be
+    # renamed), and the other subgoals that changed are instances of
+    # themselves (by a metavariable that the step instantiated).
+    if y is None or y == z:
+        return []
     zp = list(get_syms_prems_concl(z)[1])
-    fz = zp[focus] if focus is not None and 0 <= focus < len(zp) \
-        else None
+    if focus is not None and not 0 <= focus < len(zp):
+        focus = None
     rest = list(get_syms_prems_concl(y)[1])
     gone = []
-    for p in zp:
-        if p in rest:
+    for j, p in enumerate(zp):
+        if j != focus and p in rest:
             rest.remove(p)
         else:
-            gone.append(p)
+            gone.append(j)
     edges = []
     left = []
-    for p in gone:
-        for q in rest:
-            if _same_goal(p, q):
-                edges.append((p, [q]))
-                rest.remove(q)
-                break
+    for j in gone:
+        p = zp[j]
+        q = None if j == focus else next(
+            (q for q in rest if _same_goal(p, q)), None)
+        if q is None:
+            left.append(j)
         else:
-            left.append(p)
+            edges.append((j, p, [q]))
+            rest.remove(q)
     if len(left) > 1:
-        # A metavariable that a step instantiates changes the other
-        # subgoals where it is: those become their instances.
-        left2 = [fz] if fz in left else []
-        for p in left:
-            if p is fz or p == fz:
-                continue
+        left2 = []
+        for j in left:
+            p = zp[j]
             ws = p.atoms(Wild)
-            q = next((q for q in rest if ws and _is_instance(p, q, ws)),
-                     None)
+            q = None if j == focus or not ws else next(
+                (q for q in rest if _is_instance(p, q, ws)), None)
             if q is None:
-                left2.append(p)
+                left2.append(j)
             else:
-                edges.append((p, [q]))
+                edges.append((j, p, [q]))
                 rest.remove(q)
         left = left2
     if len(left) == 1:
-        edges.append((left[0], rest))
-    if edges:
-        st["edges"].extend(edges)
+        edges.append((left[0], zp[left[0]], rest))
+    return edges
+
+
+def _log_goals (z, y, focus=None):
+    # Record the step z -> y of the subgoals (see _goals and
+    # _step_edges).
+    st = _goal_state()
+    if st["names"] and y is not None:
+        edges = [(p, l) for j, p, l in _step_edges(z, y, focus)]
+        if edges:
+            st["edges"].extend(edges)
+            st["cache"].clear()
+    if st["pending"]:
+        t = len(st["edges"])
+        for name, x in st["pending"]:
+            st["names"].setdefault(name, []).append((x, t))
+        st["pending"] = []
         st["cache"].clear()
 
 
@@ -1354,19 +1378,22 @@ def _goal_nodes (name):
     nodes = st["cache"].get(name)
     if nodes is not None:
         return nodes
-    nodes = list(roots)
+    # A node is (subgoal, time): only the edges recorded after the time
+    # apply to it.
+    todo = list(roots)
     edges = st["edges"]
     used = [False] * len(edges)
+    nodes = []
     k = 0
-    while k < len(nodes):
-        n = nodes[k]
+    while k < len(todo):
+        n, t = todo[k]
         k += 1
-        for j, (old, new) in enumerate(edges):
+        nodes.append(n)
+        for j in range(t, len(edges)):
+            old, new = edges[j]
             if not used[j] and _same_goal(old, n):
                 used[j] = True
-                for q in new:
-                    if q not in nodes:
-                        nodes.append(q)
+                todo.extend((q, j + 1) for q in new)
     st["cache"][name] = nodes
     return nodes
 
@@ -1384,6 +1411,91 @@ def _goal_hook (name, z):
 
 from . import logic_tools as _logic_tools
 _logic_tools.goal_name_hook[0] = _goal_hook
+
+
+def _goal_list (goals, what):
+    # goals= of a tactic: a list of names of subgoals (None for none).
+    if goals is None:
+        return None
+    if isinstance(goals, str) or not isinstance(goals, (list, tuple)):
+        raise ValueError("%s: goals is a list of names, e.g. "
+                         "goals=[\"base\", \"step\"]." % what)
+    return list(goals)
+
+
+def _name_new_goals (z, i, y, groups):
+    # Name the subgoals of y made of the subgoal i of z: groups is a
+    # list of (name, subgoals), where the subgoals are what the step
+    # makes of one premise of its rule (by the rule cut to it).  A new
+    # subgoal that is one of them (up to the names of the bound
+    # variables, or an instance by their metavariables) gets the name;
+    # the groups that fit fewer subgoals choose first, each as many as
+    # it has.
+    new = _new_subgoals(z, i, y)
+    fits = []
+    for name, cs in groups:
+        fits.append([q for q in new if any(
+            _same_goal(c, q) or _is_instance(c, q, c.atoms(Wild))
+            for c in cs)])
+    order = sorted(range(len(groups)), key=lambda k: len(fits[k]))
+    taken = []
+    for k in order:
+        name, cs = groups[k]
+        l = [q for q in fits[k] if not any(q is t for t in taken)]
+        l = l[:len(cs)]
+        taken.extend(l)
+        if name is not None and l:
+            for q in l:
+                _add_goal_name(name, q)
+
+
+def _new_subgoals (z, i, y):
+    # The subgoals of y that replaced the subgoal i of z (or the
+    # subgoals of a list i together).
+    if isinstance(i, list):
+        if len(i) != 1:
+            if y is None:
+                return []
+            zp = get_syms_prems_concl(z)[1]
+            old = [p for j, p in enumerate(zp) if j not in i]
+            return [q for q in get_syms_prems_concl(y)[1]
+                    if not any(_same_goal(p, q) for p in old)]
+        i = i[0]
+    if y is not None and y == z:
+        return [get_syms_prems_concl(z)[1][i]]    # the same subgoal
+    for j, p, l in _step_edges(z, y, i):
+        if j == i:
+            return l
+    return []
+
+
+def _rule_premises (th):
+    # The variables, the premises (in the order written, for a Theorem
+    # given as a string) and the conclusion of a rule.
+    f = th.given if isinstance(th, Theorem) else sympify(th)
+    fixed, prems, concl = _peel(f)
+    if isinstance(th, Theorem) and th.source is not None:
+        syms = dict(th._symbols or {})
+        for v in fixed:
+            syms[str(v.name)] = v
+        prems = _written_order(prems, th.source, syms)
+    return fixed, prems, concl
+
+
+def _rule_cases (th, goals, what):
+    # The rules of th cut to each premise (one rule for each name of
+    # goals), for finding which new subgoal comes from which premise.
+    fixed, prems, concl = _rule_premises(th)
+    if len(goals) > len(prems):
+        raise ValueError("%s: goals has %d names, but %s has %d premises."
+                         % (what, len(goals), _name(th), len(prems)))
+    cases = []
+    for p in prems[:len(goals)]:
+        r = Implies(p, concl)
+        if fixed:
+            r = ForAll(Lambda(tuple(fixed), r))
+        cases.append(r)
+    return cases
 
 
 def _goal_names_in (index):
@@ -1697,7 +1809,7 @@ def _have_formula (formula, lvs, symbols):
 
 
 def by_have (formula, by=None, index=0, symbols=None, name=None,
-             using=None):
+             using=None, goals=None):
     """A step that adds formula as a premise of the subgoal of the
     index (subgoal_tac of Isabelle, have of Lean): ∀xs. H → C becomes
     ∀xs. H ∧ formula → C, and formula must follow from H.  With by (a
@@ -1715,9 +1827,22 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
     Theorem; in by_each, the premise of each subgoal).  using is a
     list of the premises that formula follows from (names, numbers,
     patterns, as asm of by_rewrite); then only they are the premises
-    of ∀xs. ... → formula (all of them otherwise)."""
+    of ∀xs. ... → formula (all of them otherwise).
+
+    goals names the subgoals that remain (see by_name_goal): goals=[a,
+    b] names a the subgoal ∀xs. H → formula (without by; None with by)
+    and b the subgoal ∀xs. H ∧ formula → C.  (name is the name of the
+    premise formula, not of a subgoal.)"""
     cond = pattern_cond(index, symbols)
     text = formula if isinstance(formula, str) else formula_str(formula)
+    goals = _goal_list(goals, "have(%s)" % text)
+    if goals is not None:
+        if len(goals) > 2:
+            raise ValueError("have(%s): goals has %d names, but at most 2 "
+                             "subgoals remain." % (text, len(goals)))
+        if by is not None and goals and goals[0] is not None:
+            raise ValueError("have(%s): with by, formula leaves no "
+                             "subgoal; give goals=[None, name]." % text)
     def proof (z):
         i = _pick(z, cond)
         if i is None:
@@ -1776,10 +1901,18 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
             r = ForAll(Lambda(gvs, r))
         if name is not None:
             _add_name(name, f, lvs)
-        return and_implication_normal_form(r, free_dummy=False)
+        y = and_implication_normal_form(r, free_dummy=False)
+        if goals:
+            parts = [get_syms_prems_concl(make_proofstate(g))[1]
+                     for g in new + [main]]
+            if not new:
+                parts = [[]] + parts
+            _name_new_goals(z, i, y, list(zip(goals, parts)))
+        return y
     opts = ([", name=%s" % name] if name is not None else []) \
         + ([", using=[%s]" % ", ".join(str(u) for u in using)]
-           if using is not None else [])
+           if using is not None else []) \
+        + ([", goals=%s" % _index_str(goals)] if goals else [])
     desc = "have(%s%s%s%s)" % (text, "" if by is None
                                else ", " + getattr(by, 'desc', '?'),
                                "".join(opts), _index_opt(index))
@@ -1842,9 +1975,7 @@ def by_name_goal (name, index=0, symbols=None):
         if i is None:
             return None
         x = get_syms_prems_concl(z)[1][i]
-        st = _goal_state()
-        st["names"].setdefault(name, []).append(x)
-        st["cache"].clear()
+        _add_goal_name(name, x)
         _name_events[0] += 1
         return z
     return _tactic(proof, "name_goal(%s%s)" % (
@@ -2047,24 +2178,37 @@ def _note_linear (path):
                 break
 
 
-def by_rule (th, index=0, num=0):
+def by_rule (th, index=0, num=0, goals=None):
     """A step that resolves the subgoal of the index with the theorem
     th (backward reasoning, rule of Isabelle).  It may leave subgoals,
     so use it in by_steps.  index may be a pattern of the subgoal (see
-    "Choosing subgoals" of docs/fol.md)."""
+    "Choosing subgoals" of docs/fol.md).
+
+    goals names the subgoals made of the premises of th, in the order
+    written (see by_name_goal): e.g. goals=["ab", "bc"] for ∀a b c.
+    L(a, b) ∧ L(b, c) → L(a, c); None in it names none."""
     cond = index
-    def proof (z):
-        k = num
-        i = _pick(z, cond)
-        if i is None:
-            return None
-        for r in _rules([th]):
-            y = resolve_implications(z, r, index=i, num=k)
+    goals = _goal_list(goals, "rule(%s)" % _name(th))
+    def apply (z, i, rule):
+        for r in _rules([rule]):
+            y = resolve_implications(z, r, index=i, num=num)
             if y is not None:
                 return y
         return None
-    return _tactic(proof, "rule(%s%s)" % (_name(th), _index_opt(index)),
-                   [th], cond)
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        y = apply(z, i, th)
+        if y is not None and goals:
+            cases = _rule_cases(th, goals, "rule(%s)" % _name(th))
+            _name_new_goals(z, i, y, [
+                (g, _new_subgoals(z, i, apply(z, i, c)))
+                for g, c in zip(goals, cases)])
+        return y
+    opt = "" if not goals else ", goals=%s" % _index_str(goals)
+    return _tactic(proof, "rule(%s%s%s)" % (_name(th), _index_opt(index),
+                                            opt), [th], cond)
 
 
 def by_rewrite (eq, index=None, reverse=False, num=0, occurrence=None,
@@ -2289,7 +2433,7 @@ def _find_subgoal (z, x):
     return None
 
 
-def by_induct (rule, var, index=0, joint=None):
+def by_induct (rule, var, index=0, joint=None, goals=None):
     """A step of induction on the bound variable named var of the
     subgoal of the index, like induct of Isabelle.
 
@@ -2316,6 +2460,10 @@ def by_induct (rule, var, index=0, joint=None):
     one whose name is var with a number (k1), or else its only bound
     variable.  (index=[0, 1], a list of numbers only, is the
     older way to write joint=[0, 1].)
+
+    goals names the subgoals made of the premises of rule, in the
+    order written (see by_name_goal): e.g. goals=["base", "step"] for
+    nat_induct above.  Nothing is named otherwise.
     """
     if not isinstance(rule, Theorem):
         rule = Theorem("induction", rule, axiom=True)
@@ -2346,7 +2494,18 @@ def by_induct (rule, var, index=0, joint=None):
             ks = [v for v in lvs if _base_name(str(v.name)) == var] \
                 or (list(lvs) if len(lvs) == 1 else [])
         return ks[0] if len(ks) == 1 else None
+    goals = _goal_list(goals, "induct(%s)" % rule.name)
     def proof (z):
+        y = run(z, rule)
+        if y is not None and goals:
+            ii = [get_prems_index(get_syms_prems_concl(z)[1], i)
+                  for i in idxs]
+            cases = [Theorem(rule.name, c, axiom=True) for c in
+                     _rule_cases(rule, goals, "induct(%s)" % rule.name)]
+            _name_new_goals(z, ii, y, [(g, _new_subgoals(z, ii, run(z, c)))
+                                       for g, c in zip(goals, cases)])
+        return y
+    def run (z, rule):
         gvs, prems, il = get_syms_prems_concl(z)
         ii = [get_prems_index(prems, i) for i in idxs]
         if None in ii or len(set(ii)) < len(ii):
@@ -2395,10 +2554,13 @@ def by_induct (rule, var, index=0, joint=None):
             else:
                 return None
         return z
-    return _tactic(proof, "induct(%s, %s%s)"
+    return _tactic(proof, "induct(%s, %s%s%s)"
                    % (rule.name, var,
                       ", joint=%s" % _index_str(idxs) if joined
-                      else _index_opt(index)), [rule])
+                      else _index_opt(index),
+                      "" if not goals else ", goals=%s"
+                      % _index_str(goals)), [rule],
+                   None if joined else index)
 
 
 def _finite_domain (v, prems):

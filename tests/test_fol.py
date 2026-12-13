@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
+__version__ = '0.60.0' # Time-stamp: <2026-12-13T14:37:33Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1629,5 +1629,47 @@ def test_by_name_goal ():
         assert goal_names(z) == {"g": [0, 1, 2], "h": [2]}
         z = by_rule(rf, index="g")(z)          # ?a := x
         assert goal_names(z) == {"g": [0, 1], "h": [0]}
+    finally:
+        fol._goals.pop()
+
+
+def test_goals_of_rule_and_have ():
+    # goals= of by_rule and by_have (0.60.0).
+    import sympy_matrix_tools.fol as fol
+    from sympy_matrix_tools import make_proofstate
+    ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
+    pq = Theorem("pq", "∀a. R(a) → P(a) ∧ Q(a)", axiom=True)
+    th = Theorem("t", "∀x. R(x) → N(x)", by_steps(
+        by_have("P(x) ∧ Q(x)", goals=["pq", "main"]),
+        by_have("Q(x)", by_auto(), index="main", goals=[None, "main2"]),
+        by_rule(ax, index="main2", goals=["p", "q"]),
+        by_auto(index="q"), by_auto(index="p"),
+        by_each(by_auto(pq), "pq")))
+    assert th.verify()
+    assert "goals=['pq', 'main']" in th.explain()
+    with pytest.raises(ValueError, match="goals=\\[None, name\\]"):
+        by_have("Q(x)", by_auto(), goals=["a", "b"])
+    with pytest.raises(ValueError, match="goals is a list"):
+        by_rule(ax, goals="p")
+    with pytest.raises(ValueError, match="has 2 premises"):
+        Theorem("t", "∀x. R(x) → N(x)",
+                by_rule(ax, goals=["a", "b", "c"])).verify()
+    # The names of the premises in the order written, with
+    # metavariables that the step renames.
+    tr = Theorem("tr", "∀a b c. L(a, b) ∧ L(b, c) → L(a, c)", axiom=True)
+    z = make_proofstate(Theorem(
+        "t", "∀x y z w. L(x, y) ∧ L(y, z) ∧ L(z, w) → L(x, w)").statement)
+    fol._goals.append(fol._new_goal_state())
+    try:
+        z = by_rule(tr, goals=["ab", "bc"])(z)
+        assert goal_names(z) == {"ab": [0], "bc": [1]}
+        z = by_rule(tr, index="bc", goals=["b2", "c2"])(z)
+        assert [formula_str(p).split("→ ")[-1] for p in
+                get_syms_prems_concl(z)[1]] == [
+            "L(x, ?a(w, x, y, z))", "L(?b(w1, x1, y1, z1), w1)",
+            "L(?a(w2, x2, y2, z2), ?b(w2, x2, y2, z2))"], \
+            proofstate_str(z)
+        assert goal_names(z) == {"ab": [0], "bc": [1, 2], "b2": [2],
+                                 "c2": [1]}
     finally:
         fol._goals.pop()

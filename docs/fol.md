@@ -414,7 +414,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `by_name(name, asm)`, `by_rename("x1", "y")` | name a premise; rename a variable of a subgoal |
-| `by_name_goal(name, index=0)` | name a subgoal; the name follows the subgoals made of it, and `index="g1"` or `("goal", "g1")` chooses them |
+| `by_name_goal(name, index=0)` | name a subgoal; the name follows the subgoals made of it, and `index="g1"` or `("goal", "g1")` chooses them; `goals=["base", "step"]` of `by_rule`, `by_induct` and `by_have` names the subgoals they make |
 | `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
@@ -709,6 +709,35 @@ proof but the sign that the subgoal is false.
     ...     by_rule(ax, index="g"),            # g: ⊢ P(x) and ⊢ Q(x)
     ...     by_each(by_auto(pq), "g"),
     ...     by_auto(disjI1)))
+    >>> th.verify()
+    True
+
+    ```
+  * `goals=` of `by_rule`, `by_induct` and `by_have` (since 0.60.0)
+    names the subgoals that the step makes, as `by_name_goal` would.
+    For `by_rule(th, goals=[...])` and `by_induct(rule, var,
+    goals=[...])` the names are those of the premises of the rule, in
+    the order written: `by_induct(nat_induct, "k", goals=["base",
+    "step"])` for `∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) →
+    Phi(k)`, and `by_rule(tr, goals=["ab", "bc"])` for `∀a b c. L(a, b)
+    ∧ L(b, c) → L(a, c)`.  A premise that the normal form splits (the
+    base case `A(0) ∧ B(0)` of `joint=`) names all its parts; `None`
+    names none, and a shorter list names the first premises.  For
+    `by_have(formula, goals=[a, b])`, `a` is the subgoal `∀xs. H →
+    formula` (without `by`; give `None` with `by`) and `b` the main
+    subgoal `∀xs. H ∧ formula → C` (`name=` is the name of the premise
+    `formula`, not of a subgoal).  No step names a subgoal unless
+    asked.  A name chooses also the subgoals that come from its
+    subgoals: after `by_induct(..., index="step", goals=["base2",
+    "step2"])`, `"step"` chooses those of `base2` and `step2` too, so
+    give distinct names to the cases of an induction inside another.
+
+    ```python
+    >>> th = Theorem("t", "∀x. R(x) → N(x)", by_steps(
+    ...     by_have("P(x) ∧ Q(x)", goals=["pq", "main"]),
+    ...     by_rule(ax, index="main", goals=["p", "q"]),
+    ...     by_auto(index="q"), by_auto(index="p"),
+    ...     by_each(by_auto(pq), "pq")))
     >>> th.verify()
     True
 

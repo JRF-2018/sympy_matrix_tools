@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
+__version__ = '0.60.0' # Time-stamp: <2026-12-13T14:37:33Z>
 
 """Logic with matrices: parse_formula with matrix binders and
 equations, rewrite_goal, cas_goal, Theorem.instance, Theorem.cas,
@@ -1180,3 +1180,32 @@ def test_rename_dependent_shape ():
     lvs = get_syms_prems_concl(get_syms_prems_concl(z)[1][0])[0]
     n_ = [v for v in lvs if str(v) == "n"][0]
     assert [v.shape for v in lvs if str(v) == "A"] == [(n_ + 1, n_ + 1)]
+
+
+def test_goals_of_induct ():
+    # goals= of by_induct, also joint and nested (0.60.0).
+    import sympy_matrix_tools.fol as fol
+    from sympy_matrix_tools.fol import by_induct, by_name_goal, goal_names
+    k, T, nat_induct, ax = _nat()
+    st = "∀k. f(k) = F(k) ∧ g(k) = F(k + 1)"
+    fol._goals.append(fol._new_goal_state())
+    try:
+        z = make_proofstate(parse_formula(st, symbols=T))
+        z = by_induct(nat_induct, "k", joint=[0, 1],
+                      goals=["base", "step"])(z)
+        assert goal_names(z) == {"base": [0, 1], "step": [2, 3]}
+    finally:
+        fol._goals.pop()
+    fol._goals.append(fol._new_goal_state())
+    try:
+        z = make_proofstate(parse_formula(st, symbols=T))
+        z = by_name_goal("G", "⊢ g(_) = _")(z)
+        z = by_induct(nat_induct, "k", index="G", goals=["base", "step"])(z)
+        assert goal_names(z) == {"G": [0, 2], "base": [0], "step": [2]}
+        z = by_induct(nat_induct, "k", index="step",
+                      goals=["base2", "step2"])(z)
+        assert goal_names(z) == {"G": [0, 2, 3], "base": [0],
+                                 "step": [2, 3], "base2": [2],
+                                 "step2": [3]}
+    finally:
+        fol._goals.pop()

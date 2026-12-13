@@ -5,6 +5,22 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.60.0] - 2026-12-13
+
+### Added
+- `goals=` of `by_rule`, `by_induct` and `by_have`: name the subgoals
+  that the step makes (as `by_name_goal`), e.g.
+  `by_induct(nat_induct, "k", goals=["base", "step"])`, by the
+  premises of the rule in the order written, or `by_have(formula,
+  goals=["have", "main"])`.  No step names a subgoal unless asked.
+
+### Fixed
+- The names of subgoals (0.59.0) went wrong when a step renamed a
+  metavariable so that a new subgoal looked the same as one before it:
+  the subgoal that a step works on is now always replaced, and a name
+  takes effect after the step that gives it.
+
+
 ## [0.59.0] - 2026-12-13
 
 ### Added
