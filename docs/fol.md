@@ -414,6 +414,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
 | `by_focus(tactic, index)`, `by_each(tactic)` | apply a tactic to one subgoal, or to every subgoal where it works |
 | `by_name(name, asm)`, `by_rename("x1", "y")` | name a premise; rename a variable of a subgoal |
+| `by_name_goal(name, index=0)` | name a subgoal; the name follows the subgoals made of it, and `index="g1"` or `("goal", "g1")` chooses them |
 | `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
@@ -681,6 +682,37 @@ proof but the sign that the subgoal is false.
     subgoals change; the names of premises still find them.  The
     shapes of matrices follow a renamed size (`M` of `k + 1` by `k +
     1`).
+  * `by_name_goal(name, index=0)` (since 0.59.0) names the subgoal of
+    the index, as the tags of the goals of Lean or the case names of
+    Isabelle, and changes nothing else.  The name follows the subgoal:
+    the subgoals that a later step makes of it (a rule, a rewrite,
+    `by_have`, a step in `by_focus` or `by_each`, ...) are named so
+    too, and a subgoal that changes because a step instantiated a
+    metavariable in it keeps its names.  `index="g1"` (a name of
+    subgoals comes before a pattern) or `index=("goal", "g1")` chooses
+    the first subgoal named `g1`, `["g1", -1]` the last, and
+    `by_each(tactic, "g1")` all of them.  `goal_names(z)` gives the
+    numbers of the subgoals of a proofstate `z` that each name
+    chooses, and `verify(verbose=True)` shows them after each step.
+    The proofstate carries no names: each step records which subgoals
+    replaced which, and a subgoal is found up to the names of its
+    bound variables.  A step that changes several subgoals at once
+    with nothing to tell which came from which (e.g. `by_cas` on all
+    of them) loses the names of those subgoals; then a tactic that
+    uses the name fails with "no subgoal is named g1 now".
+
+    ```python
+    >>> ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
+    >>> pq = Theorem("pq", "∀a. R(a) → P(a) ∧ Q(a)", axiom=True)
+    >>> th = Theorem("t", "∀x. R(x) → N(x) ∧ (R(x) ∨ S(x))", by_steps(
+    ...     by_name_goal("g", "⊢ N(_)"),
+    ...     by_rule(ax, index="g"),            # g: ⊢ P(x) and ⊢ Q(x)
+    ...     by_each(by_auto(pq), "g"),
+    ...     by_auto(disjI1)))
+    >>> th.verify()
+    True
+
+    ```
 
 The steps can be run by hand to see the proofstates.  Here the
 algebra x.T*(M + N)*x = x.T*M*x + x.T*N*x is assumed as an axiom; the

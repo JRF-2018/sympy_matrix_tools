@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
+__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
 
 import itertools
 import re
@@ -225,6 +225,11 @@ def _run_steps (tactic, z, path, verbose, last):
         print(_step_name(path, tactic))
         if get_syms_prems_concl(y)[1]:
             print(_indent(proofstate_str(y, turnstile=True)))
+            gn = goal_names(y)
+            if gn:
+                print(_indent("goal names: " + ", ".join(
+                    "%s → %s" % (a, ", ".join(str(i) for i in l) or "none")
+                    for a, l in gn.items())))
         else:
             print("  no subgoals remain")
     return y, None
@@ -416,11 +421,13 @@ class Theorem:
         last = [None]
         _named.append({a: list(l) for a, l in self._names.items()})
         _symbols_now.append(self._symbols or {})
+        _goals.append(_new_goal_state())
         try:
             z, stuck = _run_steps(self.proof, z0, (), verbose, last)
         finally:
             _named.pop()
             _symbols_now.pop()
+            _goals.pop()
         if z is None:
             path, t, before = stuck
             why = " " + _failure[0] if _failure[0] else ""
@@ -1219,6 +1226,189 @@ def _names_now ():
     return _named[-1] if _named else _named_outside
 
 
+# The names of subgoals (by_name_goal) while a proof runs (a stack, one
+# per verify): "names" maps a name to the subgoals it was given to, and
+# "edges" are the steps of the subgoals since then, (old subgoal, the
+# subgoals that replaced it).  A name names the subgoals that it was
+# given to and those that come from them: a step that replaces one
+# subgoal by others (a rule, a rewrite, by_focus, ...) passes the names
+# of the subgoal to all of them, and by_each and by_focus record their
+# subgoal alone.  The proofstate itself carries no names; a subgoal is
+# found up to the names of its bound variables, which the normal form
+# changes.  A step that changes several subgoals at once with nothing
+# to tell which came from which (e.g. by_cas on all of them) loses
+# them.
+_goals = []
+_goals_outside = {"names": {}, "edges": [], "cache": {}}
+
+
+def _goal_state ():
+    return _goals[-1] if _goals else _goals_outside
+
+
+def _new_goal_state ():
+    return {"names": {}, "edges": [], "cache": {}}
+
+
+_shape_keys = {}
+
+
+def _shape_key (f):
+    # The kinds of the nodes of f with their numbers, which renaming
+    # the bound variables keeps (a quick test before ho_unify).
+    k = _shape_keys.get(f)
+    if k is None:
+        c = {}
+        for a in preorder_traversal(f):
+            n = type(a).__name__
+            c[n] = c.get(n, 0) + 1
+        k = tuple(sorted(c.items()))
+        if len(_shape_keys) > 10000:
+            _shape_keys.clear()
+        _shape_keys[f] = k
+    return k
+
+
+def _same_goal (p, q):
+    if p == q:
+        return True
+    if _shape_key(p) != _shape_key(q):
+        return False
+    try:
+        return _same_up_to_bound(p, q)
+    except _SUBST_ERRORS:
+        return False
+
+
+def _is_instance (p, q, ws):
+    # q is p with its metavariables ws replaced (up to the names of the
+    # bound variables).
+    try:
+        for d in itertools.islice(ho_unify(p, q), 5):
+            if set(d) <= ws:
+                return True
+    except _SUBST_ERRORS:
+        pass
+    return False
+
+
+def _log_goals (z, y, focus=None):
+    # Record the step z -> y of the subgoals (see _goals): the
+    # subgoals that stay (maybe renamed), and, if one subgoal is gone,
+    # the new ones as coming from it.  focus is the number of the
+    # subgoal that the step worked on, if known: the other subgoals
+    # that changed are instances of themselves (by a metavariable).
+    st = _goal_state()
+    if not st["names"] or y is None:
+        return
+    zp = list(get_syms_prems_concl(z)[1])
+    fz = zp[focus] if focus is not None and 0 <= focus < len(zp) \
+        else None
+    rest = list(get_syms_prems_concl(y)[1])
+    gone = []
+    for p in zp:
+        if p in rest:
+            rest.remove(p)
+        else:
+            gone.append(p)
+    edges = []
+    left = []
+    for p in gone:
+        for q in rest:
+            if _same_goal(p, q):
+                edges.append((p, [q]))
+                rest.remove(q)
+                break
+        else:
+            left.append(p)
+    if len(left) > 1:
+        # A metavariable that a step instantiates changes the other
+        # subgoals where it is: those become their instances.
+        left2 = [fz] if fz in left else []
+        for p in left:
+            if p is fz or p == fz:
+                continue
+            ws = p.atoms(Wild)
+            q = next((q for q in rest if ws and _is_instance(p, q, ws)),
+                     None)
+            if q is None:
+                left2.append(p)
+            else:
+                edges.append((p, [q]))
+                rest.remove(q)
+        left = left2
+    if len(left) == 1:
+        edges.append((left[0], rest))
+    if edges:
+        st["edges"].extend(edges)
+        st["cache"].clear()
+
+
+def _goal_nodes (name):
+    # The subgoals named name and those that come from them (see
+    # _goals), or None if name is not a name of subgoals.
+    st = _goal_state()
+    roots = st["names"].get(name)
+    if roots is None:
+        return None
+    nodes = st["cache"].get(name)
+    if nodes is not None:
+        return nodes
+    nodes = list(roots)
+    edges = st["edges"]
+    used = [False] * len(edges)
+    k = 0
+    while k < len(nodes):
+        n = nodes[k]
+        k += 1
+        for j, (old, new) in enumerate(edges):
+            if not used[j] and _same_goal(old, n):
+                used[j] = True
+                for q in new:
+                    if q not in nodes:
+                        nodes.append(q)
+    st["cache"][name] = nodes
+    return nodes
+
+
+def _goal_hook (name, z):
+    # Whether z is a subgoal named name, or None if name is not a name
+    # of subgoals (logic_tools.goal_name_hook).
+    if not isinstance(name, str):
+        return None
+    nodes = _goal_nodes(name)
+    if nodes is None:
+        return None
+    return any(_same_goal(z, n) for n in nodes)
+
+
+from . import logic_tools as _logic_tools
+_logic_tools.goal_name_hook[0] = _goal_hook
+
+
+def _goal_names_in (index):
+    # The names of subgoals that index uses.
+    if isinstance(index, str):
+        return [index] if index in _goal_state()["names"] else []
+    if isinstance(index, tuple) and len(index) == 2 and index[0] == "goal":
+        return [index[1]]
+    if isinstance(index, (list, tuple)):
+        return sum([_goal_names_in(a) for a in index], [])
+    return []
+
+
+def goal_names (proofstate=None):
+    """The names of subgoals (by_name_goal) given so far in the proof
+    that runs (or outside a proof, by tactics applied by hand), and
+    with a proofstate, the numbers of its subgoals that each names."""
+    names = list(_goal_state()["names"])
+    if proofstate is None:
+        return names
+    prems = get_syms_prems_concl(proofstate)[1]
+    return {a: [i for i, x in enumerate(prems) if _goal_hook(a, x)]
+            for a in names}
+
+
 def _add_name (name, f, lvs):
     _names_now().setdefault(name, []).append((f, tuple(lvs)))
     _name_events[0] += 1
@@ -1275,7 +1465,11 @@ def _tactic (f, desc, uses, index=None):
     fails: SymPy would turn the proofstate into True, which looks
     proved."""
     def tactic (z):
+        focus = None
+        if index is not None and _goal_state()["names"]:
+            focus = get_prems_index(get_syms_prems_concl(z)[1], index)
         y = f(z)
+        _log_goals(z, y, focus)
         if collapsed(z, y):
             prems = get_syms_prems_concl(z)[1]
             i = None if index is None else get_prems_index(prems, index)
@@ -1364,7 +1558,19 @@ def _solves (tactic, x):
 def _pick (z, index):
     # The number of the subgoal of z chosen by index (see
     # logic_tools.get_prems_index), or None.
-    return get_prems_index(get_syms_prems_concl(z)[1], index)
+    i = get_prems_index(get_syms_prems_concl(z)[1], index)
+    if i is None:
+        for a in _goal_names_in(index):
+            if a not in _goal_state()["names"]:
+                _failure[0] = "%s is not a name of subgoals (by_name_goal)." \
+                    % a
+            elif not any(_goal_hook(a, x)
+                         for x in get_syms_prems_concl(z)[1]):
+                _failure[0] = "no subgoal is named %s now: those named " \
+                    "so are proved, or a step that changed several " \
+                    "subgoals at once lost them." % a
+            break
+    return i
 
 
 def _pick_at (z, cond, index, at, asm, symbols=None):
@@ -1613,6 +1819,36 @@ def by_name (name, asm, index=0, symbols=None):
     return _tactic(proof, "name(%s, %s%s)" % (
         name, asm if isinstance(asm, (str, int)) else formula_str(asm),
         _index_opt(index)), (), cond)
+
+
+def by_name_goal (name, index=0, symbols=None):
+    """A step that names the subgoal of the index (a number, a pattern,
+    a condition, or a name of subgoals) for the later steps, and
+    changes nothing else (as the tags of the goals of Lean, case names
+    of Isabelle).  The name follows the subgoal: the subgoals that a
+    later step makes of it (by a rule, a rewrite, by_have, by_focus,
+    by_each, ...) are named so too.  index=("goal", "g1") chooses the
+    (first) subgoal named g1, and so does index="g1", where a name of
+    subgoals comes before a pattern; ["g1", -1] chooses the last one,
+    and by_each(tactic, "g1") all of them.  by_each(by_name_goal("s",
+    "G(_)")) names every subgoal of that form; a name given again
+    names those subgoals too.  The names are those of the proof that
+    runs (verify), and are found up to the names of the bound
+    variables; goal_names(z) shows which subgoals of a proofstate z
+    each names."""
+    cond = pattern_cond(index, symbols)
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        x = get_syms_prems_concl(z)[1][i]
+        st = _goal_state()
+        st["names"].setdefault(name, []).append(x)
+        st["cache"].clear()
+        _name_events[0] += 1
+        return z
+    return _tactic(proof, "name_goal(%s%s)" % (
+        name, "" if index == 0 else ", %s" % _index_str(index)), (), cond)
 
 
 def _rename_target (lvs, old):

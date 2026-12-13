@@ -5,6 +5,19 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.59.0] - 2026-12-13
+
+### Added
+- `by_name_goal(name, index=0)`: name a subgoal for the later steps
+  (the tags of goals of Lean).  The name follows the subgoal: the
+  subgoals that a step makes of it (a rule, a rewrite, `by_have`,
+  `by_focus`, `by_each`, ...) are named so too, also when a step
+  instantiates a metavariable in it.  `index="g1"` (a name of
+  subgoals before a pattern) or `index=("goal", "g1")` chooses them in
+  every tactic; `goal_names(z)` lists them, and `verify(verbose=True)`
+  shows them after each step.
+
+
 ## [0.58.0] - 2026-12-09
 
 ### Added

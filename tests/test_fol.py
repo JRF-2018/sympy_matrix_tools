@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.58.0' # Time-stamp: <2026-12-09T07:10:08Z>
+__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1583,3 +1583,51 @@ def test_by_name_and_rename ():
     assert "rename(x → a, y → b)" in th.explain()
     with pytest.raises(ProofError, match="has no variable z"):
         Theorem("c", st, by_rename("z", "w")).verify()
+
+
+def test_by_name_goal ():
+    # Names of subgoals follow them through the steps (0.59.0).
+    ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
+    pq = Theorem("pq", "∀a. R(a) → P(a) ∧ Q(a)", axiom=True)
+    st = "∀x. R(x) → N(x) ∧ (R(x) ∨ S(x))"
+    th = Theorem("t", st, by_steps(
+        by_name_goal("g", "⊢ N(_)"),
+        by_name_goal("o", "⊢ _ ∨ _"),
+        by_rule(ax, index="g"),            # g: ⊢ P(x) and ⊢ Q(x)
+        by_have("P(x) ∧ Q(x)", by_auto(pq, "h1"), index=["g", -1]),
+        by_each(by_auto(), "g"),           # Q(x) by the new premise
+        by_auto(disjI1, index=("goal", "o")),
+        by_auto(pq, index="g")))
+    assert th.verify()
+    with pytest.raises(ProofError, match="not a name of subgoals"):
+        Theorem("t", st, by_rule(ax, index=("goal", "zz"))).verify()
+    with pytest.raises(ProofError, match="no subgoal is named g now"):
+        Theorem("t", st, by_steps(
+            by_name_goal("g", "⊢ N(_)"),
+            by_auto(ax, pq, index="g"), by_auto(index="g"))).verify()
+    # Inside by_focus.
+    th = Theorem("t", st, by_steps(
+        by_name_goal("g", "⊢ N(_)"),
+        by_focus(by_steps(by_rule(ax), by_name_goal("p", "⊢ P(_)"),
+                          by_auto(pq, index="p"), by_auto(pq)), "g"),
+        by_auto(disjI1)))
+    assert th.verify()
+    # A metavariable instantiated by a step: the name follows the
+    # subgoal that changed, not the one that the step proved.
+    from sympy_matrix_tools import make_proofstate
+    tr = Theorem("tr", "∀a b c. L(a, b) ∧ L(b, c) → L(a, c)", axiom=True)
+    rf = Theorem("rf", "∀a. L(a, a)", axiom=True)
+    z = make_proofstate(Theorem(
+        "t", "∀x y z w. L(x, y) ∧ L(y, z) ∧ L(z, w) → L(x, w)").statement)
+    import sympy_matrix_tools.fol as fol
+    fol._goals.append(fol._new_goal_state())
+    try:
+        z = by_name_goal("g")(z)
+        z = by_rule(tr, index="g")(z)
+        z = by_rule(tr, index=["g", -1])(z)
+        z = by_name_goal("h", ["g", -1])(z)    # L(?a, ?b)
+        assert goal_names(z) == {"g": [0, 1, 2], "h": [2]}
+        z = by_rule(rf, index="g")(z)          # ?a := x
+        assert goal_names(z) == {"g": [0, 1], "h": [0]}
+    finally:
+        fol._goals.pop()

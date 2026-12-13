@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.54.0' # Time-stamp: <2026-12-08T13:16:04Z>
+__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
 
 import re
 import functools
@@ -370,6 +370,13 @@ def _pattern_pred (text, symbols=None, context=None):
     from .logic_parser import match_pattern, term_matcher, region_matcher
     cell = []
     def pred (z):
+        if context is None:
+            # A name of subgoals (fol.by_name_goal) comes before the
+            # pattern.
+            h = goal_name_hook[0]
+            r = None if h is None else h(text, z)
+            if r is not None:
+                return r
         if context is None and _is_formula(z):
             return match_pattern(text, z, symbols)
         if context is None:
@@ -391,6 +398,17 @@ def pred_match (m, z):
     return bool(m(z))
 
 
+# Set by fol: a function (name, z) -> whether z is a subgoal named name
+# (fol.by_name_goal), or None if name is not a name of subgoals.
+goal_name_hook = [None]
+
+
+def goal_match (m, z):
+    # ("goal", "g1"): z is a subgoal named g1 (or comes from one).
+    h = goal_name_hook[0]
+    return bool(h is not None and h(m, z))
+
+
 def not_match (m, z):
     return not formula_match(m, z)
 
@@ -408,6 +426,7 @@ _formula_match_table = {
     "or": or_match,
     "match": pattern_match,
     "name": name_match,
+    "goal": goal_match,
     "pred": pred_match,
     "simple": simple_match
 }
@@ -423,7 +442,7 @@ def _map_patterns (m, f):
         k, a = m
         if k in ("match", "simple") and isinstance(a, str):
             return ("pred", f(a))
-        if k in ("name", "premnum", "pred", "match", "simple"):
+        if k in ("name", "goal", "premnum", "pred", "match", "simple"):
             return m
         if k == "or":
             return ("or", [_map_patterns(b, f) for b in a])
@@ -492,7 +511,9 @@ def get_prems_index (prems, index):
     end), e.g. ("concl", Equality) or [("concl", Equality), -1].  A
     string is a pattern in the logical notation (see
     logic_parser.match_pattern), e.g. "G(_) → _ = _" or ["G(_)", -1];
-    ("name", "b") is a subgoal with a variable named b (or b3).
+    ("name", "b") is a subgoal with a variable named b (or b3), and
+    ("goal", "g1") a subgoal named g1 by fol.by_name_goal (a string
+    that is such a name is the name, not a pattern).
     None if there is none."""
     m, i = separate_cond_num(index)
     if m is None and i is None:
