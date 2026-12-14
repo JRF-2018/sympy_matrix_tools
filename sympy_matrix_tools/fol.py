@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.61.0' # Time-stamp: <2026-12-13T14:43:32Z>
+__version__ = '0.62.0' # Time-stamp: <2026-12-14T08:40:25Z>
 
 import itertools
 import re
@@ -1238,8 +1238,37 @@ def _names_now ():
 # changes.  A step that changes several subgoals at once with nothing
 # to tell which came from which (e.g. by_cas on all of them) loses
 # them.
+# A name given again (in a later definition) replaces the subgoals it
+# named before ("defs" maps a name to its definition): one definition
+# is one by_name_goal, or the goals= of one step, or all of the naming
+# done in one by_each or by_all.
 _goals = []
-_goals_outside = {"names": {}, "edges": [], "cache": {}, "pending": []}
+_goals_outside = {"names": {}, "edges": [], "cache": {}, "pending": [],
+                  "defs": {}}
+
+# The definition that the names given now belong to (fixed while
+# by_each or by_all runs; otherwise each naming is a new one).
+_def_group = [None]
+_def_count = [0]
+
+
+def _new_definition ():
+    if _def_group[0] is not None:
+        return _def_group[0]
+    _def_count[0] += 1
+    return _def_count[0]
+
+
+class _one_definition:
+    # The names given inside (by by_each or by_all) are one definition.
+    def __enter__ (self):
+        self.outer = _def_group[0]
+        if self.outer is None:
+            _def_count[0] += 1
+            _def_group[0] = _def_count[0]
+    def __exit__ (self, *exc):
+        _def_group[0] = self.outer
+        return False
 
 
 def _goal_state ():
@@ -1247,16 +1276,17 @@ def _goal_state ():
 
 
 def _new_goal_state ():
-    return {"names": {}, "edges": [], "cache": {}, "pending": []}
+    return {"names": {}, "edges": [], "cache": {}, "pending": [],
+            "defs": {}}
 
 
-def _add_goal_name (name, x):
+def _add_goal_name (name, x, d):
     # Name the subgoal x (of the proofstate after the step that runs).
     # The name takes effect after the step is recorded (_log_goals), so
     # that the edges of the step itself do not apply to x: a
     # metavariable renamed by the step may make x look like a subgoal
-    # before it.
-    _goal_state()["pending"].append((name, x))
+    # before it.  d is the definition (_new_definition) it belongs to.
+    _goal_state()["pending"].append((name, x, d))
 
 
 _shape_keys = {}
@@ -1362,8 +1392,11 @@ def _log_goals (z, y, focus=None):
             st["cache"].clear()
     if st["pending"]:
         t = len(st["edges"])
-        for name, x in st["pending"]:
-            st["names"].setdefault(name, []).append((x, t))
+        for name, x, d in st["pending"]:
+            if st["defs"].get(name) != d:
+                st["names"][name] = []      # a name given again
+                st["defs"][name] = d
+            st["names"][name].append((x, t))
         st["pending"] = []
         st["cache"].clear()
 
@@ -1432,6 +1465,7 @@ def _name_new_goals (z, i, y, groups):
     # the groups that fit fewer subgoals choose first, each as many as
     # it has.
     new = _new_subgoals(z, i, y)
+    d = _new_definition()
     fits = []
     for name, cs in groups:
         fits.append([q for q in new if any(
@@ -1446,7 +1480,7 @@ def _name_new_goals (z, i, y, groups):
         taken.extend(l)
         if name is not None and l:
             for q in l:
-                _add_goal_name(name, q)
+                _add_goal_name(name, q, d)
 
 
 def _new_subgoals (z, i, y):
@@ -1857,20 +1891,21 @@ def by_all (tactic, index=None, close=False):
             _failure[0] = "%s: no subgoal is chosen by %s." % (
                 label, _index_str(index))
             return None
-        for j, x in targets:
-            i = _find_subgoal(z, x)
-            if i is None:
-                continue        # proved with another (the same) subgoal
-            _failure[0] = None
-            y = _focus_step(tactic, z, i, close=label if close else None,
-                            shown=j)
-            if y is None:
-                if not (close and _failure[0]):
-                    why = " " + _failure[0] if _failure[0] else ""
-                    _failure[0] = "%s failed on the subgoal %d (%s).%s" % (
-                        label, j, _goal_str(x), why)
-                return None
-            z = y
+        with _one_definition():
+            for j, x in targets:
+                i = _find_subgoal(z, x)
+                if i is None:
+                    continue    # proved with another (the same) subgoal
+                _failure[0] = None
+                y = _focus_step(tactic, z, i,
+                                close=label if close else None, shown=j)
+                if y is None:
+                    if not (close and _failure[0]):
+                        why = " " + _failure[0] if _failure[0] else ""
+                        _failure[0] = "%s failed on the subgoal %d" \
+                            " (%s).%s" % (label, j, _goal_str(x), why)
+                    return None
+                z = y
         return z
     opt = ("" if index is None else ", %s" % _index_str(index)) \
         + (", close=True" if close else "")
@@ -2055,9 +2090,11 @@ def by_name_goal (name, index=0, symbols=None):
     (first) subgoal named g1, and so does index="g1", where a name of
     subgoals comes before a pattern; ["g1", -1] chooses the last one,
     and by_each(tactic, "g1") all of them.  by_each(by_name_goal("s",
-    "G(_)")) names every subgoal of that form; a name given again
-    names those subgoals too.  The names are those of the proof that
-    runs (verify), and are found up to the names of the bound
+    "G(_)")) names every subgoal of that form (the naming in one
+    by_each or by_all is one definition).  A name given again in a
+    later step replaces the subgoals it named before: to keep them,
+    give the new ones another name.  The names are those of the proof
+    that runs (verify), and are found up to the names of the bound
     variables; goal_names(z) shows which subgoals of a proofstate z
     each names."""
     cond = pattern_cond(index, symbols)
@@ -2066,7 +2103,7 @@ def by_name_goal (name, index=0, symbols=None):
         if i is None:
             return None
         x = get_syms_prems_concl(z)[1][i]
-        _add_goal_name(name, x)
+        _add_goal_name(name, x, _new_definition())
         _name_events[0] += 1
         return z
     return _tactic(proof, "name_goal(%s%s)" % (
@@ -2150,13 +2187,14 @@ def by_each (tactic, index=None):
         else:
             targets = [x for x in prems if formula_match(m, x)]
         done = False
-        for x in targets:
-            i = _find_subgoal(z, x)
-            if i is None:
-                continue
-            y = _focus_step(tactic, z, i)
-            if y is not None:
-                z, done = y, True
+        with _one_definition():
+            for x in targets:
+                i = _find_subgoal(z, x)
+                if i is None:
+                    continue
+                y = _focus_step(tactic, z, i)
+                if y is not None:
+                    z, done = y, True
         return z if done else None
     opt = "" if index is None else ", %s" % _index_str(index)
     return _forward(_tactic(proof, "each(%s%s)" % (

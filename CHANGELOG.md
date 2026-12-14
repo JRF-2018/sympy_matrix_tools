@@ -5,6 +5,18 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.62.0] - 2026-12-14
+
+### Changed
+- A name of subgoals given again (by `by_name_goal` or `goals=`) now
+  replaces the subgoals it named before; before, it named the new
+  ones as well.  To keep the old ones, give the new ones another
+  name.  One `by_name_goal`, the `goals=` of one step, and all the
+  naming in one `by_each` or `by_all` are each one definition, so
+  `by_each(by_name_goal("s"), "G(_)")` still names every such
+  subgoal.
+
+
 ## [0.61.0] - 2026-12-13
 
 ### Added

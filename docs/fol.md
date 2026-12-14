@@ -702,6 +702,15 @@ proof but the sign that the subgoal is false.
     of them) loses the names of those subgoals; then a tactic that
     uses the name fails with "no subgoal is named g1 now".
 
+    A name given again (since 0.62.0) replaces the subgoals it named
+    before, as a name of subgoals is only a mark of where the proof
+    looks now: to keep the old ones, give the new ones another name
+    (or name the old ones again by another name first).  One
+    `by_name_goal`, the `goals=` of one step, and all the naming done
+    in one `by_each` or `by_all` are each one definition, so that
+    `by_each(by_name_goal("s"), "G(_)")` names every subgoal of that
+    form, and `goals=["s", "s"]` names both.
+
     ```python
     >>> ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
     >>> pq = Theorem("pq", "∀a. R(a) → P(a) ∧ Q(a)", axiom=True)
@@ -731,7 +740,9 @@ proof but the sign that the subgoal is false.
     asked.  A name chooses also the subgoals that come from its
     subgoals: after `by_induct(..., index="step", goals=["base2",
     "step2"])`, `"step"` chooses those of `base2` and `step2` too, so
-    give distinct names to the cases of an induction inside another.
+    give distinct names to the cases of an induction inside another
+    (or the same names `goals=["base", "step"]`, which then replace
+    the outer ones).
 
     ```python
     >>> th = Theorem("t", "∀x. R(x) → N(x)", by_steps(

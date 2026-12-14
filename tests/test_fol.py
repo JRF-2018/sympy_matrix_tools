@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.61.0' # Time-stamp: <2026-12-13T14:43:32Z>
+__version__ = '0.62.0' # Time-stamp: <2026-12-14T08:40:25Z>
 
 import pytest
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, symbols, \
@@ -1631,6 +1631,41 @@ def test_by_name_goal ():
         assert goal_names(z) == {"g": [0, 1], "h": [0]}
     finally:
         fol._goals.pop()
+
+
+def test_goal_name_given_again ():
+    # A name given again replaces the subgoals it named (0.62.0); the
+    # naming in one by_each or by_all is one definition.
+    from sympy_matrix_tools import make_proofstate
+    import sympy_matrix_tools.fol as fol
+    z = make_proofstate(Theorem(
+        "t", "∀x. R(x) → P(x) ∧ Q(x) ∧ S(x)").statement)
+    fol._goals.append(fol._new_goal_state())
+    try:
+        z = by_name_goal("g", "⊢ P(_)")(z)
+        z = by_name_goal("k", "⊢ P(_)")(z)        # keeps the old one
+        z = by_name_goal("g", "⊢ Q(_)")(z)
+        assert goal_names(z) == {"g": [1], "k": [0]}
+        z = by_each(by_name_goal("g"), "⊢ _(_)")(z)
+        assert goal_names(z) == {"g": [0, 1, 2], "k": [0]}
+        z = by_all(by_name_goal("k"), "g")(z)
+        assert goal_names(z) == {"g": [0, 1, 2], "k": [0, 1, 2]}
+        z = by_each(by_name_goal("g"), "⊢ S(_)")(z)
+        assert goal_names(z) == {"g": [2], "k": [0, 1, 2]}
+    finally:
+        fol._goals.pop()
+    # goals= of a later step replaces a name, too.
+    ax = Theorem("ax", "∀a. P(a) ∧ Q(a) → N(a)", axiom=True)
+    th = Theorem("t", "∀x. P(x) ∧ Q(x) ∧ S(x) → N(x) ∧ S(x)", by_steps(
+        by_name_goal("g", "⊢ S(_)"),
+        by_rule(ax, index="⊢ N(_)", goals=["g", None]),
+        by_case("g", by_auto()), by_all(by_auto(), close=True)))
+    assert th.verify()
+    with pytest.raises(ProofError, match="no subgoal is named g now"):
+        Theorem("t", th.statement, by_steps(
+            by_name_goal("g", "⊢ S(_)"),
+            by_rule(ax, index="⊢ N(_)", goals=["g", None]),
+            by_case("g", by_auto()), by_auto(index="g"))).verify()
 
 
 def test_goals_of_rule_and_have ():
