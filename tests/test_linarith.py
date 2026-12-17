@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.63.0' # Time-stamp: <2026-12-17T14:28:22Z>
+__version__ = '0.63.1' # Time-stamp: <2026-12-17T15:11:37Z>
 
 import pytest
 from fractions import Fraction
@@ -68,6 +68,12 @@ def test_nlinarith ():
     with pytest.raises(ProofError):
         Theorem("mul_pos", "[a > 0] ∧ [b > 0] → [a*b > 0]",
                 by_linarith(), symbols=S).verify()
+    # A division in a premise (div_lt_one.mp of Lean): the product of
+    # x < u and (u - y)/(u - x) < 1 is cancelled to y - x.
+    t = Theorem("chebyshev_reaches_1d",
+                "∀u x y. [x < u] ∧ [(u - y)/(u - x) < 1] → [x < y]",
+                by_linarith(products=True))
+    assert t.verify()
 
 
 def test_linarith_facts_and_proof ():

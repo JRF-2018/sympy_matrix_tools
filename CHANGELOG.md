@@ -5,6 +5,15 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.63.1] - 2026-12-18
+
+### Fixed
+- `by_linarith(products=True)` cancels a product when that makes it
+  a polynomial, so that a division in a premise works:
+  `∀u x y. [x < u] ∧ [(u - y)/(u - x) < 1] → [x < y]` (before, `expand`
+  left `(u - x)*(u - y)/(u - x)` as it was, and the step failed).
+
+
 ## [0.63.0] - 2026-12-17
 
 ### Added

@@ -857,7 +857,11 @@ True
     certificate, `nlinarith` of Lean.  `∀a b. [a > 0] ∧ [b > 0] →
     [a*b > 0]` and `∀a b. [b > 0] ∧ [b > a] → [a/b < 1]` need
     `products=True`; `[a*b <= (a**2 + b**2)/2]` needs `hints=["a -
-    b"]`.
+    b"]`.  A product is cancelled by SymPy's `cancel` when that makes
+    it a polynomial, so that a division in a premise works too:
+    `∀u x y. [x < u] ∧ [(u - y)/(u - x) < 1] → [x < y]` (`div_lt_one`
+    of Lean) by `products=True`, from `(u - x)*(1 - (u - y)/(u - x))
+    = y - x` (since 0.63.1).
   * The terms of the relations are taken as real numbers, as in an
     ordered field (`Real` of Lean).  A hint `t` gives `t**2 >= 0`
     for any symbols in it.
@@ -1758,8 +1762,9 @@ theorem inv_uniq_g: ∀a b. m(a, b) = e → b = inv(a)
     (numbers): a matrix variable is bound only to a matrix variable
     of its shape (before 0.33.0, `by_auto(le_tr)` stopped with
     `TypeError: Invalid comparison of non-real`).
-  * `by_linarith` trusts SymPy's `expand` (to check its certificate)
-    and the assumptions of symbols; the search (Fourier-Motzkin
+  * `by_linarith` trusts SymPy's `expand` (to check its certificate),
+    `cancel` (of the products, as `x/x = 1`: the terms of the premises
+    are taken to be defined) and the assumptions of symbols; the search (Fourier-Motzkin
     elimination with exact fractions) is not trusted.  It may give up
     on many relations (`max_rows=4000`).
   * `by_auto(div)` with `div: ∀a b c. [a > b] ∧ [c > 0] → [a/c > b/c]`

@@ -17,14 +17,16 @@ terms that are not linear (x*y, exp(x), f(x), Trace(A)) are atoms.
 With products=True the pairwise products of the hypotheses (e_i*e_j >=
 0, > 0 if both are strict) and the squares of hint terms (t**2 >= 0)
 are added before the search, as nlinarith of Lean (a Positivstellensatz
-certificate of degree 2).
+certificate of degree 2).  A product is cancelled when that makes it a
+polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.63.0' # Time-stamp: <2026-12-17T14:28:22Z>
+__version__ = '0.63.1' # Time-stamp: <2026-12-17T15:11:37Z>
 
 from fractions import Fraction
 import itertools
-from sympy import Add, Rational, Integer, S, expand, sympify
+from sympy import Add, Rational, Integer, S, expand, sympify, cancel, \
+    fraction
 from sympy.core.relational import Relational, Equality, \
     StrictGreaterThan, GreaterThan, StrictLessThan, LessThan
 from sympy.matrices.expressions.matexpr import MatrixExpr
@@ -240,6 +242,20 @@ def check_certificate (hyps, cert):
     return None
 
 
+def _cancelled (e):
+    # e with the common factors of its fractions cancelled when that
+    # makes it a polynomial, e.g. (u - x)*(1 - (u - y)/(u - x)) is
+    # y - x (expand does not cancel u - x).  This is x/x = 1 of SymPy:
+    # the terms of the hypotheses are taken to be defined.
+    try:
+        c = cancel(e)
+    except Exception:
+        return e
+    if fraction(c)[1].is_number:
+        return c
+    return e
+
+
 def product_hyps (hyps, hints=()):
     """The pairwise products of the inequalities among hyps (including
     squares), and the squares of the hint terms, as Hyp's (sources are
@@ -248,7 +264,7 @@ def product_hyps (hyps, hints=()):
     ineqs = [h for h in hyps if h.kind != "="]
     for h1, h2 in itertools.combinations_with_replacement(ineqs, 2):
         k = ">" if h1.kind == ">" and h2.kind == ">" else ">="
-        r.append(Hyp(h1.expr * h2.expr, k, ("product", h1, h2)))
+        r.append(Hyp(_cancelled(h1.expr * h2.expr), k, ("product", h1, h2)))
     for t in hints:
         t = sympify(t)
         r.append(Hyp(t ** 2, ">=", ("square", t)))
