@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.62.0' # Time-stamp: <2026-12-14T08:40:25Z>
+__version__ = '0.63.0' # Time-stamp: <2026-12-17T14:28:22Z>
 
 import itertools
 import re
@@ -58,6 +58,9 @@ from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
     ImmutableMatrix, Integer
 from sympy.logic.boolalg import Boolean, true, false
+from sympy.core.relational import Relational, LessThan, GreaterThan
+from sympy.parsing.sympy_parser import parse_expr
+from .linarith import relation_hyps, linarith_refute, certificate_str
 
 
 # Formulas that bind matrices (e.g. ForAll M. psd(M)) need MatrixDummy
@@ -2854,6 +2857,211 @@ def by_enum (index=None, max_cases=100000):
         return and_implication_normal_form(rs, free_dummy=False)
     opt = "" if index is None else "index=%s" % _index_str(index)
     return _tactic(proof, "enum(%s)" % opt, [], index)
+
+
+def _linarith_facts (facts):
+    # The parts (name, premises, relation) of the theorems given to
+    # by_linarith.
+    parts = []
+    for th in facts:
+        if not isinstance(th, Theorem):
+            raise TypeError("by_linarith: %r is not a Theorem (a fact must "
+                            "be proved, or an axiom)." % (th,))
+        st = th.statement
+        for u in (st.args if isinstance(st, And) else (st,)):
+            vs, prems, concl = get_syms_prems_concl(u)
+            if vs:
+                raise ValueError(
+                    "by_linarith: %s has variables (%s); give an instance "
+                    "at the terms of the subgoal with over=[], e.g. "
+                    "th.instance(a=t, over=[]) (without over=[], the "
+                    "symbols of t are bound again)."
+                    % (th.name, formula_str(th.statement)))
+            for r in list(prems) + [concl]:
+                if relation_hyps(r) is None:
+                    raise ValueError(
+                        "by_linarith: %s is not made of relations (a < b, "
+                        "a <= b, a = b, ...): %s."
+                        % (th.name, formula_str(r)))
+            parts.append((th.name, list(prems), concl))
+    return parts
+
+
+def _negated_runs (concl):
+    # The lists of Hyp's of the negation of a conclusion, one list for
+    # each refutation needed (two for a = b), or None.
+    if isinstance(concl, Equality):
+        if relation_hyps(concl) is None:
+            return None
+        return [relation_hyps(r, negate=True,
+                              source=("negated", r.negated))
+                for r in (LessThan(concl.lhs, concl.rhs),
+                          GreaterThan(concl.lhs, concl.rhs))]
+    if isinstance(concl, Relational):
+        hs = relation_hyps(concl, negate=True,
+                           source=("negated", concl.negated))
+        return None if hs is None else [hs]
+    if isinstance(concl, Or):
+        hs = []
+        for a in concl.args:
+            hs += relation_hyps(a, negate=True,
+                                source=("negated", a.negated)) or []
+        return [hs]
+    return [[]]
+
+
+def _refute_all (hyps, runs, products, hints, max_rows):
+    r = []
+    for extra in runs:
+        res = linarith_refute(hyps + extra, products=products, hints=hints,
+                              max_rows=max_rows)
+        if res is None:
+            return None
+        r.append(res)
+    return r
+
+
+def _linarith_proves (x, facts, products, hints, max_rows):
+    """For a subgoal x (∀vs. H1 ∧ ... → C), the checked refutations
+    of its relations H_i (and the facts) with the negation of C, one
+    for each part of C (two for a = b), as [(label, refutation)], or
+    None.  C may be a relation, an Or (its relations are negated, the
+    rest dropped), ⊥ or anything else (then the premises must be
+    contradictory).  A fact P1 ∧ ... → R adds R when each P_i is
+    proved so first."""
+    if x.has(Wild):
+        return None
+    lvs, prems, concl = get_syms_prems_concl(x)
+    hyps = []
+    for p in prems:
+        hyps += relation_hyps(p) or []
+    notes = []
+    waiting = []
+    for name, ps, r in facts:
+        if ps:
+            waiting.append((name, ps, r))
+        else:
+            hyps += relation_hyps(r)
+    changed = True
+    while waiting and changed:
+        changed = False
+        for f in list(waiting):
+            name, ps, r = f
+            side = []
+            for p in ps:
+                res = _refute_all(hyps, _negated_runs(p), products, hints,
+                                  max_rows)
+                if res is None:
+                    break
+                side += [("the premise %s of %s" % (formula_str(p), name),
+                          u) for u in res]
+            else:
+                hyps += relation_hyps(r)
+                notes += side
+                waiting.remove(f)
+                changed = True
+    runs = _negated_runs(concl)
+    if runs is None:
+        return None
+    res = _refute_all(hyps, runs, products, hints, max_rows)
+    if res is None:
+        return None
+    label = formula_str(x, turnstile=True)
+    return notes + [(label, u) for u in res]
+
+
+def _linarith_note (label, res):
+    cert, hyps, c = res
+    why = "%s < 0" % c if c < 0 else "0, but the strict ones make it > 0"
+    return "linarith: %s, as %s: the sum of the sides expands to %s " \
+        "(Farkas certificate, checked by SymPy's expansion)" \
+        % (label, certificate_str(cert, hyps, formula_str), why)
+
+
+def by_linarith (*facts, index=None, products=False, hints=(),
+                 max_rows=4000):
+    """A step that proves a subgoal by linear arithmetic over an
+    ordered field (linarith of Lean): the relations among its premises
+    (a < b, a <= b, a = b, ...; with rational coefficients, other terms
+    such as x*y or exp(x) being atoms) together with the negation of
+    its conclusion are contradictory.  The conclusion may be a relation,
+    an equation (proved as <= and >=), a disjunction of relations, or
+    ⊥ (or anything, if the premises alone are contradictory).
+
+    The multipliers of the contradiction (a Farkas certificate) are
+    searched for by Fourier-Motzkin elimination and then checked by
+    expanding the combination with SymPy; only this check is trusted
+    (see the module linarith).  explain() shows the certificate.  The
+    assumptions of the atoms (Symbol("x", positive=True), exp(t)) are
+    used as x > 0 etc.
+
+    facts are Theorem's without variables made of relations: a
+    relation R (or a conjunction) is added to the premises, and P1 ∧
+    ... → R is added when each P_i is proved first by linear
+    arithmetic (e.g. an instance of ∀a b. [a <= b] → [exp(a) <=
+    exp(b)]).  A theorem with variables is instantiated at the terms
+    of the subgoal first, with over=[] so that their symbols stay
+    free: by_linarith(exp_le.instance(a=t, b=u, over=[])).  With
+    products=True the pairwise products of the premises and the
+    negated conclusion are also used (nlinarith of Lean), and hints
+    are terms t whose squares t**2 >= 0 are used, e.g. hints=["a - b"]
+    (strings are read with the symbols of the theorem).
+
+    With index None, every subgoal that it proves is removed, and it
+    fails if there is none; otherwise only the subgoal of the index
+    (a number, a pattern, or a name of by_name_goal), or with a
+    pattern or condition without a number, the subgoals that match
+    it."""
+    cell = [None]
+    def rels ():
+        if cell[0] is None:
+            cell[0] = _linarith_facts(facts)
+        return cell[0]
+    def hint_terms ():
+        syms = _symbols_now[-1] if _symbols_now else {}
+        return [parse_expr(t, local_dict=dict(syms)) if isinstance(t, str)
+                else t for t in hints]
+    def proof (z):
+        gvs, prems, il = get_syms_prems_concl(z)
+        m, n = separate_cond_num(index)
+        if index is None:
+            idx = range(len(prems))
+        elif n is not None:
+            i = _pick(z, index)
+            if i is None:
+                return None
+            idx = [i]
+        else:
+            idx = [i for i, x in enumerate(prems) if formula_match(m, x)]
+        hs = hint_terms()
+        done = []
+        for i in idx:
+            r = _linarith_proves(prems[i], rels(), products, hs, max_rows)
+            if r is not None:
+                done.append(i)
+                for label, res in r:
+                    _notes.append(_linarith_note(label, res))
+        if not done:
+            _failure[0] = "no linear combination of the relations " \
+                "(premises%s and the negated conclusion) is a " \
+                "contradiction%s." % (
+                    ", facts" if facts else "",
+                    "" if products else "; try products=True or hints=")
+            return None
+        rest = [p for i, p in enumerate(prems) if i not in done]
+        rs = Implies(And(*rest), il) if rest else il
+        if gvs:
+            rs = ForAll(Lambda(gvs, rs))
+        return and_implication_normal_form(rs, free_dummy=False)
+    opts = [_name(th) for th in facts]
+    if index is not None:
+        opts.append("index=%s" % _index_str(index))
+    if products:
+        opts.append("products=True")
+    if hints:
+        opts.append("hints=%s" % (list(map(str, hints)),))
+    return _tactic(proof, "linarith(%s)" % ", ".join(opts), list(facts),
+                   index)
 
 
 def by_cas (func="doit", index=0, asm=None, symbols=None):

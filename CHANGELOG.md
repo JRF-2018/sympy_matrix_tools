@@ -5,6 +5,28 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.63.0] - 2026-12-17
+
+### Added
+- `by_linarith(*facts, index=None, products=False, hints=())`:
+  `linarith` of Lean.  It proves a subgoal whose premises (inequalities
+  and equations with rational coefficients; other terms such as
+  `x*y`, `1/x`, `exp(t)` are atoms) contradict the negation of its
+  conclusion (an inequality, an equation, a disjunction of
+  inequalities, or `⊥`).  The multipliers (a Farkas certificate) are
+  found by Fourier-Motzkin elimination with exact fractions, and only
+  their check by SymPy's `expand` is trusted; `explain()` shows the
+  certificate.  The assumptions of symbols are used (`x > 0` for a
+  positive `x`).  `products=True` adds the products of every two
+  relations and `hints=["a - b"]` the squares `(a - b)**2 >= 0`
+  (`nlinarith`).  Theorems made of relations can be added as `facts`
+  (`R`, or `P → R` whose `P` is proved first); one with variables as
+  an instance with `over=[]`, e.g. `exp_le.instance(a=t, b=u,
+  over=[])`.
+- The module `linarith` (`farkas_certificate`, `check_certificate`,
+  `linarith_refute`).
+
+
 ## [0.62.0] - 2026-12-14
 
 ### Changed

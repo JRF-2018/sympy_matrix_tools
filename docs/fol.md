@@ -409,6 +409,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
+| `by_linarith(*facts, index=None)` | prove a linear inequality (or `=`, `∨` of inequalities, `⊥`) from the inequalities among the premises (`linarith` of Lean); `products=True`, `hints=["a - b"]` for some nonlinear ones (`nlinarith`) |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `joint=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
@@ -604,6 +605,9 @@ proof but the sign that the subgoal is false.
     asm="[out(_, _) > 0]"), by_enum())` (a `↔` splits into two
     subgoals, one with `out` in a premise); or give `out` as a
     `Lambda` in `symbols`.
+  * `by_linarith(*facts, index=None, products=False, hints=())`
+    proves a subgoal by linear arithmetic (`linarith` of Lean; see
+    "Linear arithmetic" below).
   * `by_cas(func="doit", index=0, asm=None)` applies a computation of
     SymPy (a function or a method name such as `"expand"`) to the
     terms in the conclusion of the subgoal; with `asm=`, to a premise
@@ -802,6 +806,64 @@ gl*: ∀M1 N1. (psd(M1) ∧ psd(N1)) → psd(M1 + N1)
 gl*: ∀M N. (psd(M) ∧ psd(N)) → psd(M + N)
 
 ```
+
+### Linear arithmetic
+
+`by_linarith()` (since 0.63.0) proves a subgoal whose premises
+contain inequalities and equations `a < b`, `a <= b`, `a = b`, ...
+when they contradict the negation of its conclusion, as `linarith`
+of Lean.  The conclusion may be an inequality, an equation (proved as
+`<=` and `>=`), a disjunction of inequalities, or `⊥`.  It searches
+for rational multipliers `l_i` of the relations `e_i > 0`, `e_i >= 0`,
+`e_i = 0` (a Farkas certificate) whose sum `Σ l_i*e_i` is a negative
+constant, or 0 with a strict one; then it checks the sum by SymPy's
+`expand`.  Only that check is trusted, and `explain()` shows the
+certificate.  Terms that are not linear (`x*y`, `1/x`, `exp(t)`,
+`Trace(A)`) are atoms, and their assumptions in SymPy are used (`x >
+0` for `Symbol("x", positive=True)`, `exp(t) > 0` for a real `t`).
+
+```python
+>>> from sympy import symbols
+>>> from sympy_matrix_tools.fol import Theorem, by_linarith
+>>> w1, w2 = symbols("w1 w2")
+>>> W = {"w1": w1, "w2": w2}
+>>> mid = Theorem("mid", "[w1 + w2 > 0] → [w1 > 9*w1/20 + 9*w2/20] ∨ "
+...               "[w2 > 9*w1/20 + 9*w2/20]", by_linarith(), symbols=W)
+>>> mid.verify()
+True
+>>> print(mid.explain())  # doctest: +NORMALIZE_WHITESPACE
+theorem mid: [w1 + w2 > 0] → [w1 > 9*w1/20 + 9*w2/20] ∨ [w2 > 9*w1/20 + 9*w2/20]
+  proof: linarith()
+    linarith: w1 + w2 > 0 ⊢ w1 > 9*w1/20 + 9*w2/20 ∨ w2 > 9*w1/20 + 9*w2/20, as 11/200·(w1 + w2 > 0) + 11/20·(w1 <= 9*w1/20 + 9*w2/20 [negated conclusion]) + 11/20·(w2 <= 9*w1/20 + 9*w2/20 [negated conclusion]): the sum of the sides expands to 0, but the strict ones make it > 0 (Farkas certificate, checked by SymPy's expansion)
+  verified: yes
+>>> Theorem("eq", "∀x y. x + y = 3 ∧ x - y = 1 → x = 2",
+...         by_linarith()).verify()
+True
+
+```
+
+  * `facts` are theorems made of relations.  A relation `R` (or a
+    conjunction) is added to the premises; `P1 ∧ ... → R` adds `R`
+    when each `P_i` is first proved by linear arithmetic, and
+    `explain()` shows those proofs too.  Give a theorem with
+    variables as an instance at the terms of the subgoal, with
+    `over=[]` so that their symbols stay free (otherwise `instance`
+    binds them again):
+    `by_linarith(exp_le.instance(a=t, b=u, over=[]))` with `exp_le:
+    ∀a b. [a <= b] → [exp(a) <= exp(b)]`.
+  * `products=True` also uses the products of every two premises
+    (and the negated conclusion), and `hints=["a - b"]` the squares
+    `(a - b)**2 >= 0`; this is a degree-2 Positivstellensatz
+    certificate, `nlinarith` of Lean.  `∀a b. [a > 0] ∧ [b > 0] →
+    [a*b > 0]` and `∀a b. [b > 0] ∧ [b > a] → [a/b < 1]` need
+    `products=True`; `[a*b <= (a**2 + b**2)/2]` needs `hints=["a -
+    b"]`.
+  * The terms of the relations are taken as real numbers, as in an
+    ordered field (`Real` of Lean).  A hint `t` gives `t**2 >= 0`
+    for any symbols in it.
+  * It does not split cases (a premise `A ∨ B`) and does not use
+    rules with variables; use `by_auto`, `by_rule` or `by_have`
+    first, or `by_each(by_linarith())` on the subgoals.
 
 ### Instances
 
@@ -1696,6 +1758,10 @@ theorem inv_uniq_g: ∀a b. m(a, b) = e → b = inv(a)
     (numbers): a matrix variable is bound only to a matrix variable
     of its shape (before 0.33.0, `by_auto(le_tr)` stopped with
     `TypeError: Invalid comparison of non-real`).
+  * `by_linarith` trusts SymPy's `expand` (to check its certificate)
+    and the assumptions of symbols; the search (Fourier-Motzkin
+    elimination with exact fractions) is not trusted.  It may give up
+    on many relations (`max_rows=4000`).
   * `by_auto(div)` with `div: ∀a b c. [a > b] ∧ [c > 0] → [a/c > b/c]`
     does not find `a/c` in `e*n` (unification does not divide); give
     the terms by `div.instance(a=..., b=..., c=...)`.

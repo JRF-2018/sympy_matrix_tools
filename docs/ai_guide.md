@@ -444,6 +444,10 @@ sympy_matrix_tools", work as follows.
          `check()` and `d.theorem(name)`.
        * logical steps: `Theorem` with tactics (`by_auto`, `by_rule`,
          `by_rewrite`, `by_cas`, `by_steps`) or a forward `Proof`.
+       * inequalities that follow linearly from others (as `linarith`
+         of Lean): `by_linarith()`, with no axioms such as `a > 0 ∧ b >
+         0 → a + b > 0`; `products=True` or `hints=["a - b"]` for
+         products and squares (docs/fol.md, "Linear arithmetic").
   3. **Build up from small lemmas.**  For a long argument, follow the
      text of the argument with a `Proof`: one `have` per sentence.  A
      wrong step raises `ValueError` where it is written.

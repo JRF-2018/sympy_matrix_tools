@@ -1,0 +1,321 @@
+# -*- coding: utf-8 -*-
+"""Linear arithmetic over the ordered field (linarith of Lean).
+
+A set of hypotheses e_i > 0, e_i >= 0, e_i = 0 (from SymPy relations
+a < b, a <= b, a = b, ...) is contradictory if there are rational
+numbers l_i (l_i >= 0 for the inequalities) such that
+
+  sum_i l_i * e_i  expands to a constant c
+
+with c < 0, or c = 0 and l_i > 0 for some strict e_i > 0: the left side
+is >= 0 (> 0) by the hypotheses.  The l_i are a Farkas certificate.
+They are searched for by Fourier-Motzkin elimination with exact
+fractions (farkas_certificate), whose result is not trusted: it is
+checked by expanding the sum with SymPy (check_certificate).  The
+terms that are not linear (x*y, exp(x), f(x), Trace(A)) are atoms.
+
+With products=True the pairwise products of the hypotheses (e_i*e_j >=
+0, > 0 if both are strict) and the squares of hint terms (t**2 >= 0)
+are added before the search, as nlinarith of Lean (a Positivstellensatz
+certificate of degree 2).
+"""
+
+__version__ = '0.63.0' # Time-stamp: <2026-12-17T14:28:22Z>
+
+from fractions import Fraction
+import itertools
+from sympy import Add, Rational, Integer, S, expand, sympify
+from sympy.core.relational import Relational, Equality, \
+    StrictGreaterThan, GreaterThan, StrictLessThan, LessThan
+from sympy.matrices.expressions.matexpr import MatrixExpr
+
+
+class Hyp:
+    """A hypothesis expr > 0 (kind ">"), expr >= 0 (">=") or expr = 0
+    ("="), with what it came from (a relation, a note), for the
+    explanation."""
+    def __init__ (self, expr, kind, source):
+        self.expr = expr
+        self.kind = kind
+        self.source = source
+
+    def __repr__ (self):
+        return "Hyp(%s %s 0, %s)" % (self.expr, self.kind, self.source)
+
+
+def _scalar (e):
+    e = sympify(e)
+    return not isinstance(e, MatrixExpr) and not e.has(MatrixExpr) \
+        or e.is_commutative and not isinstance(e, MatrixExpr)
+
+
+def relation_hyps (r, negate=False, source=None):
+    """The Hyp's of a relation r (of its negation with negate=True), or
+    None if r is not a scalar relation <, <=, >, >= or = (the negation
+    of = is not linear: None).  A relation a > b is b - a < 0 ...: the
+    expressions are e.g. a - b > 0."""
+    if not isinstance(r, Relational):
+        return None
+    if isinstance(r.lhs, MatrixExpr) or isinstance(r.rhs, MatrixExpr):
+        return None
+    if r.lhs.has(S.ImaginaryUnit) or r.rhs.has(S.ImaginaryUnit):
+        return None
+    src = r if source is None else source
+    a, b = r.lhs, r.rhs
+    if isinstance(r, Equality):
+        if negate:
+            return None
+        return [Hyp(a - b, "=", src)]
+    if isinstance(r, StrictGreaterThan):
+        e, k = a - b, ">"
+    elif isinstance(r, GreaterThan):
+        e, k = a - b, ">="
+    elif isinstance(r, StrictLessThan):
+        e, k = b - a, ">"
+    elif isinstance(r, LessThan):
+        e, k = b - a, ">="
+    else:
+        return None
+    if negate:
+        # not (e > 0) is -e >= 0; not (e >= 0) is -e > 0.
+        e, k = -e, (">=" if k == ">" else ">")
+    return [Hyp(e, k, src)]
+
+
+def linear_form (e):
+    """(coefficients {atom: Fraction}, constant Fraction) of the
+    expanded e, or None if a coefficient is not rational (a Float)."""
+    e = expand(e)
+    coef = {}
+    const = Fraction(0)
+    for t in Add.make_args(e):
+        c, rest = t.as_coeff_Mul()
+        if not c.is_Rational:
+            return None
+        c = Fraction(int(c.p), int(c.q))
+        if rest == 1:
+            const += c
+        else:
+            coef[rest] = coef.get(rest, Fraction(0)) + c
+    return {k: v for k, v in coef.items() if v != 0}, const
+
+
+def _combine (cs):
+    # A linear combination of rows [(l, (coef, const, kind, prov))].
+    coef, const, strict, prov = {}, Fraction(0), False, {}
+    for l, (c, k0, kind, p) in cs:
+        if l == 0:
+            continue
+        for a, v in c.items():
+            coef[a] = coef.get(a, Fraction(0)) + l * v
+        const += l * k0
+        if kind == ">" and l > 0:
+            strict = True
+        for i, v in p.items():
+            prov[i] = prov.get(i, Fraction(0)) + l * v
+    coef = {a: v for a, v in coef.items() if v != 0}
+    prov = {i: v for i, v in prov.items() if v != 0}
+    return coef, const, strict, prov
+
+
+def _contradiction (row):
+    coef, const, kind, prov = row
+    if coef:
+        return False
+    return const < 0 or (const == 0 and kind == ">")
+
+
+def _key (row):
+    # Rows that are positive multiples of each other are one.
+    coef, const, kind, prov = row
+    vals = list(coef.values()) + [const]
+    m = max(abs(v) for v in vals) or Fraction(1)
+    return (tuple(sorted(((str(a), v / m) for a, v in coef.items()))),
+            const / m, kind)
+
+
+def farkas_certificate (hyps, max_rows=4000):
+    """A list of Fraction multipliers l_i for the Hyp's (>= 0 for the
+    inequalities) whose combination is a contradiction (see the module
+    docstring), or None.  By Gaussian elimination of the equations and
+    Fourier-Motzkin elimination of the atoms; None also if the rows
+    grow over max_rows.  The result is to be checked by
+    check_certificate."""
+    rows = []
+    for i, h in enumerate(hyps):
+        lf = linear_form(h.expr)
+        if lf is None:
+            continue
+        rows.append((lf[0], lf[1], h.kind, {i: Fraction(1)}))
+
+    def done (row):
+        return [row[3].get(i, Fraction(0)) for i in range(len(hyps))]
+
+    for r in rows:
+        if r[2] != "=" and _contradiction(r):
+            return done(r)
+    # Equations: eliminate an atom of each from the other rows.
+    eqs = [r for r in rows if r[2] == "="]
+    ineqs = [r for r in rows if r[2] != "="]
+    while eqs:
+        e = eqs.pop()
+        if not e[0]:
+            if e[1] != 0:
+                # c = 0 with c != 0: c*sign is the combination.
+                l = Fraction(-1) if e[1] > 0 else Fraction(1)
+                coef, const, strict, prov = _combine([(l, e)])
+                return [prov.get(i, Fraction(0)) for i in range(len(hyps))]
+            continue
+        a = min(e[0], key=str)
+        ae = e[0][a]
+
+        def elim (r):
+            b = r[0].get(a)
+            if not b:
+                return r
+            coef, const, strict, prov = _combine([(Fraction(1), r),
+                                                  (-b / ae, e)])
+            return (coef, const, r[2], prov)
+        eqs = [elim(r) for r in eqs]
+        ineqs = [elim(r) for r in ineqs]
+    for r in ineqs:
+        if _contradiction(r):
+            return done(r)
+    # Fourier-Motzkin.
+    seen = {}
+    for r in ineqs:
+        seen.setdefault(_key(r), r)
+    ineqs = list(seen.values())
+    while True:
+        atoms = set()
+        for r in ineqs:
+            atoms |= set(r[0])
+        if not atoms:
+            return None
+        def cost (a):
+            p = sum(1 for r in ineqs if r[0].get(a, 0) > 0)
+            n = sum(1 for r in ineqs if r[0].get(a, 0) < 0)
+            return (p * n - p - n, str(a))
+        a = min(atoms, key=cost)
+        pos = [r for r in ineqs if r[0].get(a, 0) > 0]
+        neg = [r for r in ineqs if r[0].get(a, 0) < 0]
+        new = [r for r in ineqs if r[0].get(a, 0) == 0]
+        for p, n in itertools.product(pos, neg):
+            coef, const, strict, prov = _combine([(-n[0][a], p),
+                                                  (p[0][a], n)])
+            r = (coef, const, ">" if strict else ">=", prov)
+            if _contradiction(r):
+                return done(r)
+            new.append(r)
+        seen = {}
+        for r in new:
+            seen.setdefault(_key(r), r)
+        ineqs = list(seen.values())
+        if len(ineqs) > max_rows:
+            return None
+
+
+def check_certificate (hyps, cert):
+    """Whether the multipliers cert prove that the Hyp's are
+    contradictory: those of the inequalities are >= 0, and the sum of
+    l_i*e_i expands (by SymPy) to a constant c < 0, or 0 with a
+    positive multiplier of a strict hypothesis.  Returns c or None."""
+    if cert is None or len(cert) != len(hyps):
+        return None
+    total = Integer(0)
+    strict = False
+    for h, l in zip(hyps, cert):
+        if l == 0:
+            continue
+        if h.kind != "=" and l < 0:
+            return None
+        if h.kind == ">":
+            strict = True
+        total += Rational(l.numerator, l.denominator) * h.expr
+    c = expand(total)
+    if not c.is_Rational:
+        return None
+    if c < 0 or (c == 0 and strict):
+        return c
+    return None
+
+
+def product_hyps (hyps, hints=()):
+    """The pairwise products of the inequalities among hyps (including
+    squares), and the squares of the hint terms, as Hyp's (sources are
+    ("product", h1, h2) and ("square", t))."""
+    r = []
+    ineqs = [h for h in hyps if h.kind != "="]
+    for h1, h2 in itertools.combinations_with_replacement(ineqs, 2):
+        k = ">" if h1.kind == ">" and h2.kind == ">" else ">="
+        r.append(Hyp(h1.expr * h2.expr, k, ("product", h1, h2)))
+    for t in hints:
+        t = sympify(t)
+        r.append(Hyp(t ** 2, ">=", ("square", t)))
+    return r
+
+
+def assumption_hyps (exprs):
+    """Hyp's from the assumptions of SymPy of the atoms in exprs (x > 0
+    for a positive x, exp(t) > 0, ...)."""
+    r = []
+    atoms = set()
+    for e in exprs:
+        lf = linear_form(e)
+        if lf is not None:
+            atoms |= set(lf[0])
+    for a in sorted(atoms, key=str):
+        if a.is_positive:
+            r.append(Hyp(a, ">", "%s is positive (assumption)" % (a,)))
+        elif a.is_nonnegative:
+            r.append(Hyp(a, ">=", "%s is nonnegative (assumption)" % (a,)))
+        elif a.is_negative:
+            r.append(Hyp(-a, ">", "%s is negative (assumption)" % (a,)))
+        elif a.is_nonpositive:
+            r.append(Hyp(-a, ">=", "%s is nonpositive (assumption)" % (a,)))
+    return r
+
+
+def linarith_refute (hyps, products=False, hints=(), max_rows=4000):
+    """A checked refutation of the Hyp's: (certificate, hyps used,
+    constant) where hyps used includes the assumptions and products
+    added, or None.  See the module docstring."""
+    hs = list(hyps)
+    hs = hs + assumption_hyps([h.expr for h in hs])
+    tries = [hs]
+    if products or hints:
+        tries.append(hs + product_hyps(hs if products else [], hints))
+    for t in tries:
+        cert = farkas_certificate(t, max_rows=max_rows)
+        c = check_certificate(t, cert)
+        if c is not None:
+            return cert, t, c
+    return None
+
+
+def source_str (h, show=str):
+    """What the Hyp h came from, as text (show shows a relation)."""
+    s = h.source
+    if isinstance(s, tuple) and s and s[0] == "product":
+        return "(%s)·(%s)" % (source_str(s[1], show), source_str(s[2], show))
+    if isinstance(s, tuple) and s and s[0] == "square":
+        return "(%s)**2 >= 0" % (s[1],)
+    if isinstance(s, tuple) and s and s[0] == "negated":
+        return "%s [negated conclusion]" % show(s[1])
+    if isinstance(s, str):
+        return s
+    return show(s)
+
+
+def certificate_str (cert, hyps, show=str):
+    """The certificate as l1·(H1) + l2·(H2) - ..."""
+    r = ""
+    for l, h in zip(cert, hyps):
+        if l == 0:
+            continue
+        if r:
+            r += " - " if l < 0 else " + "
+        elif l < 0:
+            r += "-"
+        r += "%s·(%s)" % (abs(l), source_str(h, show))
+    return r
