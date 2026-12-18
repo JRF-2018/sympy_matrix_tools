@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
 
 import re
 import functools
@@ -27,7 +27,8 @@ from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
 from .matrix_symbol import make_dummy, make_wild, fresh_symbols, \
     reshape, occurring_symbols
-from .unif_tools import rename_bound_symbols_uniquely, construct_term
+from .unif_tools import rename_bound_symbols_uniquely, construct_term, \
+    xreplace_avoiding, renamed_symbol
 from .apply import Apply, MatApply, PredApply
 from .hounif import ho_unify, eval_matrix_ops, _keeps_assumptions
 
@@ -181,30 +182,61 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True,
 from sympy.logic.boolalg import true
 
 
+def _term_binders (e):
+    # Whether e has a term that binds variables (unif_tools.binder_parts)
+    # other than the Lambda of a quantifier (∀x. ..., whose names the
+    # normal form makes unique by itself).
+    from sympy import Sum, Product, Integral, Limit, ConditionSet
+    from sympy.tensor.array import ArrayComprehension
+    if e.has(Sum, Product, Integral, Limit, ConditionSet,
+             ArrayComprehension):
+        return True
+    def go (e, under_q):
+        if isinstance(e, Lambda) and not under_q:
+            return True
+        if e.is_Atom:
+            return False
+        # The Lambda of a quantifier ∀x. ... or ∃x. ...
+        q = isinstance(e, AppliedPredicate) and str(e.function) in (
+            "Q.ForAll", "Q.Exists")
+        return any(go(a, q) for a in e.args)
+    return e.has(Lambda) and go(e, False)
+
+
 def alpha_key (e):
-    """e with the indices of its sums and products (Sum, Product)
-    renamed by their depth, so that terms equal up to the names of
-    the indices have the same key: Sum(a(i), (i, 1, n)) and Sum(a(k),
-    (k, 1, n))."""
-    from sympy import Sum, Product
-    if not e.has(Sum, Product):
-        return e
+    """e with the variables of its binders (sums, products, integrals,
+    limits, Lambda, ...: unif_tools.binder_parts) renamed by their
+    depth, so that terms equal up to the names of the bound variables
+    have the same key: Sum(a(i), (i, 1, n)) and Sum(a(k), (k, 1,
+    n))."""
+    from .unif_tools import binder_parts
     def go (e, depth):
         if e.is_Atom:
             return e
-        if isinstance(e, (Sum, Product)):
-            sub = {}
-            lims = []
-            d = depth
-            for l in e.limits:
-                v = l[0]
-                bs = [go(b.xreplace(sub), d) for b in l[1:]]
-                w = Symbol("_alpha%d" % d, **v.assumptions0)
-                sub[v] = w
-                lims.append((w,) + tuple(bs))
-                d += 1
-            return e.func(go(e.function.xreplace(sub), d), *lims)
-        return e.func(*[go(a, depth) for a in e.args])
+        bp = binder_parts(e)
+        if bp is not None:
+            vs, items, rebuild = bp
+            # A matrix variable keeps its kind and shape (which may
+            # have an earlier variable).
+            ws, ren = [], {}
+            for k, v in enumerate(vs):
+                w = renamed_symbol(v.xreplace(ren) if isinstance(
+                    v, MatrixSymbol) else v, "_alpha%d" % (depth + k))
+                ren[v] = w
+                ws.append(w)
+            try:
+                ts = [go(t.xreplace({v: ren[v] for v in vs[:k]}),
+                         depth + k) for t, k in items]
+                return rebuild(ws, ts)
+            except Exception:
+                return e
+        args = [go(a, depth) for a in e.args]
+        try:
+            return construct_term(e.func, *args)
+        except Exception:
+            return e
+    if not _term_binders(e):
+        return e
     return go(e, 0)
 
 
@@ -212,8 +244,7 @@ def alpha_trivial (f):
     """f with True for its equations whose sides are equal up to the
     names of the indices of sums (alpha_key), and for its implications
     whose conclusion is one of the premises so; sound anywhere."""
-    from sympy import Sum, Product
-    if not f.has(Sum, Product):
+    if not _term_binders(f):
         return f
     def go (f):
         if isinstance(f, Equality):
@@ -226,7 +257,7 @@ def alpha_trivial (f):
             ps = []
             for a in args[:-1]:
                 ps += list(a.args) if isinstance(a, And) else [a]
-            if c.has(Sum, Product) and alpha_key(c) in \
+            if _term_binders(c) and alpha_key(c) in \
                [alpha_key(p) for p in ps]:
                 return true
             return Implies(*args)
@@ -323,16 +354,25 @@ def get_numbered_premise (z, num):
     return None
 
 
-def bound_symbols_for_free (z):
+def bound_symbols_for_free (z, quant=False):
+    # The variables bound around each free symbol (a metavariable must
+    # not take them).  The binders of terms (sums, integrals, limits,
+    # the Lambda of a FunctionMatrix, ...: unif_tools.binder_parts) are
+    # left out: the substitutions rename them apart
+    # (unif_tools.xreplace_avoiding), so a value with a free symbol of
+    # the same name is no capture.  quant: z is the Lambda of ∀ or ∃.
+    from .unif_tools import binder_parts
     b = set()
-    if hasattr(z, 'bound_symbols'):
+    if hasattr(z, 'bound_symbols') and (quant or binder_parts(z) is None):
         b = set(z.bound_symbols)
     d = {}
     if b:
         for v in z.free_symbols:
             d[v] = b
+    q = isinstance(z, AppliedPredicate) and str(z.function) in (
+        "Q.ForAll", "Q.Exists")
     for x in z.args:
-        d1 = bound_symbols_for_free(x)
+        d1 = bound_symbols_for_free(x, q)
         for k, v in d1.items():
             if k not in d:
                 d[k] = set()
@@ -706,8 +746,8 @@ def _subst (d, *parts):
     them).  Return the list of the results, or None if SymPy refuses
     one of them."""
     try:
-        return [[y.xreplace(d) for y in p] if isinstance(p, list)
-                else p.xreplace(d) for p in parts]
+        return [[xreplace_avoiding(y, d) for y in p] if isinstance(p, list)
+                else xreplace_avoiding(p, d) for p in parts]
     except _SUBST_ERRORS:
         return None
 
@@ -777,7 +817,7 @@ def _match_or_unify (z1, z2, exclude=()):
         binders |= set(lam.signature)
     def subst (z, r):
         for i in range(10):
-            z2 = eval_matrix_ops(z.xreplace(r))
+            z2 = eval_matrix_ops(xreplace_avoiding(z, r))
             if z2 == z:
                 break
             z = z2
@@ -1295,8 +1335,8 @@ def iter_forward_rule (proofstate, rule):
                     if not W <= set(d):
                         continue
                     try:
-                        q = rconcl.xreplace(d)
-                        others = [p.xreplace(d) for j, p in
+                        q = xreplace_avoiding(rconcl, d)
+                        others = [xreplace_avoiding(p, d) for j, p in
                                   enumerate(rprems) if j != k]
                     except _SUBST_ERRORS:
                         continue
@@ -1716,8 +1756,8 @@ def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
                 if not set(d.keys()) <= ws:
                     continue
                 try:
-                    t = lift(r.xreplace(d))
-                    cs = [lift(c.xreplace(d)) for c in conds]
+                    t = lift(xreplace_avoiding(r, d))
+                    cs = [lift(xreplace_avoiding(c, d)) for c in conds]
                 except _SUBST_ERRORS:
                     continue
                 if t != u:
@@ -2153,8 +2193,8 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
         for d in ho_unify(l, u):
             if not set(d.keys()) <= ws:
                 continue
-            t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
-            cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+            t = lift_wild(xreplace_avoiding(r, d), gvs + lvs, exclude=fw)
+            cs = [lift_wild(xreplace_avoiding(c, d), gvs + lvs, exclude=fw)
                   for c in conds]
             z = make_dummy(u, "u")
             body = _replace_occurrences(target, u, z, occurrence)
@@ -2181,8 +2221,8 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
             if not set(d.keys()) <= ws:
                 continue
             try:
-                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
-                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                t = lift_wild(xreplace_avoiding(r, d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(xreplace_avoiding(c, d), gvs + lvs, exclude=fw)
                       for c in conds]
                 body = _replace_subproduct(target, u, t)
             except _SUBST_ERRORS:
@@ -2388,8 +2428,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             if not set(d.keys()) <= pws:
                 continue
             try:
-                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
-                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                t = lift_wild(xreplace_avoiding(r, d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(xreplace_avoiding(c, d), gvs + lvs, exclude=fw)
                       for c in conds]
             except _SUBST_ERRORS:
                 continue
@@ -2407,8 +2447,8 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             if not set(d.keys()) <= pws:
                 continue
             try:
-                t = lift_wild(r.xreplace(d), gvs + lvs, exclude=fw)
-                cs = [lift_wild(c.xreplace(d), gvs + lvs, exclude=fw)
+                t = lift_wild(xreplace_avoiding(r, d), gvs + lvs, exclude=fw)
+                cs = [lift_wild(xreplace_avoiding(c, d), gvs + lvs, exclude=fw)
                       for c in conds]
                 if t == u:
                     continue

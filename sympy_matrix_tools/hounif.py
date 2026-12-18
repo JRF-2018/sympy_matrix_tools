@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -82,7 +82,7 @@ def _is_ac_op (t):
 def _subst (t, sigma):
     if not sigma:
         return t
-    return eval_matrix_ops(t.xreplace(sigma))
+    return eval_matrix_ops(xreplace_avoiding(t, sigma))
 
 
 def _is_symbol (a):
@@ -236,8 +236,8 @@ def _solve_pattern (p, t, sigma, local):
     return r
 
 
-from sympy import Sum, Product
-_BINDERS = (Sum, Product)
+from sympy import Limit
+from .unif_tools import binder_parts, xreplace_avoiding
 
 
 def _unify (s, t, sigma, local):
@@ -302,28 +302,26 @@ def _unify (s, t, sigma, local):
         yield from _unify(sb, tb, sigma, local | set(ds))
         return
 
-    # Sums and products bind their indices: compared up to their names
-    # as Lambda (Sum(f(i), (i, 1, n)) and Sum(?F(k), (k, 1, ?n))).
-    if isinstance(s, _BINDERS) or isinstance(t, _BINDERS):
-        if type(s) != type(t) or len(s.limits) != len(t.limits):
+    # Sums, products, integrals, limits, ... bind variables: compared
+    # up to their names, as Lambda (Sum(f(i), (i, 1, n)) and
+    # Sum(?F(k), (k, 1, ?n))); see unif_tools.binder_parts.
+    bs, bt = binder_parts(s), binder_parts(t)
+    if bs is not None or bt is not None:
+        if bs is None or bt is None or type(s) != type(t):
             return
-        sv = tuple(l[0] for l in s.limits)
-        tv = tuple(l[0] for l in t.limits)
+        if isinstance(s, Limit) and s.args[3] != t.args[3]:
+            return
+        (sv, sitems, _), (tv, titems, _) = bs, bt
+        if len(sv) != len(tv) or len(sitems) != len(titems):
+            return
         sd = fresh_symbols(sv, lambda v, o: make_dummy(
             v, getattr(o, 'name', 'i')))
         ds = tuple(sd[v] for v in sv)
-        td = {v: d for v, d in zip(tv, ds)}
-        sargs, targs = [], []
-        for k, (ls, lt) in enumerate(zip(s.limits, t.limits)):
-            if len(ls) != len(lt):
-                return
-            # A bound of a later index may have the earlier ones.
-            ss = {v: sd[v] for v in sv[:k]}
-            tt = {v: td[v] for v in tv[:k]}
-            sargs += [b.xreplace(ss) for b in ls[1:]]
-            targs += [b.xreplace(tt) for b in lt[1:]]
-        sargs.append(s.function.xreplace(sd))
-        targs.append(t.function.xreplace(td))
+        td = dict(zip(tv, ds))
+        sargs = [a.xreplace({v: sd[v] for v in sv[:k]})
+                 for a, k in sitems]
+        targs = [a.xreplace({v: td[v] for v in tv[:k]})
+                 for a, k in titems]
         yield from _unify_args(sargs, targs, sigma, local | set(ds))
         return
 

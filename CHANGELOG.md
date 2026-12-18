@@ -5,6 +5,28 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.66.0] - 2026-12-19
+
+### Fixed
+- Substitutions captured variables bound in terms: rewriting with
+  `∀c. g(c) = Sum(c*f(x), (x, 1, n))` (also by `by_auto`, `by_rule`)
+  proved the false `g(x) = Sum(x*f(x), (x, 1, n))`, and refused the
+  true `g(x) = Sum(x*f(y), (y, 1, n))`; the same for `Limit`, `Subs`,
+  `Integral` and `Lambda` in terms.  The substitutions of the
+  unifiers rename the bound variables first
+  (`unif_tools.xreplace_avoiding`), and `Derivative(c*f(x), x)` with
+  `c := x` becomes `Subs(Derivative(x*f(x1), x1), x1, x)`.
+- The renaming of bound variables apart now includes the variable of
+  a `Limit`, which SymPy does not list in `bound_symbols`.
+
+### Changed
+- Terms equal up to the names of their bound variables unify and
+  close subgoals for every binder of terms: definite `Integral`,
+  `Limit`, `Subs`, `ConditionSet`, `ImageSet`, `ArrayComprehension`
+  and `Lambda`, as for `Sum` and `Product` since 0.65.0
+  (`unif_tools.binder_parts`).
+
+
 ## [0.65.0] - 2026-12-18
 
 ### Added

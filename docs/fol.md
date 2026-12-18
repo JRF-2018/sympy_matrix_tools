@@ -1030,15 +1030,47 @@ True
   * A rule that permutes (`f(a, b) = f(b, a)`) does not loop (a
     proofstate seen before is not taken again) but does not close
     either; `by_simp` has no ordered rewriting.
-  * Sums equal up to the names of their indices are equal (the
-    unification and the normal form of the subgoals compare them so,
-    since 0.65.0).  `Sum(f(i), (i, 1, n))` of SymPy is not empty for
-    `n < 1` (Karr's convention); the bounds of `sums` need `n >= 0`.
+  * Sums equal up to the names of their indices are equal (see
+    "Bound variables of terms" below).  `Sum(f(i), (i, 1, n))` of
+    SymPy is not empty for `n < 1` (Karr's convention); the bounds of
+    `sums` need `n >= 0`.
   * `by_formula()` proves `Sum(f(i), (i, a, n)) = F(n)` by induction
     on `n`, checking `F(a - 1) = 0` and `F(n + 1) - F(n) = f(n + 1)`
     with SymPy; `n` must be `integer=True`.
   * A pack of your own: `p = Pack("mine")`, `p.axiom(name, statement,
     cite, tags=())`, `p.lemma(name, statement, proof, tags=())`.
+
+### Bound variables of terms
+
+Some terms of SymPy bind variables: `Sum` and `Product` (the index),
+the definite `Integral(f(x), (x, a, b))`, `Limit(f(x), x, a)`,
+`Subs(f(x), x, a)`, `ConditionSet(x, cond, base)`,
+`ArrayComprehension`, and `Lambda` (also inside `ImageSet` and
+`FunctionMatrix`).  Since 0.66.0 (sums and products since 0.65.0),
+for all of them:
+
+  * terms equal up to the names of their bound variables are equal:
+    they unify, and a subgoal whose sides are so is closed
+    (`Integral(f(t), (t, a, b)) = Integral(f(s), (s, a, b))`; also two
+    entries `(A*B)[i, j]` that SymPy computed with different `Dummy`
+    indices).  SymPy's `==` does not see this (except for `Subs`).
+  * a substitution does not capture: instantiating `∀c. g(c) =
+    Sum(c*f(x), (x, 1, n))` with `c := x` renames the index first,
+    `g(x) = Sum(x*f(x1), (x1, 1, n))`.  Before 0.66.0, rewriting
+    with this axiom proved the false `g(x) = Sum(x*f(x), (x, 1, n))`.
+  * `Derivative(c*f(x), x)` and the indefinite `Integral(c*f(x), x)`
+    are functions of `x` at `x`: with `c := x` they become
+    `Subs(Derivative(x*f(x1), x1), x1, x)` (whose `doit()` is
+    `x*Derivative(f(x), x)`), not the derivative of `x*f(x)`.
+
+```python
+>>> lim_add = Theorem("lim_add", "∀f g c. Limit(f(x) + g(x), x, c) = "
+...                   "Limit(f(x), x, c) + Limit(g(x), x, c)", axiom=True)
+>>> Theorem("la", "Limit(f(t) + t**3, t, a) = Limit(f(s), s, a) + Limit(u**3, u, a)",
+...         by_rewrite(lim_add), symbols={"a": Symbol("a"), "f": Function("f")}).verify()
+True
+
+```
 
 ### Instances
 

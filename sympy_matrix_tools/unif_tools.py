@@ -7,11 +7,11 @@ conditional_apply.
 
 See docs/logic.md.
 """
-__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
+__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
 
 import re
 from sympy import preorder_traversal, Eq, Equivalent, And, Implies
-from sympy import Sum, Product, ITE, Piecewise, Not, Lambda, Basic
+from sympy import Sum, Product, ITE, Piecewise, Not, Lambda, Basic, Subs
 from sympy.unify import unify, rewriterule
 from sympy import Symbol, MatrixSymbol, Wild, Dummy, ImmutableDenseMatrix
 from sympy.unify.usympy import basic_new_legal, eval_false_legal, illegal
@@ -202,14 +202,188 @@ def construct_term (func, *args):
         return func(*args)
 
 
+def binder_parts (e):
+    """The parts of a term e that binds variables, or None: (vs,
+    items, rebuild), where vs are the bound variables, items are pairs
+    (term, k) of the parts of e, each in the scope of the first k
+    variables of vs, and rebuild(vs, terms) makes the term again from
+    new variables and parts.  The binders: Sum, Product, Integral
+    (definite: every limit (x, a, b)), ArrayComprehension (the bounds
+    of a later index may have the earlier ones), Limit, ConditionSet,
+    and Lambda (with ImageSet, FunctionMatrix, ... through it).  Subs
+    is not here: SymPy compares it up to its names by itself."""
+    from sympy import Integral, Limit, ConditionSet
+    from sympy.tensor.array import ArrayComprehension
+    if isinstance(e, (Sum, Product, Integral, ArrayComprehension)):
+        lims = e.limits
+        if not all(len(l) == 3 and l[0].is_Symbol for l in lims):
+            return None
+        vs = tuple(l[0] for l in lims)
+        items = []
+        for k, l in enumerate(lims):
+            items += [(l[1], k), (l[2], k)]
+        items.append((e.function, len(vs)))
+        func = e.func
+        def rebuild (nvs, ts):
+            ls = [(v, ts[2 * k], ts[2 * k + 1]) for k, v in enumerate(nvs)]
+            return func(ts[-1], *ls)
+        return vs, items, rebuild
+    if isinstance(e, Limit):
+        ex, z, z0, d = e.args
+        if not z.is_Symbol:
+            return None
+        return (z,), [(z0, 0), (ex, 1)], \
+            lambda nvs, ts: Limit(ts[1], nvs[0], ts[0], str(d))
+    if isinstance(e, ConditionSet):
+        sym, cond, base = e.args
+        if not sym.is_Symbol:
+            return None
+        return (sym,), [(base, 0), (cond, 1)], \
+            lambda nvs, ts: ConditionSet(nvs[0], ts[1], ts[0])
+    if isinstance(e, Lambda):
+        vs = e.signature
+        if not all(_is_var(v) for v in vs):
+            return None
+        return tuple(vs), [(e.expr, len(vs))], \
+            lambda nvs, ts: Lambda(tuple(nvs), ts[0])
+    if isinstance(e, Subs):
+        vs = e.variables
+        if not all(_is_var(v) for v in vs):
+            return None
+        return tuple(vs), [(p, 0) for p in e.point] + [(e.expr, len(vs))], \
+            lambda nvs, ts: Subs(ts[-1], tuple(nvs), tuple(ts[:-1]))
+    return None
+
+
+def _is_var (v):
+    return getattr(v, 'is_Symbol', False) or isinstance(v, MatrixSymbol)
+
+
+def _fresh_var (v, avoid):
+    # A variable like v (its kind, assumptions and shape) whose name is
+    # not among avoid (names).
+    k = 1
+    m = re.match(r'(.*[^01-9])?([01-9]+)$', v.name)
+    base = (m.group(1) or "") if m else v.name
+    while "%s%d" % (base, k) in avoid:
+        k += 1
+    return renamed_symbol(v, "%s%d" % (base, k))
+
+
+def _names (e):
+    return {getattr(a, 'name', None) for a in e.atoms(Symbol, MatrixSymbol)}
+
+
+def xreplace_avoiding (t, d):
+    """t.xreplace(d) without capture: a variable that a binder of t
+    binds (unif_tools.binder_parts) and that occurs free in a value of
+    d is renamed first.  Derivative(e, x) and the indefinite
+    Integral(e, x) are functions of x evaluated at x; when a value
+    brings x into e, they are opened as Subs(Derivative(e', x'), x',
+    x) first, as SymPy's subs does."""
+    if not d:
+        return t
+    fv = set()
+    for v in d.values():
+        fv |= getattr(v, 'free_symbols', set())
+    if not fv or not _may_capture(t, fv):
+        return t.xreplace(d)
+    avoid = set().union(*[_names(v) for v in d.values()
+                          if isinstance(v, Basic)]) | _names(t)
+    return _xr(t, d, fv, avoid)
+
+
+def _point_vars (e):
+    # The variables of a Derivative or of an indefinite Integral, which
+    # are both bound (in e) and free (the point): None for others.
+    from sympy import Derivative, Integral
+    if isinstance(e, Derivative):
+        return list(dict.fromkeys(e.variables))
+    if isinstance(e, Integral) and binder_parts(e) is None:
+        return list(dict.fromkeys(l[0] for l in e.limits))
+    return None
+
+
+def _may_capture (t, fv):
+    for e in preorder_traversal(t):
+        bp = binder_parts(e)
+        if bp is not None and set(bp[0]) & fv:
+            return True
+        pv = _point_vars(e)
+        if pv and set(pv) & fv:
+            return True
+    return False
+
+
+def _xr (t, d, fv, avoid):
+    if t in d:
+        return d[t]
+    if t.is_Atom:
+        return t
+    pv = _point_vars(t)
+    if pv:
+        # The values of the keys inside t that bring a variable of t.
+        brought = set()
+        for k, x in d.items():
+            if t.has(k):
+                brought |= getattr(x, 'free_symbols', set())
+        clash = [v for v in pv if v in brought]
+        if clash:
+            ren = {}
+            for v in clash:
+                w = _fresh_var(v, avoid)
+                avoid.add(w.name)
+                ren[v] = w
+            opened = Subs(t.xreplace(ren), tuple(ren.values()),
+                          tuple(ren.keys()))
+            return _xr(opened, d, fv, avoid)
+    bp = binder_parts(t)
+    if bp is not None:
+        vs, items, rebuild = bp
+        ren = {}
+        nvs = []
+        for v in vs:
+            # Dependent shapes: the shape of a later matrix variable
+            # may have an earlier variable.
+            v1 = v.xreplace(ren) if isinstance(v, MatrixSymbol) else v
+            if v in fv:
+                w = _fresh_var(v1, avoid)
+                avoid.add(w.name)
+            else:
+                w = v1
+            if w != v:
+                ren[v] = w
+            nvs.append(w)
+        # A key of d that is bound here is not replaced inside.
+        dd = {k: x for k, x in d.items() if k not in vs}
+        ts = []
+        for p, k in items:
+            p = p.xreplace({v: ren[v] for v in vs[:k] if v in ren})
+            ts.append(_xr(p, dd, fv, avoid))
+        return rebuild(nvs, ts)
+    args = [_xr(a, d, fv, avoid) for a in t.args]
+    if all(a is b for a, b in zip(args, t.args)):
+        return t
+    return t.func(*args)
+
+
+def bound_symbols_of (term):
+    """The variables that term binds: SymPy's bound_symbols, and the
+    variable of a Limit (which SymPy does not list)."""
+    from sympy import Limit
+    if isinstance(term, Limit):
+        return (term.args[1],) if term.args[1].is_Symbol else ()
+    return tuple(getattr(term, 'bound_symbols', ()))
+
+
 def _rename_bound_symbols_uniquely (term, addr, unif, exclude=()):
     if term in unif:
         return unif[term]
     if term.is_Atom:
         return term
     inv = {}
-    if hasattr(term, 'bound_symbols'):
-        b = term.bound_symbols
+    if bound_symbols_of(term):
+        b = bound_symbols_of(term)
         f = term.free_symbols & set(b)
         if unif is None:
             orig_unif = {}
