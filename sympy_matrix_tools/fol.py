@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.64.0' # Time-stamp: <2026-12-18T04:22:23Z>
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
 
 import itertools
 import re
@@ -309,10 +309,14 @@ class Theorem:
     """
 
     def __init__ (self, name, statement, proof=None, axiom=False,
-                  symbols=None, kind=None, uses=(), assume=None):
+                  symbols=None, kind=None, uses=(), assume=None,
+                  cite=None):
         # The string as written (with the spaces normalized), which is
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
+        # Where an axiom comes from (e.g. "Mathlib: Real.exp_pos"), for
+        # explain(); see the fact packs (sympy_matrix_tools.facts).
+        self.cite = cite
         self._symbols = symbols
         evaluated = []
         if isinstance(statement, str):
@@ -417,6 +421,7 @@ class Theorem:
             return True
         _failure[0] = None
         del _notes[:]
+        del _used_now[:]
         z0 = make_proofstate(self.statement)
         if verbose:
             print("%s: %s" % (self.name, formula_str(self.statement)))
@@ -464,6 +469,11 @@ class Theorem:
         if and_implication_normal_form(z) != self.statement:
             raise ValueError("%s: the proof proved %s." % (self.name, z))
         self.notes = list(dict.fromkeys(_notes))
+        # The theorems that the tactics chose while proving (e.g. the
+        # simp rules of the fact packs that rewrote).
+        for u in _used_now:
+            if not any(u is v for v in self.uses):
+                self.uses.append(u)
         self.verified = True
         return True
 
@@ -1111,10 +1121,16 @@ class Theorem:
         deps = self.dependencies()
         for kind, label in (("axiom", "axioms"),
                             ("ledger", "ledger facts")):
-            l = [u for u in deps if u.kind == kind]
+            l = [u for u in deps if u.kind == kind
+                 and getattr(u, 'cite', None) is None]
             if l:
                 lines.append("  %s: %s" % (label,
                                            ", ".join(u.name for u in l)))
+        l = [u for u in deps if u.kind == "axiom"
+             and getattr(u, 'cite', None) is not None]
+        if l:
+            lines.append("  cited: %s" % ", ".join(
+                "%s [%s]" % (u.name, u.cite) for u in l))
         l = [u for u in deps if u.kind == "theorem"
              and getattr(u, 'lemma_of', None) is None]
         if l:
@@ -2298,6 +2314,9 @@ def _is_name (text):
 # The steps closed by linear_multiple (moving terms across =) in the
 # last verify, for explain.
 _notes = []
+# The theorems used in the last verify that the tactics did not name
+# beforehand (by_simp's default rules), added to the uses of the theorem.
+_used_now = []
 
 
 def _note_linear (path):
@@ -3806,4 +3825,4 @@ def find_countermodel (formula, max_size=3, symbols=None,
 # The arithmetic tactics after Lean's (positivity, linear_combination,
 # polyrith, field_simp, gcongr, omega); see fol_arith.
 from .fol_arith import by_positivity, by_linear_combination, by_polyrith, \
-    by_field_simp, by_gcongr, by_omega
+    by_field_simp, by_gcongr, by_omega, by_simp, by_simp_only

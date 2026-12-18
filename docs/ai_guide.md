@@ -453,6 +453,15 @@ sympy_matrix_tools", work as follows.
          and `by_polyrith()` for an equation from equations,
          `by_field_simp()` for denominators, `by_gcongr()` for
          monotonicity, `by_omega()` for integers.
+       * known facts of the reals and of sums (docs/fol.md, "Fact
+         packs and simp"): `from sympy_matrix_tools.facts import reals,
+         sums`; cite them (`by_auto(reals.exp_pos)`,
+         `by_auto(*reals.auto)`), find them (`reals.find("log(_) <=
+         log(_)")`), or simplify with them (`by_simp()`, which also
+         uses conditional ones such as `log_mul` where the premises
+         give `x > 0`; `by_simp_only("h1", ...)` for `simp only`).
+         Do not write such facts as new axioms when a pack has them:
+         `explain()` then shows their sources (`cited:`).
   3. **Build up from small lemmas.**  For a long argument, follow the
      text of the argument with a `Proof`: one `have` per sentence.  A
      wrong step raises `ValueError` where it is written.

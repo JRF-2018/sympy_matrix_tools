@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.64.0' # Time-stamp: <2026-12-18T04:22:23Z>
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
 
 import itertools
 import re
@@ -35,7 +35,8 @@ from .fol import Theorem, ForAll, Bot, _tactic, _pick, _failure, _notes, \
     _match_premise, _symbols_now, _index_str, _index_opt, _base_name, \
     _linarith_facts, _negated_runs, _goal_str
 from .logic_tools import get_syms_prems_concl, and_implication_normal_form, \
-    formula_str, separate_cond_num, formula_match, get_prems_index
+    formula_str, separate_cond_num, formula_match, get_prems_index, \
+    make_proofstate, pattern_cond
 from .matrix_symbol import occurring_symbols
 from .linarith import relation_hyps, assumption_hyps, omega_refute, \
     check_derivation, linear_form
@@ -853,3 +854,275 @@ def by_omega (*facts, index=None, max_rows=4000):
     return _closer("omega", prove, index, [th.name for th in facts],
                    list(facts), "no contradiction by linear arithmetic "
                    "with integer rounding.")
+
+
+# Simplification -------------------------------------------------------
+
+def _first (tactics):
+    """A tactic that proves a subgoal by the first of tactics that
+    proves it completely (the discharger of by_simp)."""
+    def tac (z):
+        for t in tactics:
+            save = len(_notes)
+            try:
+                y = t(z)
+            except Exception:
+                y = None
+            if y is not None and not get_syms_prems_concl(y)[1]:
+                return y
+            del _notes[save:]
+        return None
+    tac.desc = "first(%s)" % ", ".join(getattr(t, 'desc', '?')
+                                       for t in tactics)
+    tac.uses = sum([list(getattr(t, 'uses', ())) for t in tactics], [])
+    return tac
+
+
+def default_discharger ():
+    """The premises, positivity and linarith, in this order."""
+    from .fol import by_auto, by_linarith
+    return _first([by_auto(depth=2, max_nodes=40), by_positivity(),
+                   by_linarith()])
+
+
+def default_simp_set ():
+    """The entries tagged simp of the fact packs (reals, sums)."""
+    from .facts import reals, sums
+    return reals.simp + sums.simp
+
+
+def _replace_formulas (z, i, new):
+    gvs, prems, il = get_syms_prems_concl(z)
+    nprems = list(prems[:i]) + list(new) + list(prems[i + 1:])
+    r = Implies(And(*nprems), il) if nprems else il
+    if gvs:
+        r = ForAll(Lambda(gvs, r))
+    return and_implication_normal_form(r, free_dummy=False)
+
+
+def by_simp (*rules, only=False, cas=None, asm=None, index=0,
+             discharger=None, max_steps=100):
+    """A step that simplifies a subgoal by rewriting with equations
+    until nothing changes (simp of Lean and Isabelle), with SymPy's
+    computation cas (e.g. "expand") after each round.
+
+    rules are equation theorems (∀ws. C → l = r; also conditional), and
+    names of premises of the subgoal (h1, the facts of a Proof, name=
+    of by_have) that are equations; "*" is all the equations among the
+    premises (simp [*]).  Without only=True, the entries tagged simp of
+    the fact packs (facts.reals, facts.sums) are used too; by_simp_only
+    uses the rules alone (simp only).  A rewrite whose conditions C the
+    discharger (default: the premises, by_positivity, by_linarith, in
+    this order) does not prove is not done (by_rewrite with side=
+    would leave them as subgoals).  The premises are always there for
+    the conditions, whether named or not.
+
+    The subgoal is proved if it becomes True (e.g. a = a), or follows
+    from its premises at once; otherwise it is replaced by the
+    simplified one.  It fails if nothing changes.  asm simplifies a
+    premise instead (simp at h): its number, a pattern, or a name.
+    explain() shows the rewrites used, how many times, and the
+    computations.  The rules (cited or proved) and cas are what it
+    rests on."""
+    from .fol import by_rewrite, by_rewrite_asm, by_cas, by_auto, _solves
+    from .facts import Pack
+    rs = []
+    for r in rules:
+        if isinstance(r, Pack):
+            rs += r.simp
+        elif isinstance(r, (list, tuple)):
+            rs += list(r)
+        else:
+            rs.append(r)
+    for r in rs:
+        if not isinstance(r, (Theorem, str)):
+            raise TypeError("by_simp: %r is not a theorem or the name of "
+                            "a premise." % (r,))
+    cell = {}
+
+    def rule_set ():
+        if "rules" not in cell:
+            extra = [] if only else [r for r in default_simp_set()
+                                     if r not in rs]
+            cell["rules"] = rs + extra
+        return cell["rules"]
+
+    def proof (z):
+        i = _pick(z, index)
+        if i is None:
+            return None
+        x = get_syms_prems_concl(z)[1][i]
+        if x.has(_fol.Wild):
+            _failure[0] = "simp: the subgoal has metavariables."
+            return None
+        disch = discharger if discharger is not None \
+            else default_discharger()
+        zz = make_proofstate(x)
+        a = None
+        if asm is not None:
+            a = _named_premise(z, i, asm)
+            if a is _NoPremise:
+                return None
+            lvs, xprems, xil = get_syms_prems_concl(x)
+            if a not in xprems:
+                # A number or a pattern of the premise.
+                k = get_prems_index(list(xprems), pattern_cond(a))
+                if k is None:
+                    _failure[0] = "simp: no premise %r in the subgoal %s." \
+                        % (asm, formula_str(x, turnstile=True))
+                    return None
+                a = xprems[k]
+        names = []
+        for r in rule_set():
+            if r == "*":
+                lvs, xprems, xil = get_syms_prems_concl(x)
+                for k, p in enumerate(xprems):
+                    if _scalar_eq(p) or isinstance(p, Equality):
+                        names.append(("premise", k, p))
+            else:
+                names.append(("rule", r, None))
+        used = {}
+        comps = {}
+        seen = {zz}
+        start = zz
+        steps = 0
+        changed = True
+        while changed and steps < max_steps:
+            changed = False
+            for kind, r, p in names:
+                if steps >= max_steps:
+                    break
+                if kind == "premise":
+                    lvs, xprems, xil = get_syms_prems_concl(
+                        get_syms_prems_concl(zz)[1][0])
+                    if p not in xprems:
+                        continue
+                    k = list(xprems).index(p)
+                    if a is not None and p == a:
+                        continue
+                    t = by_rewrite_asm(k, index=0, occurrence="any",
+                                       side=disch, asm=a)
+                    label = formula_str(p)
+                elif isinstance(r, str):
+                    if a is not None and _named_premise(zz, 0, r) == a:
+                        continue
+                    t = by_rewrite_asm(r, index=0, occurrence="any",
+                                       side=disch, asm=a)
+                    label = r
+                else:
+                    t = by_rewrite(r, index=0, occurrence="any",
+                                   side=disch, asm=a)
+                    label = r.name
+                save = len(_notes)
+                fsave = _failure[0]
+                try:
+                    y = t(zz)
+                except (ValueError, TypeError):
+                    y = None
+                _failure[0] = fsave
+                if y is None or y in seen \
+                   or len(get_syms_prems_concl(y)[1]) > 1:
+                    del _notes[save:]
+                    continue
+                if a is not None:
+                    a = _follow_premise(zz, y, a)
+                seen.add(y)
+                zz = y
+                used[label] = used.get(label, 0) + 1
+                if isinstance(r, Theorem):
+                    # The default rules that rewrote are among the
+                    # theorems used (Theorem.verify adds them).
+                    _fol._used_now.append(r)
+                steps += 1
+                changed = True
+                if not get_syms_prems_concl(zz)[1]:
+                    break
+            if not get_syms_prems_concl(zz)[1]:
+                break
+            if cas is not None:
+                fsave = _failure[0]
+                try:
+                    y = by_cas(cas, index=0, asm=a)(zz)
+                except (ValueError, TypeError):
+                    y = None
+                _failure[0] = fsave
+                if y is not None and y not in seen:
+                    if a is not None:
+                        a = _follow_premise(zz, y, a)
+                    seen.add(y)
+                    zz = y
+                    comps[cas] = comps.get(cas, 0) + 1
+                    changed = True
+        left = get_syms_prems_concl(zz)[1]
+        if zz == start:
+            # The conditional rules that match but whose conditions the
+            # discharger did not prove.
+            cond = []
+            for r in rule_set():
+                if not isinstance(r, Theorem):
+                    continue
+                try:
+                    y = by_rewrite(r, index=0, asm=a)(start)
+                except (ValueError, TypeError):
+                    y = None
+                if y is not None and len(get_syms_prems_concl(y)[1]) > 1:
+                    cs = get_syms_prems_concl(y)[1][:-1]
+                    cond.append("%s (needs %s)" % (r.name, ", ".join(
+                        formula_str(get_syms_prems_concl(c)[2])
+                        for c in cs)))
+            _failure[0] = "simp made no progress (rules: %s)." % ", ".join(
+                (r if isinstance(r, str) else r.name)
+                for r in rule_set()) if rule_set() else "simp: no rules."
+            if cond:
+                _failure[0] += "  These match, but their conditions were " \
+                    "not proved: %s; give them as premises, or use " \
+                    "by_rewrite(..., side=...) to leave them as " \
+                    "subgoals." % "; ".join(cond)
+            return None
+        closed = not left
+        if not closed and _solves(by_auto(depth=1, max_nodes=20), left[0]):
+            closed = True
+        how = ", ".join("%s ×%d" % (k, v) for k, v in used.items())
+        if comps:
+            how += "; " + ", ".join("%s ×%d" % (k, v)
+                                    for k, v in comps.items())
+        _notes.append("simp: %s %s by %s" % (
+            formula_str(x, turnstile=True),
+            "proved" if closed else
+            "to " + formula_str(left[0], turnstile=True), how))
+        if closed:
+            return _replace_formulas(z, i, [])
+        return _replace_formulas(z, i, [left[0]])
+
+    opts = [(r if isinstance(r, str) else r.name) for r in rs]
+    if only:
+        opts.append("only")
+    if cas is not None:
+        opts.append("cas=%r" % (cas,))
+    if asm is not None:
+        opts.append("asm=%r" % (asm,))
+    if index != 0:
+        opts.append("index=%s" % _index_str(index))
+    # uses: the rules given, and those of the default set that
+    # rewrote (added when the proof runs).
+    t = _tactic(proof, "simp(%s)" % ", ".join(opts),
+                [r for r in rs if isinstance(r, Theorem)], index)
+    return t
+
+
+def _follow_premise (z, y, a):
+    # The premise that a became after the step from z to y: the new
+    # premise of the subgoal (None if it is gone).
+    old = set(get_syms_prems_concl(get_syms_prems_concl(z)[1][0])[1])
+    ys = get_syms_prems_concl(y)[1]
+    if not ys:
+        return None
+    new = [p for p in get_syms_prems_concl(ys[0])[1] if p not in old]
+    return new[0] if len(new) == 1 else (a if a in
+                                         get_syms_prems_concl(ys[0])[1]
+                                         else None)
+
+
+def by_simp_only (*rules, **kw):
+    """by_simp with the rules alone (simp only of Lean)."""
+    return by_simp(*rules, only=True, **kw)

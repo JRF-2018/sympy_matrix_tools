@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.38.0' # Time-stamp: <2026-12-06T15:48:16Z>
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -236,6 +236,10 @@ def _solve_pattern (p, t, sigma, local):
     return r
 
 
+from sympy import Sum, Product
+_BINDERS = (Sum, Product)
+
+
 def _unify (s, t, sigma, local):
     s = _subst(s, sigma)
     t = _subst(t, sigma)
@@ -296,6 +300,31 @@ def _unify (s, t, sigma, local):
             # SymPy refuses the term (e.g. a comparison of a matrix).
             return
         yield from _unify(sb, tb, sigma, local | set(ds))
+        return
+
+    # Sums and products bind their indices: compared up to their names
+    # as Lambda (Sum(f(i), (i, 1, n)) and Sum(?F(k), (k, 1, ?n))).
+    if isinstance(s, _BINDERS) or isinstance(t, _BINDERS):
+        if type(s) != type(t) or len(s.limits) != len(t.limits):
+            return
+        sv = tuple(l[0] for l in s.limits)
+        tv = tuple(l[0] for l in t.limits)
+        sd = fresh_symbols(sv, lambda v, o: make_dummy(
+            v, getattr(o, 'name', 'i')))
+        ds = tuple(sd[v] for v in sv)
+        td = {v: d for v, d in zip(tv, ds)}
+        sargs, targs = [], []
+        for k, (ls, lt) in enumerate(zip(s.limits, t.limits)):
+            if len(ls) != len(lt):
+                return
+            # A bound of a later index may have the earlier ones.
+            ss = {v: sd[v] for v in sv[:k]}
+            tt = {v: td[v] for v in tv[:k]}
+            sargs += [b.xreplace(ss) for b in ls[1:]]
+            targs += [b.xreplace(tt) for b in lt[1:]]
+        sargs.append(s.function.xreplace(sd))
+        targs.append(t.function.xreplace(td))
+        yield from _unify_args(sargs, targs, sigma, local | set(ds))
         return
 
     # ?x.T and t: ?x is t.T, when SymPy computes the transpose of t,

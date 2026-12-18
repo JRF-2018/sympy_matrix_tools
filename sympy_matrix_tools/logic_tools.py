@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.59.0' # Time-stamp: <2026-12-13T14:17:54Z>
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
 
 import re
 import functools
@@ -173,9 +173,71 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True,
         vs = sorted(vs, key=lambda x: x.name)
         r = ForAll(Lambda(tuple(vs), r))
 
-    
+    r = alpha_trivial(r)
     return rename_bound_symbols_uniquely(r, free_wild=free_wild,
                                          free_dummy=free_dummy)
+
+
+from sympy.logic.boolalg import true
+
+
+def alpha_key (e):
+    """e with the indices of its sums and products (Sum, Product)
+    renamed by their depth, so that terms equal up to the names of
+    the indices have the same key: Sum(a(i), (i, 1, n)) and Sum(a(k),
+    (k, 1, n))."""
+    from sympy import Sum, Product
+    if not e.has(Sum, Product):
+        return e
+    def go (e, depth):
+        if e.is_Atom:
+            return e
+        if isinstance(e, (Sum, Product)):
+            sub = {}
+            lims = []
+            d = depth
+            for l in e.limits:
+                v = l[0]
+                bs = [go(b.xreplace(sub), d) for b in l[1:]]
+                w = Symbol("_alpha%d" % d, **v.assumptions0)
+                sub[v] = w
+                lims.append((w,) + tuple(bs))
+                d += 1
+            return e.func(go(e.function.xreplace(sub), d), *lims)
+        return e.func(*[go(a, depth) for a in e.args])
+    return go(e, 0)
+
+
+def alpha_trivial (f):
+    """f with True for its equations whose sides are equal up to the
+    names of the indices of sums (alpha_key), and for its implications
+    whose conclusion is one of the premises so; sound anywhere."""
+    from sympy import Sum, Product
+    if not f.has(Sum, Product):
+        return f
+    def go (f):
+        if isinstance(f, Equality):
+            if f.lhs != f.rhs and alpha_key(f.lhs) == alpha_key(f.rhs):
+                return true
+            return f
+        if isinstance(f, Implies):
+            args = [go(a) for a in f.args]
+            c = args[-1]
+            ps = []
+            for a in args[:-1]:
+                ps += list(a.args) if isinstance(a, And) else [a]
+            if c.has(Sum, Product) and alpha_key(c) in \
+               [alpha_key(p) for p in ps]:
+                return true
+            return Implies(*args)
+        if isinstance(f, (And, Or)):
+            return f.func(*[go(a) for a in f.args])
+        if is_ForAll(f) and isinstance(f.arguments[0], Lambda):
+            lam = f.arguments[0]
+            b = go(lam.expr)
+            return f if b == lam.expr else ForAll(Lambda(lam.signature, b))
+        return f
+    return go(f)
 
 
 def make_outer_forall_wild (z):

@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.55.0' # Time-stamp: <2026-12-08T14:00:00Z>
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
 
 import re
 import itertools
@@ -661,6 +661,14 @@ class _Builder:
             try:
                 if self.pattern:
                     # _ and ?x in [_ >= 0], as in the other terms.
+                    return sympify(self.term(node[1], env))
+                # A function variable applied, e.g. [f(i) <= g(i)] in
+                # ∀f g. ..., is Apply(f, i) as in the other terms.
+                fvs = [k for k, v in local.items()
+                       if isinstance(v, Symbol) and not isinstance(v, Wild)]
+                if fvs and re.search(r'(?<![A-Za-z0-9_.])(%s)\s*\('
+                                     % "|".join(re.escape(k) for k in fvs),
+                                     node[1]):
                     return sympify(self.term(node[1], env))
                 return sympify(parse_expr(node[1], local_dict=local))
             except TypeError:

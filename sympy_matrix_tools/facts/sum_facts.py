@@ -1,0 +1,118 @@
+# -*- coding: utf-8 -*-
+"""Facts about finite sums Sum(f(i), (i, 1, n)), and by_formula, which
+proves a closed form of a sum.
+
+The sums are those of SymPy.  For n < 1, SymPy's Sum(f(i), (i, 1, n))
+is not empty but follows Karr's convention (Sum(f(i), (i, 1, n)) =
+-Sum(f(i), (i, n + 1, 0))), under which the linearity and sum_succ hold
+for every integer n; the bounds need n >= 0.  The index of a sum may
+have any name: sums equal up to the names of their indices are equal
+(since 0.65.0).
+
+>>> from sympy_matrix_tools.facts import sums
+>>> sums.sum_succ
+axiom sum_succ: ∀f n. Sum(f(i), (i, 1, n + 1)) = Sum(f(i), (i, 1, n)) + f(n + 1)
+"""
+
+__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+
+from sympy import Sum, Equality, expand, cancel, Integer
+from . import Pack
+
+sums = Pack("sums")
+_A = sums.axiom
+
+_A("sum_add", "∀f g n. Sum(f(i) + g(i), (i, 1, n)) = "
+   "Sum(f(i), (i, 1, n)) + Sum(g(i), (i, 1, n))",
+   "Mathlib: Finset.sum_add_distrib")
+_A("sum_sub", "∀f g n. Sum(f(i) - g(i), (i, 1, n)) = "
+   "Sum(f(i), (i, 1, n)) - Sum(g(i), (i, 1, n))",
+   "Mathlib: Finset.sum_sub_distrib")
+_A("mul_sum", "∀c f n. Sum(c*f(i), (i, 1, n)) = c*Sum(f(i), (i, 1, n))",
+   "Mathlib: Finset.mul_sum (←)", tags=("simp",))
+_A("sum_const", "∀c n. Sum(c, (i, 1, n)) = n*c",
+   "Mathlib: Finset.sum_const, card_range", tags=("simp",))
+_A("sum_succ", "∀f n. Sum(f(i), (i, 1, n + 1)) = "
+   "Sum(f(i), (i, 1, n)) + f(n + 1)", "Mathlib: Finset.sum_range_succ")
+_A("sum_le_sum", "∀f g n. [n >= 0] ∧ (∀i. [1 <= i] ∧ [i <= n] → "
+   "[f(i) <= g(i)]) → [Sum(f(i), (i, 1, n)) <= Sum(g(i), (i, 1, n))]",
+   "Mathlib: Finset.sum_le_sum", tags=("gcongr",))
+_A("sum_nonneg", "∀f n. [n >= 0] ∧ (∀i. [1 <= i] ∧ [i <= n] → "
+   "[f(i) >= 0]) → [Sum(f(i), (i, 1, n)) >= 0]",
+   "Mathlib: Finset.sum_nonneg", tags=("auto", "positivity"))
+_A("single_le_sum", "∀f n k. (∀i. [1 <= i] ∧ [i <= n] → [f(i) >= 0]) "
+   "∧ [1 <= k] ∧ [k <= n] → [f(k) <= Sum(f(i), (i, 1, n))]",
+   "Mathlib: Finset.single_le_sum")
+_A("sum_lt_sum", "∀f g n k. (∀i. [1 <= i] ∧ [i <= n] → [f(i) <= g(i)]) "
+   "∧ [1 <= k] ∧ [k <= n] ∧ [f(k) < g(k)] → "
+   "[Sum(f(i), (i, 1, n)) < Sum(g(i), (i, 1, n))]",
+   "Mathlib: Finset.sum_lt_sum")
+
+
+def _formula_parts (concl):
+    # (Sum, F) of Sum(f, (i, a, n)) = F (either side), or None.
+    if not isinstance(concl, Equality):
+        return None
+    for s, F in ((concl.lhs, concl.rhs), (concl.rhs, concl.lhs)):
+        if isinstance(s, Sum) and len(s.limits) == 1:
+            return s, F
+    return None
+
+
+def _zero (e):
+    e = expand(e)
+    return e == 0 or cancel(e) == 0
+
+
+def formula_holds (s, F):
+    """Whether Sum s = F for every integer n, s = Sum(f, (i, a, n)) with
+    a variable n not in f or a: F(a - 1) = 0 and F(n + 1) - F(n) =
+    f(n + 1), by SymPy's expansion (then both sides agree at a - 1 and
+    change alike, by induction up and down; SymPy's sums follow Karr's
+    convention below a).  n must be an integer, which the caller
+    checks.  Returns the reason as text or None."""
+    i, a, n = s.limits[0]
+    f = s.function
+    if not n.is_Symbol or n in f.free_symbols or n in a.free_symbols:
+        return None
+    if not _zero(F.xreplace({n: a - 1})):
+        return None
+    if not _zero(F.xreplace({n: n + 1}) - F - f.xreplace({i: n + 1})):
+        return None
+    return "F(%s) = 0 and F(%s + 1) - F(%s) = %s" % (
+        a - 1, n, n, f.xreplace({i: n + 1}))
+
+
+def by_formula (index=None):
+    """A step that proves a closed form Sum(f(i), (i, a, n)) = F(n) of
+    a sum (also F(n) = Sum(...)), where n is a variable, by induction
+    on n: F(a - 1) = 0 and F(n + 1) - F(n) = f(n + 1), checked by
+    SymPy's expansion.  n must be an integer as SymPy knows it
+    (Symbol("n", integer=True)), or have a premise n >= ... (then the
+    variable stands for an integer by the convention of the sums).
+    It rests on sum_succ and induction (explain() lists sum_succ)."""
+    from ..fol_arith import _closer
+    from ..fol import _failure
+    from ..logic_tools import get_syms_prems_concl, formula_str
+
+    def prove (z, k, x):
+        lvs, xprems, concl = get_syms_prems_concl(x)
+        p = _formula_parts(concl)
+        if p is None:
+            return None
+        s, F = p
+        n = s.limits[0][2]
+        if n.is_integer is not True:
+            _failure[0] = "sum formula: %s is not known to be an integer " \
+                "(give Symbol(%r, integer=True) in symbols)." % (n, str(n))
+            return None
+        why = formula_holds(s, F)
+        if why is None:
+            _failure[0] = "sum formula: %s is not a closed form of %s " \
+                "(by F(a - 1) = 0 and F(n + 1) - F(n) = f(n + 1))." % (
+                    F, s)
+            return None
+        return ["sum formula: %s, by induction on %s: %s, by SymPy's "
+                "expansion" % (formula_str(x, turnstile=True), n, why)]
+    return _closer("sum_formula", prove, index, [], [sums.sum_succ],
+                   "sum formula failed.")

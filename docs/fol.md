@@ -413,6 +413,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
 | `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
 | `by_field_simp()`, `by_gcongr()` | clear denominators, leaving `b ≠ 0` (`field_simp`); reduce `f(a) <= f(b)` to `a <= b` by monotonicity (`gcongr`) |
+| `by_simp(*rules)`, `by_simp_only(*rules)` | rewrite to a fixpoint with equations, conditional ones where their conditions are proved, and the `simp` entries of the fact packs (`simp`, `simp only`); see "Fact packs and simp" |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `joint=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
@@ -946,6 +947,98 @@ True
     not complete for the integers (it has no "dark shadow" of the
     Omega test).  SymPy itself decides some relations of integers
     (`2*n = 1` is `False` when it is written).
+
+### Fact packs and simp
+
+Since 0.65.0, the package `sympy_matrix_tools.facts` holds packs of
+facts: axioms cited from the literature (`cite=`, the name of the
+theorem of Mathlib) and lemmas proved from them.  An entry may have
+tags, as the attributes of Lean: `auto` (safe for `by_auto`: every
+variable of its premises is in its conclusion), `simp` (a rewrite for
+`by_simp`), `gcongr` and `positivity` (facts of monotonicity and
+signs; `by_gcongr` and `by_positivity` have the same rules built in).
+The tags are checked when an entry is added, and the tests check every
+entry with random values (`check_numerically`), which finds a wrong
+direction or a missing condition.
+
+| Pack | What |
+|---|---|
+| `reals` | order, `exp`, `log`, `sqrt`, `Abs`, squares (35 entries) |
+| `sums` | finite sums `Sum(f(i), (i, 1, n))`: linearity, `sum_succ`, bounds; `by_formula()` proves a closed form |
+
+`pack.auto`, `pack.simp`, ... are the entries with the tag, e.g.
+`by_auto(*reals.auto)`; `pack.find("exp(_) <= exp(_)")` finds entries
+by a pattern; `pack.table()` lists them.  `explain()` shows the cited
+axioms on a line `cited:`.
+
+`by_simp(*rules)` rewrites the subgoal with equations until nothing
+changes (`simp` of Lean), and `by_simp_only(*rules)` with the rules
+alone (`simp only`).  Without `only`, the entries tagged `simp` of the
+packs are used too.  The rules are equation theorems, also conditional
+ones (`∀x. [x >= 0] → Abs(x) = x`), and names of premises (`"h1"`, the
+facts of a `Proof`); `"*"` is all the equations among the premises
+(`simp [*]`).  A conditional rule rewrites only where its condition is
+proved, by the premises, `by_positivity` or `by_linarith` (in this
+order; `discharger=` replaces them).  The premises are always there
+for the conditions, named or not, but are rewrite rules only when
+named.  `cas="expand"` applies a computation of SymPy after each
+round; `asm="h2"` simplifies a premise (`simp at h2`).  The subgoal is
+proved when it becomes true or follows from its premises at once, and
+`by_simp` fails if nothing changed.
+
+```python
+>>> from sympy import Function
+>>> from sympy_matrix_tools.fol import by_simp, by_simp_only
+>>> from sympy_matrix_tools.facts import reals, sums, by_formula
+>>> RV = {v: Symbol(v, real=True) for v in "xyz"}
+>>> RV["n"] = Symbol("n", integer=True)
+>>> RV["a"] = Function("a")
+>>> reals.exp_pos
+axiom exp_pos: ∀x. [exp(x) > 0]
+>>> [th.name for th in reals.find("exp(_) <= exp(_)")]
+['exp_le_exp']
+>>> th = Theorem("ab", "[x > 0] ∧ [y > 0] → log(x*y) + Abs(x) = log(y) + log(x) + x",
+...              by_simp(reals.log_mul), symbols=RV)
+>>> th.verify()
+True
+>>> print(th.explain())  # doctest: +NORMALIZE_WHITESPACE
+theorem ab: [x > 0] ∧ [y > 0] → log(x*y) + Abs(x) = log(y) + log(x) + x
+  proof: simp(log_mul)
+    positivity: x > 0 ∧ y > 0 ⊢ x >= 0, as x >= 0 from x > 0 (from x > 0)
+    simp: x > 0 ∧ y > 0 ⊢ log(x*y) + Abs(x) = x + log(x) + log(y) proved by log_mul ×1, abs_of_nonneg ×1
+  cited: log_mul [Mathlib: Real.log_mul], abs_of_nonneg [Mathlib: abs_of_nonneg]
+  verified: yes
+>>> Theorem("hh", "x = y**2 ∧ y = 3*z → x = 9*z**2", by_simp_only("h1", "h2"),
+...         symbols=RV).verify()
+True
+>>> Theorem("sm", "Sum(3*a(i), (i, 1, n)) = 3*Sum(a(k), (k, 1, n))",
+...         by_simp_only(sums.mul_sum), symbols=RV).verify()
+True
+>>> Theorem("gauss", "Sum(i, (i, 1, n)) = n*(n + 1)/2", by_formula(),
+...         symbols=RV).verify()
+True
+
+```
+
+  * Without the premises `x > 0` and `y > 0`, `by_simp(reals.log_mul)`
+    fails and says that `log_mul` matches but needs `x > 0`;
+    `by_rewrite(reals.log_mul, side=...)` leaves the conditions as
+    subgoals instead.
+  * SymPy computes some facts by itself (for real `x`, `log(exp(x))`
+    is `x`, `sqrt(x**2)` is `Abs(x)`); they are not in the packs, and
+    a `simp` entry whose sides SymPy turns into each other is refused.
+  * A rule that permutes (`f(a, b) = f(b, a)`) does not loop (a
+    proofstate seen before is not taken again) but does not close
+    either; `by_simp` has no ordered rewriting.
+  * Sums equal up to the names of their indices are equal (the
+    unification and the normal form of the subgoals compare them so,
+    since 0.65.0).  `Sum(f(i), (i, 1, n))` of SymPy is not empty for
+    `n < 1` (Karr's convention); the bounds of `sums` need `n >= 0`.
+  * `by_formula()` proves `Sum(f(i), (i, a, n)) = F(n)` by induction
+    on `n`, checking `F(a - 1) = 0` and `F(n + 1) - F(n) = f(n + 1)`
+    with SymPy; `n` must be `integer=True`.
+  * A pack of your own: `p = Pack("mine")`, `p.axiom(name, statement,
+    cite, tags=())`, `p.lemma(name, statement, proof, tags=())`.
 
 ### Instances
 

@@ -5,6 +5,35 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.65.0] - 2026-12-18
+
+### Added
+- Fact packs: the package `sympy_matrix_tools.facts`, with `Pack`
+  (named axioms with a source `cite=` and lemmas, tagged `auto`,
+  `simp`, `gcongr`, `positivity`; the tags are checked when an entry
+  is added), `pack.find(pattern)`, `pack.table()`, and
+  `check_numerically(th)` (random values; the tests run it on every
+  entry).  Two packs: `reals` (order, `exp`, `log`, `sqrt`, `Abs`,
+  squares, with the names of Mathlib) and `sums` (linearity of
+  `Sum`, `sum_succ`, bounds), with `by_formula()`, which proves a
+  closed form of a sum by induction checked with SymPy.
+- `by_simp(*rules, only=False, cas=None, asm=None, discharger=None)`
+  and `by_simp_only(*rules)` (`simp` and `simp only` of Lean): rewrite
+  to a fixpoint with equation theorems (conditional ones only where
+  the premises, positivity or linarith prove the conditions), the
+  premises named (`"h1"`, `"*"` for all), and the `simp` entries of
+  the packs.  `explain()` lists the rewrites used and their counts.
+- `Theorem(..., cite=...)`: the source of an axiom; `explain()` shows
+  the cited axioms on a line `cited:`.
+
+### Changed
+- Sums and products (`Sum`, `Product`) that differ only in the names
+  of their indices unify, and are equal in the normal form of the
+  subgoals (`Sum(a(i), (i, 1, n)) = Sum(a(k), (k, 1, n))` is closed).
+- `parse_formula` reads a function variable applied inside `[ ]`
+  (`∀f g. ... [f(i) <= g(i)]`), as elsewhere.
+
+
 ## [0.64.0] - 2026-12-18
 
 ### Added
