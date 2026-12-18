@@ -448,6 +448,11 @@ sympy_matrix_tools", work as follows.
          of Lean): `by_linarith()`, with no axioms such as `a > 0 ∧ b >
          0 → a + b > 0`; `products=True` or `hints=["a - b"]` for
          products and squares (docs/fol.md, "Linear arithmetic").
+       * other arithmetic after Lean (docs/fol.md, "Arithmetic
+         tactics"): `by_positivity()` for `0 < e`, `by_linear_combination`
+         and `by_polyrith()` for an equation from equations,
+         `by_field_simp()` for denominators, `by_gcongr()` for
+         monotonicity, `by_omega()` for integers.
   3. **Build up from small lemmas.**  For a long argument, follow the
      text of the argument with a `Proof`: one `have` per sentence.  A
      wrong step raises `ValueError` where it is written.

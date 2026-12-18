@@ -5,6 +5,36 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.64.0] - 2026-12-18
+
+### Added
+- More arithmetic tactics after Lean, in the module `fol_arith` (also
+  importable from `fol`).  Each checks what it found with SymPy, and
+  `explain()` shows what each step rests on.
+  - `by_positivity()`: `0 < e`, `0 <= e` and `e ≠ 0` from the form of
+    `e` (sums, products, powers, even powers, `exp`, `Abs`, numbers,
+    the assumptions of symbols, premises such as `x > 1`).
+  - `by_linear_combination(expr, *facts)`: an equation as `lhs - rhs
+    = expr`, where the names in `expr` stand for the equations among
+    the premises (`"c*h1 + h2"`); checked by `expand`.  With no
+    `expr`, an identity (`ring`).
+  - `by_polyrith(*facts, max_degree=2)`: finds the coefficients of
+    such a combination and shows the call to write.
+  - `by_field_simp()`: clears the denominators of the conclusion (an
+    equation, or an inequality with a positive denominator); each
+    `b ≠ 0` remains as a subgoal unless positivity proves it.
+  - `by_gcongr()`: reduces `f(a) <= f(b)` to `a <= b` by monotonicity
+    (sums, common factors, numeric factors, powers, `exp`, `log`); the
+    sign conditions are proved by positivity or remain.
+  - `by_omega(*facts)`: linear arithmetic over the integers, rounding
+    relations of integer atoms (`n > 0` to `n >= 1`); the derivation
+    is checked again (`linarith.omega_refute`, `check_derivation`).
+
+### Fixed
+- `by_linarith` on an equation `a = b` failed when SymPy computes one
+  half of it (`k >= 0` of a nonnegative `k`).
+
+
 ## [0.63.1] - 2026-12-18
 
 ### Fixed

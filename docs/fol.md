@@ -410,6 +410,9 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
 | `by_linarith(*facts, index=None)` | prove a linear inequality (or `=`, `∨` of inequalities, `⊥`) from the inequalities among the premises (`linarith` of Lean); `products=True`, `hints=["a - b"]` for some nonlinear ones (`nlinarith`) |
+| `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
+| `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
+| `by_field_simp()`, `by_gcongr()` | clear denominators, leaving `b ≠ 0` (`field_simp`); reduce `f(a) <= f(b)` to `a <= b` by monotonicity (`gcongr`) |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `joint=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
 | `by_repeat(tactic)` | apply a tactic while it works (`repeat` of Lean) |
@@ -868,6 +871,81 @@ True
   * It does not split cases (a premise `A ∨ B`) and does not use
     rules with variables; use `by_auto`, `by_rule` or `by_have`
     first, or `by_each(by_linarith())` on the subgoals.
+
+### Arithmetic tactics
+
+Since 0.64.0, more tactics of Lean for arithmetic are in fol (the module
+`fol_arith`).  Each searches without being trusted where it can and
+checks with SymPy what it found; `explain()` shows what each step
+rests on.  Terms are real numbers, as for `by_linarith`.
+
+| Tactic | Lean | What it proves | What is trusted |
+|---|---|---|---|
+| `by_positivity()` | `positivity` | `0 < e`, `0 <= e` (also `a < b` as `0 < b - a`), `e ≠ 0` | the signs of sums, products, powers, `exp`, `Abs`, numbers, assumptions |
+| `by_linear_combination(expr)` | `linear_combination` | an equation `lhs - rhs = expr`, where the names in `expr` stand for `L - R` of equations among the premises | `expand` (or `cancel`) |
+| `by_polyrith()` | `polyrith` | the same, with `expr` found (polynomial coefficients up to `max_degree=2`) | the same |
+| `by_field_simp()` | `field_simp` | the conclusion without denominators; `b ≠ 0` remains as a subgoal unless positivity proves it | `together`, `expand` |
+| `by_gcongr()` | `gcongr` | `f(a) <= f(b)` from `a <= b` (sums, products with a common factor, numeric factors, powers, `exp`, `log`); the sign conditions by positivity | the monotonicity of these |
+| `by_omega()` | `omega` | linear arithmetic over the integers (atoms with `integer=True`) | `expand`, the rounding of `E >= 0` |
+
+```python
+>>> from sympy import Symbol
+>>> from sympy_matrix_tools.fol import Theorem, Proof, by_steps, by_auto, \
+...     by_linarith, by_positivity, by_linear_combination, by_polyrith, \
+...     by_field_simp, by_gcongr, by_omega
+>>> V = {v: Symbol(v) for v in "abcxyt"}
+>>> V["n"] = Symbol("n", integer=True)
+>>> th = Theorem("pos", "[a > 0] ∧ [b >= 1] → [a*b**2 + (x - y)**2 > 0]",
+...              by_positivity(), symbols=V)
+>>> th.verify()
+True
+>>> print(th.explain().splitlines()[2])  # doctest: +NORMALIZE_WHITESPACE
+    positivity: b >= 1 ∧ a > 0 ⊢ a*b**2 + (x - y)**2 > 0, as a*b**2 + (x - y)**2 > 0 from (x - y)**2 >= 0 (even power), a > 0 (from a > 0), b > 0 (from b >= 1), b**2 > 0 (even power of a nonzero term)
+>>> Theorem("lc", "a = b → a*c = b*c", by_linear_combination("c*h1"),
+...         symbols=V).verify()
+True
+>>> th = Theorem("pr", "a = b**2 ∧ b = c + 1 → a = c**2 + 2*c + 1",
+...              by_polyrith(), symbols=V)
+>>> th.verify()
+True
+>>> print(th.explain().splitlines()[2])  # doctest: +NORMALIZE_WHITESPACE
+    polyrith: a = b**2 ∧ b = c + 1 ⊢ a = c**2 + 2*c + 1, as lhs - rhs = (1)·(a = b**2) + (b + c + 1)·(b = c + 1), by SymPy's expansion; write by_linear_combination('h1 + h2*(b + c + 1)')
+>>> Theorem("fs", "[b > 0] ∧ [a < b*c] → [a/b < c]",
+...         by_steps(by_field_simp(), by_linarith()), symbols=V).verify()
+True
+>>> Theorem("gc", "[a <= b] → [exp(a) + c <= exp(b) + c]", by_gcongr(),
+...         symbols=V).verify()
+True
+>>> Theorem("om", "[n > 0] → [n >= 1]", by_omega(), symbols=V).verify()
+True
+
+```
+
+  * `by_positivity` fails on a negative coefficient (`-a > 0`), as
+    in Lean; use `by_linarith`.
+  * `by_linear_combination("0")` (the default) proves an identity, as
+    `ring` of Lean; `by_cas("expand")` does the same in place.  The
+    names in `expr` are those of the premises (`h1`, `h2`, ... of a
+    `Theorem`, the facts of a `Proof`, `name=` of `by_have`), of the
+    `facts` given (equations without variables, by their names), and
+    the variables of the subgoal.  `expr` must be 0 when the
+    equations hold (`h1 - 1` is refused).
+  * `by_polyrith` solves for the coefficients by linear algebra
+    (SymPy has no lifting of a Gröbner basis); it shows the call of
+    `by_linear_combination` to write instead, which is faster.
+  * `by_field_simp` works on the conclusion; for an inequality, the
+    denominator must be positive by positivity.  The subgoals `b ≠ 0`
+    that remain are `b = 0 ∧ ... ⊢ ⊥`, e.g. for `by_linarith` or
+    `by_positivity`.
+  * `by_gcongr` pairs the differing terms of two sums in SymPy's
+    order; a premise that is one of the differing relations closes
+    it, and the others remain as subgoals.
+  * `by_omega` rounds every relation whose atoms are integers (`n >
+    0` to `n >= 1`, `3*n >= 1` to `n >= 1`), also during the
+    elimination, and checks the derivation again with SymPy.  It is
+    not complete for the integers (it has no "dark shadow" of the
+    Omega test).  SymPy itself decides some relations of integers
+    (`2*n = 1` is `False` when it is written).
 
 ### Instances
 

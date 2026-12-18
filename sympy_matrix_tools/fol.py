@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.63.0' # Time-stamp: <2026-12-17T14:28:22Z>
+__version__ = '0.64.0' # Time-stamp: <2026-12-18T04:22:23Z>
 
 import itertools
 import re
@@ -2893,10 +2893,17 @@ def _negated_runs (concl):
     if isinstance(concl, Equality):
         if relation_hyps(concl) is None:
             return None
-        return [relation_hyps(r, negate=True,
-                              source=("negated", r.negated))
-                for r in (LessThan(concl.lhs, concl.rhs),
-                          GreaterThan(concl.lhs, concl.rhs))]
+        runs = []
+        for r in (LessThan(concl.lhs, concl.rhs),
+                  GreaterThan(concl.lhs, concl.rhs)):
+            # SymPy may compute a half (k >= 0 of a nonnegative k).
+            if r == True:
+                continue
+            if r == False:
+                return None
+            runs.append(relation_hyps(r, negate=True,
+                                      source=("negated", r.negated)))
+        return runs
     if isinstance(concl, Relational):
         hs = relation_hyps(concl, negate=True,
                            source=("negated", concl.negated))
@@ -3794,3 +3801,9 @@ def find_countermodel (formula, max_size=3, symbols=None,
             if not _holds(f, world, range(n), {}):
                 return n, world
     return None
+
+
+# The arithmetic tactics after Lean's (positivity, linear_combination,
+# polyrith, field_simp, gcongr, omega); see fol_arith.
+from .fol_arith import by_positivity, by_linear_combination, by_polyrith, \
+    by_field_simp, by_gcongr, by_omega

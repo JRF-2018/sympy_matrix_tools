@@ -21,7 +21,7 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.63.1' # Time-stamp: <2026-12-17T15:11:37Z>
+__version__ = '0.64.0' # Time-stamp: <2026-12-18T04:22:23Z>
 
 from fractions import Fraction
 import itertools
@@ -335,3 +335,210 @@ def certificate_str (cert, hyps, show=str):
             r += "-"
         r += "%s·(%s)" % (abs(l), source_str(h, show))
     return r
+
+
+# Integer linear arithmetic (omega of Lean, without its dark shadow).
+#
+# When every atom of a relation is an integer (as SymPy knows it:
+# Symbol("n", integer=True), ...), it can be tightened: E > 0 is E >= 1,
+# and with E = g*F + c (F with coprime integer coefficients) E >= 0 is
+# F >= ceil(-c/g).  The search is Fourier-Motzkin as above, with every
+# row tightened when it can be; it finds n > 0 ⊢ n >= 1 and 2*n = 1 ⊢ ⊥,
+# but it is not complete for the integers.  Its result is a derivation,
+# a list of steps ("hyp", i), ("comb", [(l, j), ...]) and ("tighten",
+# j), which check_derivation recomputes with SymPy.
+
+def _integer_atoms (coef):
+    return all(a.is_integer is True for a in coef)
+
+
+def tighten (expr, kind):
+    """The tightened relation (expr', ">=") of expr > 0 or expr >= 0
+    when all its atoms are integers, or None (also when it would not
+    change)."""
+    lf = linear_form(expr)
+    if lf is None:
+        return None
+    coef, const = lf
+    if not coef or not _integer_atoms(coef):
+        return None
+    from math import gcd, lcm
+    m = 1
+    for v in coef.values():
+        m = lcm(m, v.denominator)
+    ints = {a: int(v * m) for a, v in coef.items()}
+    g = 0
+    for v in ints.values():
+        g = gcd(g, abs(v))
+    c = const * m
+    # E*m = g*F + c >= 0 (or > 0): F >= -c/g (or > -c/g).
+    b = -c / g
+    if kind == ">=":
+        bound = -((-b.numerator) // b.denominator)  # ceil
+    else:
+        bound = b.numerator // b.denominator + 1    # floor + 1
+    F = Add(*[Integer(v // g) * a for a, v in ints.items()])
+    new = F - Integer(bound)
+    if kind == ">=" and g == 1 and m == 1 and bound == -c:
+        return None
+    return expand(new), ">="
+
+
+def _row (expr, kind):
+    lf = linear_form(expr)
+    if lf is None:
+        return None
+    return lf[0], lf[1], kind
+
+
+def omega_refute (hyps, max_rows=4000):
+    """A derivation of a contradiction from the Hyp's with integer
+    tightening (see above), or None.  Equations are used as two
+    inequalities."""
+    steps = []
+    exprs = []
+
+    def add (step, expr, kind):
+        steps.append(step)
+        exprs.append((expr, kind))
+        return len(steps) - 1
+
+    rows = []
+
+    def push (j):
+        expr, kind = exprs[j]
+        t = tighten(expr, kind)
+        if t is not None:
+            j = add(("tighten", j), t[0], t[1])
+            expr, kind = t
+        r = _row(expr, kind)
+        if r is None:
+            return None
+        rows.append((r, j))
+        coef, const, kind = r
+        if not coef and (const < 0 or (const == 0 and kind == ">")):
+            return j
+        return None
+
+    for i, h in enumerate(hyps):
+        if linear_form(h.expr) is None:
+            continue
+        if h.kind == "=":
+            for k, e in enumerate((h.expr, -h.expr)):
+                j = add(("hyp", i, k), e, ">=")
+                r = push(j)
+                if r is not None:
+                    return steps[:r + 1]
+        else:
+            j = add(("hyp", i, 0), h.expr, h.kind)
+            r = push(j)
+            if r is not None:
+                return steps[:r + 1]
+
+    def key (r):
+        coef, const, kind = r
+        return (tuple(sorted((str(a), v) for a, v in coef.items())),
+                const, kind)
+
+    while True:
+        seen = {}
+        for r, j in rows:
+            seen.setdefault(key(r), (r, j))
+        cur = list(seen.values())
+        atoms = set()
+        for (coef, const, kind), j in cur:
+            atoms |= set(coef)
+        if not atoms:
+            return None
+        def cost (a):
+            p = sum(1 for (c, k0, kd), j in cur if c.get(a, 0) > 0)
+            n = sum(1 for (c, k0, kd), j in cur if c.get(a, 0) < 0)
+            return (p * n - p - n, str(a))
+        a = min(atoms, key=cost)
+        pos = [(r, j) for r, j in cur if r[0].get(a, 0) > 0]
+        neg = [(r, j) for r, j in cur if r[0].get(a, 0) < 0]
+        rows = [(r, j) for r, j in cur if r[0].get(a, 0) == 0]
+        for (rp, jp), (rn, jn) in itertools.product(pos, neg):
+            lp, ln = -rn[0][a], rp[0][a]
+            e = expand(Rational(lp.numerator, lp.denominator)
+                       * exprs[jp][0]
+                       + Rational(ln.numerator, ln.denominator)
+                       * exprs[jn][0])
+            kind = ">" if ">" in (exprs[jp][1], exprs[jn][1]) else ">="
+            j = add(("comb", [(lp, jp), (ln, jn)]), e, kind)
+            r = push(j)
+            if r is not None:
+                return _used(steps, r)
+        if len(rows) > max_rows:
+            return None
+
+
+def _used (steps, last):
+    # The steps that the last one rests on, renumbered.
+    need = set()
+    stack = [last]
+    while stack:
+        j = stack.pop()
+        if j in need:
+            continue
+        need.add(j)
+        s = steps[j]
+        if s[0] == "comb":
+            stack += [k for l, k in s[1]]
+        elif s[0] == "tighten":
+            stack.append(s[1])
+    order = sorted(need)
+    new = {j: n for n, j in enumerate(order)}
+    r = []
+    for j in order:
+        s = steps[j]
+        if s[0] == "comb":
+            r.append(("comb", [(l, new[k]) for l, k in s[1]]))
+        elif s[0] == "tighten":
+            r.append(("tighten", new[s[1]]))
+        else:
+            r.append(s)
+    return r
+
+
+def check_derivation (hyps, steps):
+    """Recompute a derivation of omega_refute with SymPy; the list of
+    the relations (expr, kind) of its steps if its last one is a
+    contradiction, or None."""
+    if not steps:
+        return None
+    vals = []
+    for s in steps:
+        if s[0] == "hyp":
+            i, k = s[1], s[2]
+            h = hyps[i]
+            if h.kind == "=":
+                vals.append((h.expr if k == 0 else -h.expr, ">="))
+            elif k == 0:
+                vals.append((h.expr, h.kind))
+            else:
+                return None
+        elif s[0] == "comb":
+            total = Integer(0)
+            kind = ">="
+            for l, j in s[1]:
+                if l < 0 or j >= len(vals):
+                    return None
+                if l > 0 and vals[j][1] == ">":
+                    kind = ">"
+                total += Rational(l.numerator, l.denominator) * vals[j][0]
+            vals.append((expand(total), kind))
+        elif s[0] == "tighten":
+            if s[1] >= len(vals):
+                return None
+            t = tighten(*vals[s[1]])
+            if t is None:
+                return None
+            vals.append(t)
+        else:
+            return None
+    c, kind = vals[-1]
+    c = expand(c)
+    if c.is_Rational and (c < 0 or (c == 0 and kind == ">")):
+        return vals
+    return None
