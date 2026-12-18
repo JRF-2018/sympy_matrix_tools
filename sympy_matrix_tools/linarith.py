@@ -21,15 +21,17 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.64.0' # Time-stamp: <2026-12-18T04:22:23Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 from fractions import Fraction
 import itertools
 from sympy import Add, Rational, Integer, S, expand, sympify, cancel, \
+    preorder_traversal, \
     fraction
 from sympy.core.relational import Relational, Equality, \
     StrictGreaterThan, GreaterThan, StrictLessThan, LessThan
 from sympy.matrices.expressions.matexpr import MatrixExpr
+from sympy.core.function import AppliedUndef
 
 
 class Hyp:
@@ -292,14 +294,63 @@ def assumption_hyps (exprs):
     return r
 
 
+def alpha_canonical (hyps):
+    """The Hyp's with the terms that bind variables (sums, integrals,
+    ...) equal up to the names of their bound variables made the same
+    term (the first one met), so that they are one atom:
+    Sum(f(i1), (i1, 1, n)) and Sum(f(i2), (i2, 1, n)).  Sound: such
+    terms have the same value."""
+    from .unif_tools import binder_parts
+    from .logic_tools import alpha_key
+    seen, ren = {}, {}
+    for h in hyps:
+        for e in preorder_traversal(h.expr):
+            if e in ren or binder_parts(e) is None:
+                continue
+            k = alpha_key(e)
+            if k not in seen:
+                seen[k] = e
+            elif seen[k] != e:
+                ren[e] = seen[k]
+    if not ren:
+        return list(hyps)
+    return [Hyp(h.expr.xreplace(ren), h.kind, h.source) for h in hyps]
+
+
+def symbol_sign_hyps (exprs, known=()):
+    """Hyp's from the assumptions of SymPy of the symbols and the
+    applied functions in exprs that have a sign (t > 0 for a positive
+    t), other than those of known (Hyp's): the factors for the
+    products (t·(L - a/t) >= 0 from a/t <= L)."""
+    have = {h.expr for h in known}
+    r = []
+    terms = set()
+    for e in exprs:
+        terms |= e.free_symbols
+        terms |= {a for a in e.atoms(AppliedUndef)}
+    for a in sorted(terms, key=str):
+        if a.is_positive and a not in have:
+            r.append(Hyp(a, ">", "%s is positive (assumption)" % (a,)))
+        elif a.is_nonnegative and not a.is_positive and a not in have:
+            r.append(Hyp(a, ">=", "%s is nonnegative (assumption)" % (a,)))
+        elif a.is_negative and -a not in have:
+            r.append(Hyp(-a, ">", "%s is negative (assumption)" % (a,)))
+        elif a.is_nonpositive and not a.is_negative and -a not in have:
+            r.append(Hyp(-a, ">=", "%s is nonpositive (assumption)" % (a,)))
+    return r
+
+
 def linarith_refute (hyps, products=False, hints=(), max_rows=4000):
     """A checked refutation of the Hyp's: (certificate, hyps used,
     constant) where hyps used includes the assumptions and products
     added, or None.  See the module docstring."""
-    hs = list(hyps)
+    hs = alpha_canonical(hyps)
     hs = hs + assumption_hyps([h.expr for h in hs])
     tries = [hs]
     if products or hints:
+        if products:
+            # The signs of the symbols are factors too.
+            hs = hs + symbol_sign_hyps([h.expr for h in hs], hs)
         tries.append(hs + product_hyps(hs if products else [], hints))
     for t in tries:
         cert = farkas_certificate(t, max_rows=max_rows)

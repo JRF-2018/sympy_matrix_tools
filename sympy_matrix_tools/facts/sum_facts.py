@@ -14,13 +14,22 @@ have any name: sums equal up to the names of their indices are equal
 axiom sum_succ: ∀f n. Sum(f(i), (i, 1, n + 1)) = Sum(f(i), (i, 1, n)) + f(n + 1)
 """
 
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
-from sympy import Sum, Equality, expand, cancel, Integer
+from sympy import Sum, Equality, expand, cancel, Integer, Symbol
 from . import Pack
 
 sums = Pack("sums")
-_A = sums.axiom
+
+# The bounds n and k are integers (n : ℕ in Mathlib): a goal's n must be
+# Symbol("n", integer=True) for the lemmas to apply (as for
+# by_formula), and n*exp(x) is not taken for Sum(c, (i, 1, n)).
+_INT = {"n": Symbol("n", integer=True), "k": Symbol("k", integer=True)}
+
+
+def _A (name, statement, cite, tags=()):
+    return sums.axiom(name, statement, cite, tags=tags, symbols=_INT)
+
 
 _A("sum_add", "∀f g n. Sum(f(i) + g(i), (i, 1, n)) = "
    "Sum(f(i), (i, 1, n)) + Sum(g(i), (i, 1, n))",

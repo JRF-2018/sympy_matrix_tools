@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 import itertools
 import re
@@ -422,6 +422,13 @@ class Theorem:
         _failure[0] = None
         del _notes[:]
         del _used_now[:]
+        if self.statement == True and self.kind == "theorem":
+            # SymPy computes the statement to True (warned when it was
+            # made): nothing is left to prove, whatever the proof.
+            self.notes = ["SymPy computes the statement to True; the "
+                          "proof was not run"]
+            self.verified = True
+            return True
         z0 = make_proofstate(self.statement)
         if verbose:
             print("%s: %s" % (self.name, formula_str(self.statement)))

@@ -5,6 +5,32 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.67.0] - 2026-12-19
+
+### Fixed
+- `by_linarith` (and `by_omega`) take terms equal up to the names of
+  their bound variables as one atom: `Sum(f(i), (i, 1, n))` and
+  `Sum(f(j), (j, 1, n))`, or two sums that the normal form renamed to
+  `i1` and `i2`.  The comparison up to names no longer compares the
+  assumptions of the bound variables (an integer `i` and a plain `j`),
+  as the unification.
+- `by_linarith(products=True)` uses the signs of the symbols from
+  their assumptions as factors: `[a/t <= L] → [a <= t*L]` for a
+  positive `t`.
+- `Contains(x, S)` written in a formula is SymPy's `Contains` (as `x ∈
+  S`); before, it was a predicate named `Contains`, and `by_enum`
+  failed.
+
+### Changed
+- A theorem whose statement SymPy computes to `True` (warned when it is
+  made) is verified without running its proof; `explain()` says so.
+  Before, a tactic such as `by_linarith` failed on it.
+- The bounds `n` and `k` of the lemmas of `facts.sums` are integers: a
+  goal's `n` must be `integer=True` for them to apply (as for
+  `by_formula`).  `n*exp(M/t)` is no longer taken for
+  `Sum(c, (i, 1, n))` with `n := exp(M/t)` when rewriting backwards.
+
+
 ## [0.66.0] - 2026-12-19
 
 ### Fixed

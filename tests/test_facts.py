@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 """Tests of the fact packs (sympy_matrix_tools.facts) and by_simp."""
 
 import pytest
@@ -117,3 +117,18 @@ def test_simp_in_proof ():
     P.have("h3", "[log(x) > 0]", by_auto(reals.log_pos))
     th = P.show(by_simp_only("h2"))
     assert "log_pos" in th.explain()
+
+
+def test_sum_const_backwards_and_contains ():
+    # religious_studies 2026-12-19: n of sum_const is an integer, so
+    # n*exp(M/t) is not Sum(n, (i, 1, exp(M/t))).
+    from sympy_matrix_tools.fol import by_rewrite, by_enum
+    n = Symbol("n", integer=True)
+    t = Symbol("t", positive=True)
+    M = Symbol("M", real=True)
+    assert Theorem("c", "n*exp(M/t) = Sum(exp(M/t), (i, 1, n))",
+                   by_rewrite(sums.sum_const, reverse=True),
+                   symbols={"n": n, "M": M, "t": t}).verify()
+    # Contains(x, S) written in the text is SymPy's Contains (x ∈ S).
+    assert Theorem("e", "∀x. Contains(x, FiniteSet(1, -1)) → x**2 = 1",
+                   by_enum()).verify()

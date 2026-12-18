@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 import re
 import functools
@@ -217,11 +217,14 @@ def alpha_key (e):
         if bp is not None:
             vs, items, rebuild = bp
             # A matrix variable keeps its kind and shape (which may
-            # have an earlier variable).
+            # have an earlier variable).  The assumptions of a scalar
+            # variable are not compared (Sum(f(i), (i, 1, n)) with an
+            # integer i is Sum(f(j), (j, 1, n))), as in the unification.
             ws, ren = [], {}
             for k, v in enumerate(vs):
-                w = renamed_symbol(v.xreplace(ren) if isinstance(
-                    v, MatrixSymbol) else v, "_alpha%d" % (depth + k))
+                name = "_alpha%d" % (depth + k)
+                w = renamed_symbol(v.xreplace(ren), name) \
+                    if isinstance(v, MatrixSymbol) else Symbol(name)
                 ren[v] = w
                 ws.append(w)
             try:

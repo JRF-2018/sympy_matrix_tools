@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 import itertools
 import re
@@ -39,6 +39,7 @@ from .logic_tools import get_syms_prems_concl, and_implication_normal_form, \
     make_proofstate, pattern_cond
 from .matrix_symbol import occurring_symbols
 from .linarith import relation_hyps, assumption_hyps, omega_refute, \
+    alpha_canonical, \
     check_derivation, linear_form
 
 
@@ -845,6 +846,7 @@ def by_omega (*facts, index=None, max_rows=4000):
         for extra in runs:
             hs = hyps + extra
             hs = hs + assumption_hyps([h.expr for h in hs])
+            hs = alpha_canonical(hs)
             steps = omega_refute(hs, max_rows=max_rows)
             vals = check_derivation(hs, steps) if steps else None
             if vals is None:

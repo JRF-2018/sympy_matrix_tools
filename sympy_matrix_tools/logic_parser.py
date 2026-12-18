@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 import re
 import itertools
@@ -710,6 +710,10 @@ class _Builder:
             if name not in env and isinstance(h, type) \
                and issubclass(h, Boolean):
                 return h(*args)
+            # Contains(x, S) written in the text, as x ∈ S.
+            if name == 'Contains' and name not in env \
+               and name not in self.symbols and len(args) == 2:
+                return Contains(*args)
             head = env.get(name) or self.symbols.get(name) or Symbol(name)
             return PredApply(head, *args)
         raise ValueError(node)

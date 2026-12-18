@@ -81,7 +81,9 @@ alternatives are accepted: `ALL`, `EX`, `->`, `<->`, `|`, `&`, `~` and
   * `s ∈ S` is `Contains(s, S)`, where `{a, b}` is `FiniteSet(a, b)`
     (`x1 ∈ {0, 1}`, `a ∈ Range(12)`); `s ∉ S` is `¬(s ∈ S)`, and `s ≠ t`
     (or `s != t`) is `¬(s = t)`.  They are printed as `Contains(...)`
-    and `¬s = t`.
+    and `¬s = t`; `Contains(s, S)` may also be written so (since
+    0.67.0; before, it was a predicate named `Contains` unless
+    `symbols` gave SymPy's).
   * `[expr]` is any SymPy expression, e.g. `[x < 3]`, and `*φ` is
     `FrozenGoal(φ)`, the goal of a proofstate.  SymPy compares no
     matrix, not even a 1×1 one (a quadratic form `x.T*M*x` is a 1×1
@@ -177,8 +179,9 @@ would follow from it; one that it computes to `True` (e.g.
 `det(A * B) = det(A) * det(B)`, which SymPy expands) gives a warning,
 since it says nothing.  So does a theorem (not an axiom) that SymPy
 computes to `True` (since 0.55.0, whatever the reason), since its proof
-shows nothing: `∀x. x/x = 1` warns "the statement is True as SymPy
-computes it (x/x is 1), ...", naming the terms that lost a variable
+shows nothing (since 0.67.0, its `verify()` passes without running
+the proof, and `explain()` says so): `∀x. x/x = 1` warns "the
+statement is True as SymPy computes it (x/x is 1), ...", naming the terms that lost a variable
 and the equations computed to `True` or `False`; `A → A` or `(P(a) ∧
 Q(a)) → (Q(a) ∧ P(a))` warns without a reason (SymPy's logic).  The
 steps of a `Proof` (`have`, `show`) do not warn, since a step often
@@ -824,7 +827,11 @@ constant, or 0 with a strict one; then it checks the sum by SymPy's
 `expand`.  Only that check is trusted, and `explain()` shows the
 certificate.  Terms that are not linear (`x*y`, `1/x`, `exp(t)`,
 `Trace(A)`) are atoms, and their assumptions in SymPy are used (`x >
-0` for `Symbol("x", positive=True)`, `exp(t) > 0` for a real `t`).
+0` for `Symbol("x", positive=True)`, `exp(t) > 0` for a real `t`); with
+`products=True`, the signs of the symbols are factors of the products
+too (`a/t <= L` gives `a <= t*L` for a positive `t`).  Terms equal up
+to the names of their bound variables are one atom
+(`Sum(f(i), (i, 1, n))` and `Sum(f(j), (j, 1, n))`).
 
 ```python
 >>> from sympy import symbols
@@ -1036,7 +1043,9 @@ True
     `sums` need `n >= 0`.
   * `by_formula()` proves `Sum(f(i), (i, a, n)) = F(n)` by induction
     on `n`, checking `F(a - 1) = 0` and `F(n + 1) - F(n) = f(n + 1)`
-    with SymPy; `n` must be `integer=True`.
+    with SymPy; `n` must be `integer=True`.  So must the `n` of a goal
+    for the lemmas of `sums` (since 0.67.0; `n*exp(x)` is then not
+    taken for `Sum(c, (i, 1, n))` with `n := exp(x)`).
   * A pack of your own: `p = Pack("mine")`, `p.axiom(name, statement,
     cite, tags=())`, `p.lemma(name, statement, proof, tags=())`.
 

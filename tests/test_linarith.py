@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.63.1' # Time-stamp: <2026-12-17T15:11:37Z>
+__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
 
 import pytest
 from fractions import Fraction
@@ -117,3 +117,50 @@ def test_linarith_conditional_fact ():
         Theorem("e2", "[t <= u + 1] → [exp(t) <= exp(u) + 1]",
                 by_linarith(exp_le.instance(a=t, b=u, over=[])),
                 symbols={"t": t, "u": u}).verify()
+
+
+def test_linarith_sums_equal_up_to_names ():
+    # religious_studies 2026-12-19 (A): sums whose indices differ only
+    # in names are one atom.
+    import sympy as sp
+    from sympy_matrix_tools.fol import Theorem, by_linarith, by_have, \
+        by_steps
+    f = sp.Function('f', real=True); g = sp.Function('g', real=True)
+    n, i, j = sp.symbols('n i j', integer=True)
+    a = sp.Symbol('a', real=True)
+    W = {'f': f, 'g': g, 'n': n, 'i': i, 'j': j, 'a': a}
+    assert Theorem('A1', '[Sum(f(i), (i, 1, n)) <= Sum(g(i), (i, 1, n))] ∧ '
+                   '[Sum(g(j), (j, 1, n)) < Sum(f(j), (j, 1, n))] → ⊥',
+                   by_linarith(), symbols=W).verify()
+    assert Theorem('A3', '[Sum(f(i), (i, 1, n)) <= a] → '
+                   '[Sum(f(i), (i, 1, n)) <= a + 1]',
+                   by_steps(by_have('[Sum(f(k), (k, 1, n)) <= a]',
+                                    by_linarith()), by_linarith()),
+                   symbols=W).verify()
+
+
+def test_linarith_products_use_signs_of_symbols ():
+    # religious_studies 2026-12-19 (B): t > 0 of a positive t is a
+    # factor of the products.
+    import sympy as sp
+    from sympy_matrix_tools.fol import Theorem, by_linarith
+    t = sp.Symbol('t', positive=True)
+    a, L = sp.symbols('a L', real=True)
+    th = Theorem('B1', '[a/t <= L] → [a <= t*L]', by_linarith(products=True),
+                 symbols={'t': t, 'a': a, 'L': L})
+    assert th.verify()
+    assert "t is positive (assumption)" in th.explain()
+
+
+def test_statement_true_by_sympy ():
+    # SymPy computes it to True: verify passes whatever the proof.
+    import sympy as sp
+    from sympy_matrix_tools.fol import Theorem, by_linarith
+    f = sp.Function('f', real=True)
+    n = sp.Symbol('n', integer=True); a = sp.Symbol('a', real=True)
+    with pytest.warns(UserWarning, match="True"):
+        th = Theorem('A2', '[Sum(f(i), (i, 1, n)) <= a] ∧ '
+                     '[a < Sum(f(i), (i, 1, n))] → ⊥', by_linarith(),
+                     symbols={'f': f, 'n': n, 'a': a})
+    assert th.verify()
+    assert "SymPy computes the statement to True" in th.explain()
