@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import itertools
 import re
@@ -137,6 +137,50 @@ def _propositional (f, atoms):
     if k not in atoms:
         atoms[k] = (Symbol("_p%d" % len(atoms)), f)
     return atoms[k][0]
+
+
+def by_use (witness, index=0, symbols=None):
+    """A step for a subgoal whose conclusion is ∃v. φ(v) (use of Lean,
+    exI with the witness given): it becomes φ(witness).  witness is a
+    term or a string, read with the names of the subgoal's variables
+    (as by_have)."""
+    from .fol import _have_formula, Exists
+    from .unif_tools import xreplace_avoiding
+    from sympy.assumptions import AppliedPredicate
+    cond = pattern_cond(index, symbols)
+
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        x = get_syms_prems_concl(z)[1][i]
+        lvs, xprems, c = get_syms_prems_concl(x)
+        if not (isinstance(c, AppliedPredicate)
+                and str(getattr(c.function, 'name', '')) == "Exists"):
+            _failure[0] = "use: the conclusion %s is not ∃." % \
+                formula_str(c)
+            return None
+        lam = c.arguments[0]
+        if isinstance(witness, str):
+            # Read as a term (in the formula "w = w"), with the names of
+            # the subgoal's variables (X for X1 if only one), as by_have.
+            from sympy import Dummy as _D
+            e = _have_formula("%s = __w" % witness, lvs,
+                              dict(symbols or {}, __w=_D("w")), x)
+            w = e.lhs if hasattr(e, 'lhs') else None
+            if w is None:
+                _failure[0] = "use: cannot read the witness %r." % witness
+                return None
+        else:
+            w = witness
+        body = xreplace_avoiding(lam.expr, {lam.signature[0]: w})
+        if len(lam.signature) > 1:
+            body = Exists(Lambda(lam.signature[1:], body))
+        _notes.append("use: %s, with the witness %s" % (
+            formula_str(c), w))
+        return _replace(z, i, [((), body)])
+    return _tactic(proof, "use(%r%s)" % (witness, _index_opt(index)), [],
+                   index)
 
 
 def by_tauto (index=None):

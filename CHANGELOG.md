@@ -5,6 +5,43 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.70.0] - 2026-12-20
+
+### Added
+- The sets of ZF with atoms (`sympy_matrix_tools.facts.zf`, `ZF`).
+  With `symbols=ZF`, a set is a term and `x ∈ A` is the predicate
+  `mem(x, A)`, so sets may have sets as elements and be arguments of
+  functions.  `parse_formula` reads `A ∪ B`, `A ∩ B`, `A ∖ B`, `A × B`,
+  `Pow(A)`, `⋃F`, `⋂F`, `∅`, `{x ∈ A | φ(x)}` (separation),
+  `{f(x). x ∈ A}` and `image(f, A)` (replacement), `pair(a, b)`, also in
+  the arguments of functions, and `A ⊆ B` as the predicate `subset(A,
+  B)`; `formula_str` shows them as written.  The sets of SymPy are sets
+  of atoms (`Contains`).  `Aᶜ`, `univ`, `{x | φ}` without a bound set,
+  `preimage` and equations with a set of SymPy are errors.
+- The pack `zf`: the rules of Isabelle/ZF with their names (`subsetI`,
+  `equalityI`, `UnI1`, `UnE`, `CollectI`, `CollectD2`, `RepFunE`,
+  `UnionI`, `InterI`, `SigmaI`, `Pair_inject`, `emptyE`, `mem_irrefl`,
+  ...) and the iff forms (`subset_iff`, `Un_iff`, `separation`,
+  `RepFun_iff`, `Union_iff`, `Inter_iff`, `extension`, ...).
+- `by_mem_unfold(index=None)`: read the memberships and inclusions of
+  the sets of ZF by the iff forms, for `by_tauto()` or `by_auto()`.
+- `by_use("w", index=0)` (`use` of Lean): the witness of an `∃` goal.
+- Examples in docs/fol.md ("Sets of ZF"): the algebra of sets,
+  Russell's paradox as a theorem, and the theorem of Knaster and
+  Tarski on a power set.
+
+### Fixed
+- Soundness: a variable applied to itself (`x(x)`) is an error in
+  `parse_formula`, and a substitution that makes one is refused.  With
+  the predicates as sets, `∃R. ∀x. R(x) ↔ ¬x(x)` was provable.
+- The higher-order unification tries the projections of Huet for a
+  metavariable applied to terms that are not bound variables
+  (`?T(L, F1, X1)` and `F1(L)` of a lifted function variable), after
+  the structural unification.
+- A subgoal `∀X. True` left by `alpha_trivial` (premise and conclusion
+  equal up to the names of bound variables) is now proved.
+
+
 ## [0.69.0] - 2026-12-20
 
 ### Added

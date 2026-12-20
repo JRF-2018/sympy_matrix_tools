@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import itertools
 import re
@@ -3867,4 +3867,4 @@ def find_countermodel (formula, max_size=3, symbols=None,
 # The arithmetic tactics after Lean's (positivity, linear_combination,
 # polyrith, field_simp, gcongr, omega); see fol_arith.
 from .fol_arith import by_positivity, by_linear_combination, by_polyrith, \
-    by_field_simp, by_gcongr, by_omega, by_simp, by_simp_only, by_tauto
+    by_field_simp, by_gcongr, by_omega, by_simp, by_simp_only, by_tauto, by_use

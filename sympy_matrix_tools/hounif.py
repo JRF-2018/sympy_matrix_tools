@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -378,7 +378,61 @@ def _unify (s, t, sigma, local):
         if r is not None and r not in seen:
             yield r
         return
-    yield from _unify_struct(s, t, sigma, local)
+    seen = []
+    for r in _unify_struct(s, t, sigma, local):
+        seen.append(r)
+        yield r
+    # A metavariable applied to terms that are not distinct bound
+    # variables, ?T(L, F1, X1) of a lifted function variable against
+    # F1(L): the projections of Huet (since 0.70.0).
+    for a, b in ((s, t), (t, s)):
+        if _is_flex(a) and not _is_pattern(a) and not _is_flex(b) \
+           and not isinstance(b, Wild):
+            for r in _project(a, b, sigma, local):
+                if r not in seen:
+                    seen.append(r)
+                    yield r
+
+
+def _is_flex (t):
+    return type(t) is Apply and isinstance(t.function, Wild) \
+        and not getattr(t.function, 'is_Matrix', False)
+
+
+_project_depth = [0]
+_project_count = [0]
+
+
+def _project (a, b, sigma, local):
+    """The projections of a = ?T(a1, ..., an) for b (Huet): ?T := λvs.
+    vk(?G1(vs), ..., ?Gm(vs)) when b is h(b1, ..., bm) with h the
+    argument ak, and ?T := λvs. vk, then the unification of the
+    result with b."""
+    if _project_depth[0] > 8:
+        return
+    w = a.function
+    args = a.arguments
+    vs = tuple(Dummy("v%d" % i) for i in range(len(args)))
+    tries = []
+    if type(b) is Apply and b.function in args and b.arguments:
+        k = list(args).index(b.function)
+        gs = []
+        for j in range(len(b.arguments)):
+            _project_count[0] += 1
+            gs.append(Apply(Wild("G%d" % _project_count[0]), *vs))
+        tries.append(Lambda(vs, Apply(vs[k], *gs)))
+    for k, x in enumerate(args):
+        if not isinstance(x, Wild):
+            tries.append(Lambda(vs, vs[k]))
+    _project_depth[0] += 1
+    try:
+        for value in tries:
+            r = _bind(w, value, sigma, local)
+            if r is None:
+                continue
+            yield from _unify(a, b, r, local)
+    finally:
+        _project_depth[0] -= 1
 
 
 def _unify_struct (s, t, sigma, local):

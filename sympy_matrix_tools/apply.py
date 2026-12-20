@@ -7,7 +7,7 @@ used for predicates with any number of arguments.
 
 See docs/wild_apply.md.
 """
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 from sympy import Expr, MatrixExpr, AppliedPredicate, Lambda,\
     sympify, Wild, Dummy
@@ -124,6 +124,10 @@ class MatApply (Apply, MatrixExpr):
         return d
 
 
+from sympy import Symbol as _Symbol
+_MEM = _Symbol("mem")
+
+
 class PredApply (Apply, AppliedPredicate):
     def _eval_is_commutative (self):
         return None
@@ -132,7 +136,13 @@ class PredApply (Apply, AppliedPredicate):
         lmd = sympify(lmd)
         if isinstance(lmd, Lambda) or callable(lmd):
             return lmd(*args, **kwargs)
-        args = map(sympify, args)
+        args = list(map(sympify, args))
+        # mem(x, S) of facts.zf with a set S of SymPy is Contains(x, S)
+        # (since 0.70.0), also when a unifier makes it.
+        if len(args) == 2 and lmd == _MEM:
+            from sympy import Set, Contains
+            if isinstance(args[1], Set):
+                return Contains(*args)
         return Boolean.__new__(cls, lmd, *args, **kwargs)
     
     @property

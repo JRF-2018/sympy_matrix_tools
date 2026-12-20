@@ -413,6 +413,8 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
 | `by_tauto(index=None)` | prove a propositional tautology, atoms such as `P(x)` and `x > 0` kept whole (`tauto` of Lean); the algebra of sets (see "Sets") |
+| `by_use("w", index=0)` | give the witness `w` for the goal `∃x. φ(x)` of a subgoal (`use` of Lean) |
+| `by_mem_unfold(index=None)` | read the memberships and inclusions of the sets of ZF by their iff rules (`facts.by_mem_unfold`; see "Sets of ZF") |
 | `by_linarith(*facts, index=None)` | prove a linear inequality (or `=`, `∨` of inequalities, `⊥`) from the inequalities among the premises (`linarith` of Lean); `products=True`, `hints=["a - b"]` for some nonlinear ones (`nlinarith`) |
 | `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
 | `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
@@ -1141,12 +1143,13 @@ is `A(x) ∨ Contains(x, Interval(0, 1))`).
     interval in the conclusion: `mem_Icc_of`, `mem_Ico_of`,
     `mem_Ioc_of`, `mem_Ioo_of` of `sets` (with `by_auto`, after the
     bounds are premises or `by_have`).
-  * Sets are not terms: `A ∪ B` cannot be an argument of a function,
-    and an equation of sets is the formula `∀x. ... ↔ ...`.  There are
-    no types: an inductive type of Lean (`inductive`, lists, trees) is
-    written as a pack of axioms, as `facts.nats` is for ℕ (constructors
-    distinct and injective, cases, induction, the equations of the
-    recursive functions).
+  * Sets are not terms here: `A ∪ B` cannot be an argument of a
+    function, and an equation of sets is the formula `∀x. ... ↔ ...`.
+    For sets of sets and functions on sets, use the sets of ZF below.
+    There are no types: an inductive type of Lean (`inductive`, lists,
+    trees) is written as a pack of axioms, as `facts.nats` is for ℕ
+    (constructors distinct and injective, cases, induction, the
+    equations of the recursive functions).
 
 ```python
 >>> from sympy_matrix_tools.fol import by_tauto
@@ -1159,6 +1162,116 @@ True
 >>> Theorem("box", "x ∈ Interval(0, 1) ∧ y ∈ Interval(0, 1) → [x + y <= 2]",
 ...         by_linarith(), symbols=RV).verify()
 True
+
+```
+
+### Sets of ZF
+
+Since 0.70.0, `symbols=ZF` (from `sympy_matrix_tools.facts`) reads
+sets as in Isabelle/ZF instead: a set is a term, and `x ∈ A` is the
+predicate `mem(x, A)`, so a set may be an element (`A ∈ Pow(B)`,
+`⋃F`) and an argument of a function (`F(A ∪ B)`, a function on sets).
+The sets of SymPy are sets of atoms (ZF with atoms): `x ∈ Interval(0,
+1)` is still `Contains`, the numbers being atoms.
+
+| Written | Term (shown as written) |
+|---|---|
+| `x ∈ A`, `A ⊆ B` | `mem(x, A)`, `subset(A, B)` (predicates) |
+| `A ∪ B`, `A ∩ B`, `A ∖ B`, `A × B` | `Un(A, B)`, `Int`, `Diff`, `Sigma` |
+| `Pow(A)`, `⋃F`, `⋂F`, `∅` | `Powset(A)`, `Union_(F)`, `Inter_(F)`, the symbol `∅` |
+| `{x ∈ A \| φ(x)}` (separation) | `Collect(A, λx. φ(x))` |
+| `{f(x). x ∈ A}` (replacement), `image(f, A)` | `RepFun(A, λx. f(x))` |
+| `pair(a, b)` | an ordered pair (`A × B` is a set of pairs) |
+
+In an argument of a function, a set expression is read too
+(`F(⋂{A ∈ Pow(X) | F(A) ⊆ A})`).  `A = B` of sets is an equation of
+terms.  To avoid Russell's paradox there is no universal set: `Aᶜ`,
+`univ`, `{x | φ}` without a bound set and `preimage` are errors, and so
+is an equation with a set of SymPy (`A = Interval(0, 1)`, which SymPy
+computes to `False`; write `⊆` both ways).  Without `ZF`, a variable
+applied to itself (`x(x)`) is an error, also when a substitution would
+make it: with the predicates as sets, `∃R. ∀x. R(x) ↔ ¬x(x)` was
+provable (smt has no types).
+
+The pack `zf` has the rules of Isabelle/ZF with their names (`cite=`):
+`subsetI`, `subsetD`, `equalityI`, `UnI1`, `UnI2`, `UnE`, `IntI`,
+`IntD1`, `DiffI`, `PowI`, `PowD`, `CollectI`, `CollectD1`,
+`CollectD2`, `RepFunI`, `RepFunE`, `UnionI`, `UnionE`, `InterI`,
+`InterD`, `SigmaI`, `SigmaE`, `Pair_inject`, `emptyE`, `mem_irrefl`
+(foundation), and the iff forms `subset_iff`, `Un_iff`, `Int_iff`,
+`Diff_iff`, `Pow_iff`, `separation`, `RepFun_iff`, `Union_iff`,
+`Inter_iff`, `Sigma_iff`, `extension`.
+
+  * `by_mem_unfold(index=None)` reads the subgoals by the iff forms:
+    `x ∈ A ∪ B` is `x ∈ A ∨ x ∈ B`, `x ∈ {y ∈ A | φ(y)}` is `x ∈ A ∧
+    φ(x)`, `A ⊆ B` is `∀x. x ∈ A → x ∈ B`, `A ∈ Pow(B)` is `A ⊆ B`, an
+    equation of sets is `⊆` both ways, and so on.  Then `by_tauto()`
+    proves the algebra of sets, and `by_auto()` what needs the
+    quantifiers.  `explain()` cites the iff forms used.
+  * Keep `⊆` folded where the argument is about inclusions (a lemma
+    `∀X F. ... → L ⊆ X` is used by `by_auto` as it is) and unfold it
+    where it is about elements.
+  * A goal `∃x. φ(x)`: `by_use("X")` (`use` of Lean) gives the
+    witness, read with the names of the subgoal's variables; or
+    `by_auto(exI)` when unification finds it.
+  * Russell's paradox becomes a theorem: `{x ∈ A | ¬(x ∈ x)}` is not
+    in `A`, so no set has every set as an element.
+
+```python
+>>> from sympy_matrix_tools.facts import zf, ZF, by_mem_unfold
+>>> from sympy_matrix_tools.fol import by_use
+>>> Theorem("t", "∀A B C. A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)",
+...         by_steps(by_mem_unfold(), by_tauto()), symbols=ZF).verify()
+True
+>>> R = "{x ∈ A | ¬(x ∈ x)}"
+>>> Theorem("russell", "∀A. ¬(%s ∈ A)" % R, by_steps(
+...     by_have("¬(%s ∈ %s)" % (R, R), by_auto(zf.CollectD2, forward=True)),
+...     by_have("%s ∈ %s" % (R, R), by_auto(zf.CollectI)),
+...     by_auto()), symbols=ZF).verify()
+True
+
+```
+
+The theorem of Knaster and Tarski on the power set of `X`: a monotone
+`F` that maps the subsets of `X` to subsets of `X` has the fixed point
+`L = ⋂{A ∈ Pow(X) | F(A) ⊆ A}` (tests/test_zf.py has the whole
+proof; `F` is a function variable, a function on sets):
+
+```python
+>>> L = "⋂{A ∈ Pow(X) | F(A) ⊆ A}"
+>>> MAPS = "(∀A. A ⊆ X → F(A) ⊆ X)"
+>>> MONO = "(∀A B. A ⊆ B ∧ B ⊆ X → F(A) ⊆ F(B))"
+>>> T = lambda name, s, tac: Theorem(name, s, tac, symbols=ZF)
+>>> refl = T("subset_refl", "∀A. A ⊆ A", by_mem_unfold())
+>>> trans = T("subset_trans", "∀A B C. A ⊆ B ∧ B ⊆ C → A ⊆ C",
+...           by_steps(by_mem_unfold(), by_auto()))
+>>> lower = T("lfp_lowerbound", "∀X F A. A ⊆ X ∧ F(A) ⊆ A → %s ⊆ A" % L,
+...           by_steps(by_mem_unfold(), by_auto()))
+>>> subset = T("lfp_subset", "∀X F. %s → %s ⊆ X" % (MAPS, L),
+...            by_steps(by_have("F(X) ⊆ X", by_auto(refl)),
+...                     by_auto(lower, refl)))
+>>> greatest = T("lfp_greatest", "∀X F B. F(X) ⊆ X ∧ "
+...              "(∀Y. Y ⊆ X ∧ F(Y) ⊆ Y → B ⊆ Y) → B ⊆ %s" % L,
+...              by_steps(by_mem_unfold(), by_use("X", index=1), by_auto()))
+>>> pre = T("lfp_pre", "∀X F. %s ∧ %s → F(%s) ⊆ %s" % (MAPS, MONO, L, L),
+...         by_steps(by_have("F(X) ⊆ X", by_auto(refl)),
+...                  by_rule(greatest), by_auto(index=0),
+...                  by_have("%s ⊆ Y" % L, by_auto(lower)),
+...                  by_have("%s ⊆ X" % L, by_auto(subset)),
+...                  by_have("F(%s) ⊆ F(Y)" % L, by_auto()),
+...                  by_auto(trans)))
+>>> post = T("lfp_post", "∀X F. %s ∧ %s → %s ⊆ F(%s)" % (MAPS, MONO, L, L),
+...          by_steps(by_have("F(%s) ⊆ %s" % (L, L), by_auto(pre)),
+...                   by_have("%s ⊆ X" % L, by_auto(subset)),
+...                   by_have("F(%s) ⊆ X" % L, by_auto()),
+...                   by_have("F(F(%s)) ⊆ F(%s)" % (L, L), by_auto()),
+...                   by_auto(lower)))
+>>> kt = T("knaster_tarski", "∀X F. %s ∧ %s → F(%s) = %s" % (MAPS, MONO, L, L),
+...        by_steps(by_rule(zf.equalityI), by_auto(pre, post)))
+>>> kt.verify()
+True
+>>> print(kt)
+theorem knaster_tarski: ∀X F. (∀A. A ⊆ X → F(A) ⊆ X) ∧ (∀A B. A ⊆ B ∧ B ⊆ X → F(A) ⊆ F(B)) → F(⋂{A ∈ Pow(X) | F(A) ⊆ A}) = ⋂{A ∈ Pow(X) | F(A) ⊆ A}
 
 ```
 

@@ -7,7 +7,7 @@ conditional_apply.
 
 See docs/logic.md.
 """
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import re
 from sympy import preorder_traversal, Eq, Equivalent, And, Implies
@@ -292,8 +292,30 @@ def xreplace_avoiding (t, d):
         avoid = set().union(*[_names(v) for v in d.values()
                               if isinstance(v, Basic)]) | _names(t)
         r = _xr(t, d, fv, avoid)
-    return eta_reduce(r) if isinstance(r, Basic) and r.has(Lambda) \
-        else r
+    r = eta_reduce(r) if isinstance(r, Basic) and r.has(Lambda) else r
+    if isinstance(r, Basic) and r != t and self_applications(r) \
+       and not self_applications(t):
+        # A substitution that would make x(x) (y := x in x(y)).
+        raise TypeError("self-application %s: a variable applied to "
+                        "itself is not allowed (Russell's paradox)"
+                        % self_applications(r)[0])
+    return r
+
+
+def self_applications (t):
+    """The applications x(..., x, ...) in t: a predicate or function
+    variable applied to itself.  smt has no types; this is what makes
+    Russell's paradox (R(x) ↔ ¬x(x)), and it is refused since 0.70.0
+    (in Lean or HOL, x(x) is ill-typed)."""
+    from .apply import Apply, PredApply
+    if not isinstance(t, Basic):
+        return []
+    r = []
+    for a in t.atoms(Apply, PredApply):
+        h = a.function
+        if h.is_Symbol and any(b == h for b in a.arguments):
+            r.append(a)
+    return r
 
 
 def eta_reduce (t):

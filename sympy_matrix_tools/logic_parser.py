@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import re
 import itertools
@@ -370,7 +370,7 @@ def _set_tree (text):
     # The binary operators at the top level, the loosest first, left
     # associative: split at the last one.
     for ops, kind in ((('∪',), 'union'), (('∩',), 'inter'),
-                      (('∖', '\\'), 'diff')):
+                      (('∖', '\\'), 'diff'), (('×',), 'times')):
         depth, k = 0, None
         for i, c in enumerate(text):
             if c in '([{':
@@ -383,6 +383,9 @@ def _set_tree (text):
             return (kind, _set_tree(text[:k]), _set_tree(text[k + 1:]))
     if text.endswith('ᶜ'):
         return ('compl', _set_tree(text[:-1]))
+    if text[:1] in ('⋃', '⋂'):
+        return ('bigunion' if text[0] == '⋃' else 'biginter',
+                _set_tree(text[1:]))
     if text in ('∅', 'EmptySet', 'S.EmptySet'):
         return ('empty',)
     if text in ('univ', 'UNIV'):
@@ -407,7 +410,23 @@ def _set_tree (text):
                         "{x | φ} needs a variable before |: %r" % text)
                 return ('builder', head,
                         None if dom is None else _set_tree(dom), body)
+        # {t. x ∈ A}: the values of t for x in A (RepFun of Isabelle/ZF).
+        depth = 0
+        for i, c in enumerate(inner):
+            if c in '([{':
+                depth += 1
+            elif c in ')]}':
+                depth -= 1
+            elif depth == 0 and c == '.':
+                m = re.fullmatch(r'\s+([A-Za-z_][A-Za-z0-9_]*)\s*∈(.*)',
+                                 inner[i + 1:], re.S)
+                if m:
+                    return ('repfun', inner[:i].strip(), m.group(1),
+                            _set_tree(m.group(2)))
         return ('leaf', text)
+    m = re.fullmatch(r'Pow\s*\((.*)\)', text, re.S)
+    if m and _closing(text, text.index('(')) == len(text) - 1:
+        return ('pow', _set_tree(m.group(1)))
     m = re.fullmatch(r'(image|preimage)\s*\((.*)\)', text, re.S)
     if m and _closing(text, text.index('(')) == len(text) - 1:
         parts = _split_top(m.group(2))
@@ -423,6 +442,8 @@ def _set_leaves (tree):
         return [tree[1]]
     if tree[0] == 'builder':
         return [] if tree[2] is None else _set_leaves(tree[2])
+    if tree[0] == 'repfun':
+        return _set_leaves(tree[3])
     return sum([_set_leaves(a) for a in tree[1:] if isinstance(a, tuple)],
                [])
 
@@ -547,6 +568,8 @@ class _Builder:
         self.restrict = {}
         # The names of the set variables (predicates, x ∈ A is A(x)).
         self.set_vars = set()
+        # The sets of ZF (facts.zf): x ∈ A is mem(x, A), A a term.
+        self.zf = self.symbols.get("__sets__") == "zf"
         # _ and ?x are matrices (see wild).
         self.matrix_wild = False
 
@@ -628,6 +651,12 @@ class _Builder:
         local = {}
         local.update(self.symbols)
         local.update(env)
+        if self.zf and _ZF_SET_TEXT.search(text):
+            # Set expressions of ZF in the arguments, F(A ∪ B): each is
+            # read by zf_term and put in by a name.
+            places = {}
+            text = self.zf_args(text, env, places)
+            local.update(places)
         if _SOME.search(text):
             if not self.pattern:
                 raise FormulaSyntaxError("…() is for patterns: %r" % text)
@@ -698,10 +727,14 @@ class _Builder:
         membership: it has a set variable, {x | φ}, image, preimage,
         ∅, univ or a complement.  With strict (for =), a bare name
         must be a set variable."""
+        if self.zf:
+            return tree[0] != 'leaf' or not strict \
+                or tree[1] in self.set_vars
         if tree[0] == 'leaf':
             return tree[1] in self.set_vars
         if tree[0] in ('builder', 'image', 'preimage', 'empty', 'univ',
-                       'compl'):
+                       'compl', 'repfun', 'pow', 'times', 'bigunion',
+                       'biginter'):
             return True
         return any(self.is_set_expr(a, env) for a in tree[1:])
 
@@ -721,7 +754,16 @@ class _Builder:
 
     def member (self, tree, x, env):
         """x ∈ tree as a formula."""
+        if self.zf:
+            return zf_mem(x, self.zf_term(tree, env))
         k = tree[0]
+        if k in ('repfun', 'pow', 'times', 'bigunion', 'biginter'):
+            raise FormulaSyntaxError(
+                "%s is for the sets of facts.zf (symbols=ZF); here sets "
+                "are predicates." % {'repfun': '{f(x). x ∈ A}',
+                                     'pow': 'Pow(A)', 'times': 'A × B',
+                                     'bigunion': '⋃F',
+                                     'biginter': '⋂F'}[k])
         if k == 'union':
             return Or(self.member(tree[1], x, env),
                       self.member(tree[2], x, env))
@@ -765,6 +807,79 @@ class _Builder:
             return PredApply(head, x)
         return Contains(x, self.set_term(text, env))
 
+    def zf_args (self, text, env, places):
+        """text with each argument that is a set expression of ZF
+        replaced by a new name, bound in places to its term."""
+        out, i = [], 0
+        while i < len(text):
+            c = text[i]
+            if c == '(' and i > 0 and (text[i - 1].isalnum()
+                                       or text[i - 1] == '_'):
+                k = _closing(text, i)
+                if k is None:
+                    break
+                parts = []
+                for a in _split_top(text[i + 1:k]):
+                    if _ZF_SET_TEXT.search(a) \
+                       and _set_tree(a)[0] != 'leaf':
+                        name = "__zf%d" % len(places)
+                        places[name] = self.zf_term(_set_tree(a), env)
+                        parts.append(name)
+                    else:
+                        parts.append(self.zf_args(a, env, places))
+                out.append("(" + ",".join(parts) + ")")
+                i = k + 1
+                continue
+            out.append(c)
+            i += 1
+        return "".join(out)
+
+    def zf_term (self, tree, env):
+        """A set expression as a term of ZF (facts.zf): Un(A, B),
+        Collect(A, λx. φ), RepFun(A, λx. t), ..."""
+        from .zf_terms import ZF_FUNCTIONS as Z, EMPTY
+        k = tree[0]
+        sub = lambda t: self.zf_term(t, env)
+        if k in ('union', 'inter', 'diff', 'times'):
+            f = {'union': 'Un', 'inter': 'Int', 'diff': 'Diff',
+                 'times': 'Sigma'}[k]
+            return Z[f](sub(tree[1]), sub(tree[2]))
+        if k == 'pow':
+            return Z['Powset'](sub(tree[1]))
+        if k in ('bigunion', 'biginter'):
+            return Z['Union_' if k == 'bigunion' else 'Inter_'](
+                sub(tree[1]))
+        if k == 'empty':
+            return EMPTY
+        if k == 'builder':
+            var, dom, body = tree[1], tree[2], tree[3]
+            if dom is None:
+                raise FormulaSyntaxError(
+                    "{%s | ...} is not a set in ZF: write {%s ∈ A | ...}"
+                    % (var, var))
+            d = Symbol(var)
+            env2 = dict(env)
+            env2[var] = d
+            f = self.build(_Parser(body).parse(), env2)
+            return Z['Collect'](sub(dom), Lambda(d, f))
+        if k == 'repfun':
+            t, var, dom = tree[1], tree[2], tree[3]
+            d = Symbol(var)
+            env2 = dict(env)
+            env2[var] = d
+            return Z['RepFun'](sub(dom), Lambda(d, self.term(t, env2)))
+        if k == 'image':
+            y, env2 = self.fresh_element(env, (tree,))
+            fy = self.term("%s(%s)" % (tree[1], y.name), env2)
+            return Z['RepFun'](sub(tree[2]), Lambda(y, fy))
+        if k in ('compl', 'univ', 'preimage'):
+            raise FormulaSyntaxError(
+                "%s is not a set in ZF (there is no universal set): use "
+                "A ∖ B, or {x ∈ A | f(x) ∈ B} for a preimage."
+                % {'compl': 'Aᶜ', 'univ': 'univ',
+                   'preimage': 'preimage(f, B)'}[k])
+        return self.set_term(tree[1], env)
+
     def set_term (self, text, env):
         # {a, b, c} is FiniteSet(a, b, c) (and {} the empty set);
         # otherwise a term, e.g. Range(12).
@@ -805,8 +920,18 @@ class _Builder:
             return Bot
         if t in ('eq', 'ne'):
             a, b = _set_tree(node[1]), _set_tree(node[2])
-            if self.is_set_expr(a, env, True) \
-               or self.is_set_expr(b, env, True):
+            if self.zf and (a[0] != 'leaf' or b[0] != 'leaf'
+                            or _ZF_SYMPY_SET.search(node[1] + node[2])):
+                from sympy import Set
+                l, r = self.zf_term(a, env), self.zf_term(b, env)
+                if isinstance(l, Set) or isinstance(r, Set):
+                    raise FormulaSyntaxError(
+                        "%s = %s: SymPy computes an equation with a set "
+                        "of SymPy to False; write ⊆ both ways." % (l, r))
+                e = Eq(l, r)
+                return e if t == 'eq' else neg(e)
+            if not self.zf and (self.is_set_expr(a, env, True)
+                                or self.is_set_expr(b, env, True)):
                 # A = B of sets is ∀x. x ∈ A ↔ x ∈ B (Set.ext).
                 z, env2 = self.fresh_element(env, node)
                 e = ForAll(Lambda(z, Equivalent(self.member(a, z, env2),
@@ -823,14 +948,24 @@ class _Builder:
         if t in ('in', 'notin'):
             tree = _set_tree(node[2])
             if self.is_set_expr(tree, env):
-                r = self.member(tree, self.term(node[1], env), env)
+                lt = _set_tree(node[1]) if self.zf else ('leaf',)
+                x = self.zf_term(lt, env) if lt[0] != 'leaf' \
+                    else self.term(node[1], env)
+                r = self.member(tree, x, env)
             else:
                 r = Contains(self.term(node[1], env),
                              self.set_term(node[2], env))
             return r if t == 'in' else neg(r)
         if t == 'subset':
-            # A ⊆ B is ∀x. x ∈ A → x ∈ B.
             a, b = _set_tree(node[1]), _set_tree(node[2])
+            if self.zf:
+                # A ⊆ B of ZF is subset(A, B) (subsetI, subsetD of
+                # facts.zf; by_mem_unfold reads it as ∀x. x ∈ A → x ∈ B).
+                from .zf_terms import SUBSET
+                st = lambda u, txt: self.zf_term(u, env) \
+                    if u[0] != 'leaf' else self.term(txt, env)
+                return PredApply(SUBSET, st(a, node[1]), st(b, node[2]))
+            # A ⊆ B is ∀x. x ∈ A → x ∈ B.
             z, env2 = self.fresh_element(env, node)
             return ForAll(Lambda(z, Implies(self.member(a, z, env2),
                                             self.member(b, z, env2))))
@@ -969,10 +1104,35 @@ def parse_formula (text, symbols=None, predicates=None):
     tree = _Parser(text).parse()
     symbols = _with_function_variables(text, symbols, predicates)
     b = _Builder(symbols, predicates)
-    b.set_vars = _set_vars_of(tree) - _sympy_sets(symbols)
+    b.set_vars = set() if b.zf else _set_vars_of(tree) - _sympy_sets(symbols)
     f = b.build(tree, {})
     _last_evaluated[:] = b.evaluated
+    from .unif_tools import self_applications
+    sa = self_applications(f)
+    if sa:
+        raise FormulaSyntaxError(
+            "%s: a variable applied to itself is not allowed (it would "
+            "give Russell's paradox; smt has no types).  For sets of "
+            "sets, use the sets of facts.zf (x ∈ x is a formula there)."
+            % sa[0])
     return f
+
+
+# Text that may have a set of SymPy.
+_ZF_SYMPY_SET = re.compile(r'Interval|FiniteSet|S\.\w|Range\s*\(|'
+                           r'EmptySet|Reals|Naturals|Integers')
+# Text that may have a set expression of ZF.
+_ZF_SET_TEXT = re.compile(r'[∪∩∖×⋃⋂∅]|\{|Pow\s*\(')
+
+
+def zf_mem (x, a):
+    # x ∈ a of ZF: Contains for a set of SymPy (its meaning in ZFA,
+    # the numbers being atoms), mem(x, a) otherwise.
+    from sympy import Set
+    if isinstance(a, Set):
+        return Contains(x, a)
+    from .zf_terms import MEM
+    return PredApply(MEM, x, a)
 
 
 def _sympy_sets (symbols):

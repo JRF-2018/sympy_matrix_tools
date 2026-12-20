@@ -28,7 +28,7 @@ The terms are real numbers, as for by_linarith.  The packs:
                 the last term; sums.by_formula() proves a closed form
 """
 
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import random
 from sympy import Symbol, Lambda, Rational, Integer, Sum, Product, \
@@ -365,3 +365,4 @@ from .real_facts import reals
 from .sum_facts import sums, by_formula, by_sum_congr
 from .nat_facts import nats, iterate
 from .set_facts import sets
+from .zf_facts import zf, ZF, by_mem_unfold

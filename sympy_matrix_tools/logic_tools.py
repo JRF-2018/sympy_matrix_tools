@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
 
 import re
 import functools
@@ -269,6 +269,8 @@ def alpha_trivial (f):
         if is_ForAll(f) and isinstance(f.arguments[0], Lambda):
             lam = f.arguments[0]
             b = go(lam.expr)
+            if b == true:
+                return true
             return f if b == lam.expr else ForAll(Lambda(lam.signature, b))
         return f
     return go(f)
@@ -2758,6 +2760,28 @@ class _TermPrinter (StrPrinter):
     _print_MatApply = _print_Apply
     _print_PredApply = _print_Apply
 
+    def _print_Function (self, expr):
+        # The terms of facts.zf in their notation.
+        n = type(expr).__name__
+        a = expr.args
+        infix = {"Un": "∪", "Int": "∩", "Diff": "∖", "Sigma": "×"}
+        if n in infix and len(a) == 2:
+            return "(%s %s %s)" % (self._print(a[0]), infix[n],
+                                   self._print(a[1]))
+        if n == "Powset" and len(a) == 1:
+            return "Pow(%s)" % self._print(a[0])
+        if n in ("Union_", "Inter_") and len(a) == 1:
+            return ("⋃" if n == "Union_" else "⋂") + self._print(a[0])
+        if n in ("Collect", "RepFun") and len(a) == 2 \
+           and isinstance(a[1], Lambda) and len(a[1].signature) == 1:
+            v = self._print(a[1].signature[0])
+            if n == "Collect":
+                return "{%s ∈ %s | %s}" % (v, self._print(a[0]),
+                                          formula_str(a[1].expr))
+            return "{%s. %s ∈ %s}" % (self._print(a[1].expr), v,
+                                       self._print(a[0]))
+        return super()._print_Function(expr)
+
     def _print_MatrixBase (self, expr):
         return "Matrix(%s)" % self._print(expr.tolist())
 
@@ -2830,6 +2854,12 @@ def formula_str (z, turnstile=False):
         return "¬" + _paren(z.args[0])
     if z == _bot():
         return "⊥"
+    if isinstance(z, PredApply) and z.function == Symbol("mem") \
+       and len(z.arguments) == 2:
+        return "%s ∈ %s" % tuple(_term_str(a) for a in z.arguments)
+    if isinstance(z, PredApply) and z.function == Symbol("subset") \
+       and len(z.arguments) == 2:
+        return "%s ⊆ %s" % tuple(_term_str(a) for a in z.arguments)
     if isinstance(z, AppliedPredicate) and not isinstance(z, PredApply):
         return "%s(%s)" % (str(z.function.name),
                            ", ".join(_term_str(a) for a in z.arguments))

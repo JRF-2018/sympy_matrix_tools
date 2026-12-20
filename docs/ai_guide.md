@@ -468,7 +468,13 @@ sympy_matrix_tools", work as follows.
          are read in membership (a set variable is a predicate, as
          `Set α = α → Prop`); `by_tauto()` for the algebra of sets, the
          pack `sets` for `⊆` and images, and `by_linarith` reads `x ∈
-         Interval(a, b)` (docs/fol.md, "Sets").  There are no inductive
+         Interval(a, b)` (docs/fol.md, "Sets").  For sets of sets
+         and functions on sets (power sets, fixed points), use the sets
+         of ZF: `symbols=ZF`, the pack `zf` with the rules of
+         Isabelle/ZF, `by_mem_unfold()` then `by_tauto()`/`by_auto()`,
+         and `by_use("w")` for an `∃` goal (docs/fol.md, "Sets of ZF").
+         A variable applied to itself (`x(x)`) is an error: write `x ∈
+         x` in ZF.  There are no inductive
          types: write one as a pack of axioms (constructors distinct
          and injective, cases, induction, recursive equations), as
          `facts.nats` does for ℕ.
