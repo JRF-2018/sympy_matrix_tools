@@ -5,6 +5,33 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.69.0] - 2026-12-20
+
+### Added
+- Sets read in membership: a set variable `A` is a predicate and `x ∈
+  A` is `A(x)` (`Set α = α → Prop` of Lean).  `parse_formula` reads
+  `x ∈ A ∪ B`, `A ∩ B`, `A ∖ B`, `Aᶜ`, `{y | φ}`, `{y ∈ A | φ}`,
+  `image(f, A)`, `preimage(f, A)`, `∅`, `univ`, and `A ⊆ B` and `A = B`
+  of sets (`∀x. ... → ...`, `∀x. ... ↔ ...`).  The sets of SymPy stay
+  `Contains`.
+- `by_tauto()` (`tauto` of Lean): a propositional tautology, its atoms
+  (`P(x)`, `x > 0`, `∃y. ...`) kept whole, decided by SymPy's
+  `satisfiable`.  The algebra of sets (De Morgan, distributivity, ...)
+  is such.
+- The pack `facts.sets`: `subset_trans`, `subset_antisymm`,
+  `union_subset`, `subset_inter`, `image_subset`, `preimage_mono`,
+  `subset_preimage_image`, ... (proved, with the Mathlib names in
+  `cite=`), the cited `image_preimage_subset` and `image_union`, and
+  `mem_Icc_of`, `mem_Ico_of`, `mem_Ioc_of`, `mem_Ioo_of`, `mem_pair`
+  for SymPy's intervals and pairs.  `Pack.lemma` takes `cite=`.
+- `by_linarith` reads a premise `x ∈ Interval(a, b)` as its bounds.
+
+### Fixed
+- `by_auto(..., safe=SAFE)` with a rule whose conclusion and a premise
+  are both `∃` (`image_subset`) failed as a whole, because the
+  elimination form of the rule could not be proved; such a rule has no
+  elimination form now.
+
 ## [0.68.0] - 2026-12-20
 
 ### Added

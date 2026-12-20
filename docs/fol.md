@@ -412,6 +412,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_rewrite_asm(num=0)` | rewrite by an equation among the premises of the subgoal (e.g. an induction hypothesis, or `"h6"` in a `Proof`), also `∀ws. l = r` |
 | `by_cas(func="doit")` | apply a computation of SymPy to the terms of the first subgoal |
 | `by_enum(index=None)` | prove `∀a. Contains(a, S) ∧ ... → C` over finite sets `S` by computing every case |
+| `by_tauto(index=None)` | prove a propositional tautology, atoms such as `P(x)` and `x > 0` kept whole (`tauto` of Lean); the algebra of sets (see "Sets") |
 | `by_linarith(*facts, index=None)` | prove a linear inequality (or `=`, `∨` of inequalities, `⊥`) from the inequalities among the premises (`linarith` of Lean); `products=True`, `hints=["a - b"]` for some nonlinear ones (`nlinarith`) |
 | `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
 | `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
@@ -972,6 +973,7 @@ direction or a missing condition.
 |---|---|
 | `reals` | order, `exp`, `log`, `sqrt`, `Abs`, squares (35 entries) |
 | `sums` | finite sums `Sum(f(i), (i, 1, n))`: linearity, `sum_succ`, bounds, `sum_congr`; `by_formula()` proves a closed form, `by_sum_congr()` compares sums term by term |
+| `sets` | sets read in membership (`x ∈ A ∪ B` is `A(x) ∨ B(x)`): `⊆`, images and preimages (`subset_trans`, `image_subset`, ...), intervals of SymPy (`mem_Icc_of`, ...) |
 | `nats` | induction on the natural numbers (`nat_induct`, `nat_induct_from`) and iterates `iterate(T, n, x)` of a function (`iterate_zero`, `iterate_succ`, `iterate_succ_apply`) |
 
 `pack.auto`, `pack.simp`, ... are the entries with the tag, e.g.
@@ -1099,6 +1101,66 @@ True
     before, `T(a)` of a free `T` was SymPy's function `T`, another
     thing).  A rule `∀T. M(T) ∧ T(y) = y → ...` applies under
     quantifiers (`M(T) → ∀y. ...`) too.
+
+### Sets
+
+Since 0.69.0, a set variable `A` is a predicate and `x ∈ A` is
+`A(x)`, as `Set α = α → Prop` of Lean.  `parse_formula` reads the
+operations of sets in membership:
+
+| Written | Read |
+|---|---|
+| `x ∈ A ∪ B`, `A ∩ B`, `A ∖ B` (or `A \ B`), `Aᶜ` | `A(x) ∨ B(x)`, `A(x) ∧ B(x)`, `A(x) ∧ ¬B(x)`, `¬A(x)` |
+| `x ∈ {y \| φ(y)}`, `x ∈ {y ∈ A \| φ(y)}` | `φ(x)`, `A(x) ∧ φ(x)` |
+| `x ∈ image(f, A)` (`f '' A`), `x ∈ preimage(f, A)` (`f ⁻¹' A`) | `∃y. A(y) ∧ f(y) = x`, `A(f(x))` |
+| `x ∈ ∅`, `x ∈ univ` | `⊥`, `True` |
+| `A ⊆ B`, `A = B` (of sets) | `∀x. x ∈ A → x ∈ B`, `∀x. x ∈ A ↔ x ∈ B` (`Set.ext`) |
+
+A name is a set variable where it is used as a set: on the right of
+`∈` or `∉`, beside `⊆`, or in an operation of sets.  The sets of SymPy
+(`Interval(0, 1)`, `{0, 1}`, `S.Reals`, a `Set` in `symbols`) stay
+`Contains(x, S)`, also inside an operation (`x ∈ A ∪ Interval(0, 1)`
+is `A(x) ∨ Contains(x, Interval(0, 1))`).
+
+  * The algebra of sets is then propositional in each element:
+    `by_tauto()` (`tauto` of Lean) proves `(A ∩ B)ᶜ = Aᶜ ∪ Bᶜ`, `A ∩
+    (B ∪ C) = (A ∩ B) ∪ (A ∩ C)`, `A ∖ B ⊆ A`, ... by SymPy's
+    `satisfiable`.  It treats `P(x)`, `x > 0`, `∃y. ...` and a `∀` in a
+    premise as atoms, classically; SymPy computes some laws (`A ∪ B =
+    B ∪ A`) to `True` by itself.
+  * The pack `sets` has the facts that need the quantifiers:
+    `subset_trans`, `subset_antisymm`, `union_subset`,
+    `subset_inter`, `image_subset`, `preimage_mono`,
+    `subset_preimage_image`, ..., proved here, with the Mathlib names
+    in `cite=`; `image_preimage_subset` and `image_union` are cited
+    axioms (they need the equality of elements, which `auto` does not
+    reason with).
+  * `by_linarith` reads a premise `x ∈ Interval(a, b)` as its bounds
+    (`a <= x`, `x <= b`, `<` at an open end), so `x ∈ Interval(0, 1) ∧
+    y ∈ Interval(0, 1) → [x + y <= 2]` is `by_linarith()`.  For an
+    interval in the conclusion: `mem_Icc_of`, `mem_Ico_of`,
+    `mem_Ioc_of`, `mem_Ioo_of` of `sets` (with `by_auto`, after the
+    bounds are premises or `by_have`).
+  * Sets are not terms: `A ∪ B` cannot be an argument of a function,
+    and an equation of sets is the formula `∀x. ... ↔ ...`.  There are
+    no types: an inductive type of Lean (`inductive`, lists, trees) is
+    written as a pack of axioms, as `facts.nats` is for ℕ (constructors
+    distinct and injective, cases, induction, the equations of the
+    recursive functions).
+
+```python
+>>> from sympy_matrix_tools.fol import by_tauto
+>>> from sympy_matrix_tools.facts import sets
+>>> Theorem("de_morgan", "∀A B. (A ∩ B)ᶜ = Aᶜ ∪ Bᶜ", by_tauto()).verify()
+True
+>>> Theorem("t4", "∀A B C D. A ⊆ B ∧ B ⊆ C ∧ C ⊆ D → A ⊆ D",
+...         by_auto(sets.subset_trans)).verify()
+True
+>>> Theorem("box", "x ∈ Interval(0, 1) ∧ y ∈ Interval(0, 1) → [x + y <= 2]",
+...         by_linarith(), symbols=RV).verify()
+True
+
+```
 
 ### Bound variables of terms
 

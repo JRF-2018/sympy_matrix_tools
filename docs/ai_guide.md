@@ -464,6 +464,14 @@ sympy_matrix_tools", work as follows.
          (`Finset.sum_congr`).  Induction on ℕ and iterates `iterate(T,
          n, x)` (`T^[n] x`): the pack `nats`.  A library theorem without
          a proof here: an axiom with `cite=`.
+       * sets: `x ∈ A ∪ B`, `A ⊆ B`, `Aᶜ`, `{y | φ}`, `image(f, A)`
+         are read in membership (a set variable is a predicate, as
+         `Set α = α → Prop`); `by_tauto()` for the algebra of sets, the
+         pack `sets` for `⊆` and images, and `by_linarith` reads `x ∈
+         Interval(a, b)` (docs/fol.md, "Sets").  There are no inductive
+         types: write one as a pack of axioms (constructors distinct
+         and injective, cases, induction, recursive equations), as
+         `facts.nats` does for ℕ.
          Do not write such facts as new axioms when a pack has them:
          `explain()` then shows their sources (`cited:`).
   3. **Build up from small lemmas.**  For a long argument, follow the

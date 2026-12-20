@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
 
 import re
 import itertools
@@ -229,8 +229,9 @@ class _Parser:
                         rel = (i, 1, 'eq')
                     elif text.startswith('!=', i):
                         rel = (i, 2, 'ne')
-                    elif c in '≠∈∉':
-                        rel = (i, 1, {'≠': 'ne', '∈': 'in', '∉': 'notin'}[c])
+                    elif c in '≠∈∉⊆':
+                        rel = (i, 1, {'≠': 'ne', '∈': 'in', '∉': 'notin',
+                                      '⊆': 'subset'}[c])
             i += 1
         if rel is None:
             return None
@@ -353,6 +354,110 @@ def _split_top (text):
     return parts
 
 
+# Sets (since 0.68.1... 0.69.0): a set variable A is a predicate, x ∈ A
+# is A(x), as Set α = α → Prop of Lean, and the operations of sets are
+# read in membership: x ∈ A ∪ B is A(x) ∨ B(x).  The concrete sets of
+# SymPy (Interval(0, 1), {0, 1}, S.Reals) stay Contains.
+
+_SET_OPS = ('∪', '∩', '∖', '\\')
+
+
+def _set_tree (text):
+    """The tree of a set expression: ('union'|'inter'|'diff', a, b),
+    ('compl', a), ('builder', var, inside, formula), ('image', f, a),
+    ('preimage', f, a), ('empty',), ('univ',) or ('leaf', text)."""
+    text = text.strip()
+    # The binary operators at the top level, the loosest first, left
+    # associative: split at the last one.
+    for ops, kind in ((('∪',), 'union'), (('∩',), 'inter'),
+                      (('∖', '\\'), 'diff')):
+        depth, k = 0, None
+        for i, c in enumerate(text):
+            if c in '([{':
+                depth += 1
+            elif c in ')]}':
+                depth -= 1
+            elif depth == 0 and c in ops:
+                k = i
+        if k is not None:
+            return (kind, _set_tree(text[:k]), _set_tree(text[k + 1:]))
+    if text.endswith('ᶜ'):
+        return ('compl', _set_tree(text[:-1]))
+    if text in ('∅', 'EmptySet', 'S.EmptySet'):
+        return ('empty',)
+    if text in ('univ', 'UNIV'):
+        return ('univ',)
+    if text.startswith('(') and _closing(text, 0) == len(text) - 1:
+        return _set_tree(text[1:-1])
+    if text.startswith('{') and _closing(text, 0) == len(text) - 1:
+        inner = text[1:-1]
+        depth = 0
+        for i, c in enumerate(inner):
+            if c in '([{':
+                depth += 1
+            elif c in ')]}':
+                depth -= 1
+            elif depth == 0 and c == '|':
+                head, body = inner[:i].strip(), inner[i + 1:]
+                dom = None
+                if '∈' in head:
+                    head, dom = [t.strip() for t in head.split('∈', 1)]
+                if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', head):
+                    raise FormulaSyntaxError(
+                        "{x | φ} needs a variable before |: %r" % text)
+                return ('builder', head,
+                        None if dom is None else _set_tree(dom), body)
+        return ('leaf', text)
+    m = re.fullmatch(r'(image|preimage)\s*\((.*)\)', text, re.S)
+    if m and _closing(text, text.index('(')) == len(text) - 1:
+        parts = _split_top(m.group(2))
+        if len(parts) != 2:
+            raise FormulaSyntaxError("%s(f, A) has two arguments: %r"
+                                     % (m.group(1), text))
+        return (m.group(1), parts[0].strip(), _set_tree(parts[1]))
+    return ('leaf', text)
+
+
+def _set_leaves (tree):
+    if tree[0] == 'leaf':
+        return [tree[1]]
+    if tree[0] == 'builder':
+        return [] if tree[2] is None else _set_leaves(tree[2])
+    return sum([_set_leaves(a) for a in tree[1:] if isinstance(a, tuple)],
+               [])
+
+
+def _set_vars_of (node):
+    """The names of the set variables of a formula tree: the names (a
+    leaf that is a name) used as sets, on the right of ∈ or ∉, on either
+    side of ⊆, or in an operation of sets."""
+    t = node[0]
+    r = set()
+    def leaves (text, always):
+        tree = _set_tree(text)
+        if always or tree[0] != 'leaf':
+            for l in _set_leaves(tree):
+                if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', l):
+                    r.add(l)
+    if t in ('in', 'notin'):
+        leaves(node[2], True)
+    elif t == 'subset':
+        leaves(node[1], True)
+        leaves(node[2], True)
+    elif t in ('eq', 'ne'):
+        leaves(node[1], False)
+        leaves(node[2], False)
+    elif t in ('forall', 'exists', 'not', 'frozen'):
+        r |= _set_vars_of(node[2] if t in ('forall', 'exists')
+                          else node[1])
+    elif t in ('imp', 'iff'):
+        r |= _set_vars_of(node[1]) | _set_vars_of(node[2])
+    elif t in ('and', 'or'):
+        for a in node[1]:
+            r |= _set_vars_of(a)
+    return r
+
+
 def _props (node):
     """The names used as propositions (not as predicates or terms)."""
     t = node[0]
@@ -440,6 +545,8 @@ class _Builder:
         # (restrict).
         self.families = {}
         self.restrict = {}
+        # The names of the set variables (predicates, x ∈ A is A(x)).
+        self.set_vars = set()
         # _ and ?x are matrices (see wild).
         self.matrix_wild = False
 
@@ -583,6 +690,81 @@ class _Builder:
         if lost:
             self.evaluated.append("%s is %s" % (" ".join(text.split()), r))
 
+    def is_set_vars_name (self, name, env):
+        return name in self.set_vars
+
+    def is_set_expr (self, tree, env, strict=False):
+        """Whether the set expression tree needs the reading by
+        membership: it has a set variable, {x | φ}, image, preimage,
+        ∅, univ or a complement.  With strict (for =), a bare name
+        must be a set variable."""
+        if tree[0] == 'leaf':
+            return tree[1] in self.set_vars
+        if tree[0] in ('builder', 'image', 'preimage', 'empty', 'univ',
+                       'compl'):
+            return True
+        return any(self.is_set_expr(a, env) for a in tree[1:])
+
+    def fresh_element (self, env, node=None):
+        # A new bound variable for the elements (x, or x1, ... if x is
+        # used).
+        used = set(env) | set(self.symbols) | self.set_vars
+        used |= set(re.findall(r'[A-Za-z_][A-Za-z0-9_]*', repr(node)))
+        name, j = "x", 0
+        while name in used:
+            j += 1
+            name = "x%d" % j
+        z = Symbol(name)
+        env2 = dict(env)
+        env2[name] = z
+        return z, env2
+
+    def member (self, tree, x, env):
+        """x ∈ tree as a formula."""
+        k = tree[0]
+        if k == 'union':
+            return Or(self.member(tree[1], x, env),
+                      self.member(tree[2], x, env))
+        if k == 'inter':
+            return And(self.member(tree[1], x, env),
+                       self.member(tree[2], x, env))
+        if k == 'diff':
+            return And(self.member(tree[1], x, env),
+                       neg(self.member(tree[2], x, env)))
+        if k == 'compl':
+            return neg(self.member(tree[1], x, env))
+        if k == 'empty':
+            return Bot
+        if k == 'univ':
+            return true
+        if k == 'builder':
+            var, dom, body = tree[1], tree[2], tree[3]
+            d = Symbol(var)
+            env2 = dict(env)
+            env2[var] = d
+            f = self.build(_Parser(body).parse(), env2)
+            from .unif_tools import xreplace_avoiding
+            f = xreplace_avoiding(f, {d: x})
+            if dom is not None:
+                f = And(self.member(dom, x, env), f)
+            return f
+        if k == 'image':
+            # x ∈ f '' A is ∃y. y ∈ A ∧ f(y) = x.
+            y, env2 = self.fresh_element(env, (tree, str(x)))
+            fy = self.term("%s(%s)" % (tree[1], y.name), env2)
+            return Exists(Lambda(y, And(self.member(tree[2], y, env2),
+                                        Eq(fy, x))))
+        if k == 'preimage':
+            # x ∈ f ⁻¹' A is f(x) ∈ A.
+            y, env2 = self.fresh_element(env, (tree, str(x)))
+            fy = self.term("%s(%s)" % (tree[1], y.name), env2)
+            return self.member(tree[2], fy.xreplace({y: x}), env)
+        text = tree[1]
+        if text in self.set_vars:
+            head = env.get(text) or self.symbols.get(text) or Symbol(text)
+            return PredApply(head, x)
+        return Contains(x, self.set_term(text, env))
+
     def set_term (self, text, env):
         # {a, b, c} is FiniteSet(a, b, c) (and {} the empty set);
         # otherwise a term, e.g. Range(12).
@@ -622,6 +804,14 @@ class _Builder:
         if t == 'bot':
             return Bot
         if t in ('eq', 'ne'):
+            a, b = _set_tree(node[1]), _set_tree(node[2])
+            if self.is_set_expr(a, env, True) \
+               or self.is_set_expr(b, env, True):
+                # A = B of sets is ∀x. x ∈ A ↔ x ∈ B (Set.ext).
+                z, env2 = self.fresh_element(env, node)
+                e = ForAll(Lambda(z, Equivalent(self.member(a, z, env2),
+                                                self.member(b, z, env2))))
+                return e if t == 'eq' else neg(e)
             l, r = self.term(node[1], env), self.term(node[2], env)
             e = _matrix_eq(l, r)
             if isinstance(e, BooleanAtom) and (
@@ -631,8 +821,19 @@ class _Builder:
             # s ≠ t is ¬(s = t), as written with ¬.
             return e if t == 'eq' else neg(e)
         if t in ('in', 'notin'):
-            r = Contains(self.term(node[1], env), self.set_term(node[2], env))
+            tree = _set_tree(node[2])
+            if self.is_set_expr(tree, env):
+                r = self.member(tree, self.term(node[1], env), env)
+            else:
+                r = Contains(self.term(node[1], env),
+                             self.set_term(node[2], env))
             return r if t == 'in' else neg(r)
+        if t == 'subset':
+            # A ⊆ B is ∀x. x ∈ A → x ∈ B.
+            a, b = _set_tree(node[1]), _set_tree(node[2])
+            z, env2 = self.fresh_element(env, node)
+            return ForAll(Lambda(z, Implies(self.member(a, z, env2),
+                                            self.member(b, z, env2))))
         if t == 'some':
             if not self.pattern:
                 raise FormulaSyntaxError("…() is for patterns: %r" % node[1])
@@ -735,6 +936,10 @@ def parse_formula (text, symbols=None, predicates=None):
       * ?x is a metavariable (Wild), ?P(x) is PredApply(Wild("P"), x),
         and ?f(x) in a term is Apply(Wild("f"), x);
       * [expr] is any SymPy expression, e.g. [x < 3];
+      * x ∈ A of a set variable A is A(x), and x ∈ A ∪ B, A ∩ B, A ∖ B,
+        Aᶜ, {y | φ}, image(f, A), preimage(f, A), ∅, univ, A ⊆ B and
+        A = B of sets are read in membership (see facts.set_facts);
+        x ∈ S of a set of SymPy is Contains(x, S);
       * *φ is FrozenGoal(φ), the goal of a proofstate.
 
     ¬φ is neg(φ) = Implies(φ, Bot), and ∃ is fol.Exists.  A bound
@@ -764,9 +969,16 @@ def parse_formula (text, symbols=None, predicates=None):
     tree = _Parser(text).parse()
     symbols = _with_function_variables(text, symbols, predicates)
     b = _Builder(symbols, predicates)
+    b.set_vars = _set_vars_of(tree) - _sympy_sets(symbols)
     f = b.build(tree, {})
     _last_evaluated[:] = b.evaluated
     return f
+
+
+def _sympy_sets (symbols):
+    # The names in symbols that are SymPy's sets (Interval, S.Reals).
+    from sympy import Set
+    return {k for k, v in (symbols or {}).items() if isinstance(v, Set)}
 
 
 def _with_function_variables (text, symbols, predicates):

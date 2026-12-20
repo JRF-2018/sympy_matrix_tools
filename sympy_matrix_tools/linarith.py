@@ -21,7 +21,7 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
 
 from fractions import Fraction
 import itertools
@@ -57,7 +57,24 @@ def relation_hyps (r, negate=False, source=None):
     """The Hyp's of a relation r (of its negation with negate=True), or
     None if r is not a scalar relation <, <=, >, >= or = (the negation
     of = is not linear: None).  A relation a > b is b - a < 0 ...: the
-    expressions are e.g. a - b > 0."""
+    expressions are e.g. a - b > 0.  A premise x ∈ Interval(a, b)
+    (Contains) is its bounds (since 0.69.0), a <= x and x <= b (< for
+    an open end, none for an infinite one); its negation is not
+    linear (None)."""
+    from sympy import Contains, Interval, And
+    if isinstance(r, Contains) and isinstance(r.args[1], Interval):
+        if negate:
+            return None
+        src = r if source is None else source
+        hs = []
+        for q in And.make_args(r.args[1].as_relational(r.args[0])):
+            if q.has(S.Infinity, S.NegativeInfinity):
+                continue
+            h = relation_hyps(q, source=src)
+            if h is None:
+                return None
+            hs += h
+        return hs
     if not isinstance(r, Relational):
         return None
     if isinstance(r.lhs, MatrixExpr) or isinstance(r.rhs, MatrixExpr):

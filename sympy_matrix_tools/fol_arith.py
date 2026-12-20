@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
 
 import itertools
 import re
@@ -107,6 +107,71 @@ def _closer (name, prove, index, opts, uses, why):
     if index is not None:
         opts = list(opts) + ["index=%s" % _index_str(index)]
     return _tactic(proof, "%s(%s)" % (name, ", ".join(opts)), uses, index)
+
+
+def _propositional (f, atoms):
+    """f as a formula of SymPy's propositional logic: ∧ ∨ → ↔ ¬ ⊥ are
+    kept, the rest (P(x), x > 0, ∃y. ..., a ∀ in a premise) are atoms,
+    one Symbol for each up to the names of bound variables."""
+    from sympy import Or, Not, Equivalent
+    from sympy.logic.boolalg import BooleanTrue, BooleanFalse, \
+        true, false
+    from .logic_tools import alpha_key
+    if f is Bot or f == Bot:
+        return false
+    if isinstance(f, (BooleanTrue, BooleanFalse)):
+        return f
+    if isinstance(f, And):
+        return And(*[_propositional(a, atoms) for a in f.args])
+    if isinstance(f, Or):
+        return Or(*[_propositional(a, atoms) for a in f.args])
+    if isinstance(f, Not):
+        return Not(_propositional(f.args[0], atoms))
+    if isinstance(f, Implies):
+        *ps, c = f.args
+        return Implies(And(*[_propositional(a, atoms) for a in ps]),
+                       _propositional(c, atoms))
+    if isinstance(f, Equivalent):
+        return Equivalent(*[_propositional(a, atoms) for a in f.args])
+    k = alpha_key(f)
+    if k not in atoms:
+        atoms[k] = (Symbol("_p%d" % len(atoms)), f)
+    return atoms[k][0]
+
+
+def by_tauto (index=None):
+    """A step that proves subgoals that are propositional tautologies
+    (tauto of Lean): ∀xs. H → C where H → C holds for every truth
+    value of its atoms (P(x), x > 0, ∃y. ..., kept whole and compared
+    up to the names of bound variables), with ∧ ∨ → ↔ ¬ ⊥.  A ∀ in
+    the conclusion is taken off first (its variable is arbitrary).  It
+    is decided by SymPy's satisfiable on the negation, classically
+    (¬¬A → A, De Morgan).  For sets read in membership, A ∪ B = B ∪ A
+    or (A ∩ B)ᶜ = Aᶜ ∪ Bᶜ are such."""
+    from sympy import Not
+    from sympy.logic.inference import satisfiable
+    from .logic_tools import is_ForAll
+
+    def prove (z, i, x):
+        lvs, xprems, c = get_syms_prems_concl(x)
+        while is_ForAll(c):
+            c = c.arguments[0].expr
+        atoms = {}
+        f = Implies(And(*[_propositional(p, atoms) for p in xprems]),
+                    _propositional(c, atoms))
+        if len(atoms) > 20:
+            _failure[0] = "tauto: %d atoms, too many." % len(atoms)
+            return None
+        if satisfiable(Not(f)) is not False:
+            _failure[0] = "tauto: %s is not a propositional tautology " \
+                "(atoms: %s)." % (formula_str(x, turnstile=True), ", ".join(
+                    formula_str(a) for _, a in atoms.values()))
+            return None
+        return ["tauto: %s, a tautology in %d atoms (SymPy's "
+                "satisfiable)" % (formula_str(x, turnstile=True),
+                                  len(atoms))]
+    return _closer("tauto", prove, index, [], [],
+                   "tauto: no subgoal is a propositional tautology.")
 
 
 def _premise_hyps (xprems):

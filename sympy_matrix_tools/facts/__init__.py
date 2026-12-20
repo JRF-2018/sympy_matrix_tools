@@ -28,7 +28,7 @@ The terms are real numbers, as for by_linarith.  The packs:
                 the last term; sums.by_formula() proves a closed form
 """
 
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
 
 import random
 from sympy import Symbol, Lambda, Rational, Integer, Sum, Product, \
@@ -86,9 +86,12 @@ class Pack:
         return self._add(Theorem(name, statement, axiom=True, cite=cite,
                                  symbols=symbols), tags)
 
-    def lemma (self, name, statement, proof, tags=(), symbols=None):
-        """Add a lemma proved by proof (verified at once)."""
-        th = Theorem(name, statement, proof, symbols=symbols)
+    def lemma (self, name, statement, proof, tags=(), symbols=None,
+               cite=None):
+        """Add a lemma proved by proof (verified at once); cite, if
+        given, names the same theorem in a library (e.g. "Mathlib:
+        Set.Subset.trans")."""
+        th = Theorem(name, statement, proof, symbols=symbols, cite=cite)
         th.verify()
         return self._add(th, tags)
 
@@ -361,3 +364,4 @@ def _beta (f):
 from .real_facts import reals
 from .sum_facts import sums, by_formula, by_sum_congr
 from .nat_facts import nats, iterate
+from .set_facts import sets
