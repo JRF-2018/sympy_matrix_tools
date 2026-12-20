@@ -21,7 +21,7 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
 
 from fractions import Fraction
 import itertools
@@ -62,6 +62,25 @@ def relation_hyps (r, negate=False, source=None):
     an open end, none for an infinite one); its negation is not
     linear (None)."""
     from sympy import Contains, Interval, And
+    if isinstance(r, Contains) and not isinstance(r.args[1], Interval):
+        # x ∈ S.Naturals0, S.Naturals, S.Integers, Range(a, b, k), a
+        # finite set of numbers (since 0.71.0): the bounds of S (x >= 0,
+        # x >= 1, none, a <= x <= last, min <= x <= max); that x is an
+        # integer is integer_members (for by_omega).
+        if negate:
+            return None
+        b = set_bounds(r.args[1])
+        if b is None:
+            return None
+        x = r.args[0]
+        src = r if source is None else source
+        lo, hi = b
+        hs = []
+        if lo is not None:
+            hs.append(Hyp(x - lo, ">=", src))
+        if hi is not None:
+            hs.append(Hyp(hi - x, ">=", src))
+        return hs
     if isinstance(r, Contains) and isinstance(r.args[1], Interval):
         if negate:
             return None
@@ -101,6 +120,60 @@ def relation_hyps (r, negate=False, source=None):
         # not (e > 0) is -e >= 0; not (e >= 0) is -e > 0.
         e, k = -e, (">=" if k == ">" else ">")
     return [Hyp(e, k, src)]
+
+
+def set_bounds (S_):
+    """(lower, upper) bounds of a set of numbers of SymPy, None for no
+    bound, or None if it is not one of S.Naturals0, S.Naturals,
+    S.Integers, S.Rationals, S.Reals, a Range or a finite set of real
+    numbers."""
+    from sympy import Range, FiniteSet
+    if S_ == S.Naturals0:
+        return S.Zero, None
+    if S_ == S.Naturals:
+        return S.One, None
+    if S_ in (S.Integers, S.Rationals, S.Reals):
+        return None, None
+    if isinstance(S_, Range):
+        if not S_:
+            return None
+        lo, hi = S_.inf, S_.sup
+        return (lo if lo.is_finite else None,
+                hi if hi.is_finite else None)
+    if isinstance(S_, FiniteSet) and S_ and all(
+            a.is_number and a.is_extended_real for a in S_.args):
+        return S_.inf, S_.sup
+    return None
+
+
+def is_integer_set (S_):
+    """Whether every element of the set of SymPy S_ is an integer."""
+    from sympy import Range, FiniteSet
+    if S_ in (S.Naturals0, S.Naturals, S.Integers):
+        return True
+    if isinstance(S_, Range):
+        return S_.start.is_integer is True and (
+            S_.step.is_integer is True)
+    if isinstance(S_, FiniteSet):
+        return all(a.is_integer is True for a in S_.args)
+    return False
+
+
+def integer_members (exprs):
+    """The terms x of the premises x ∈ S (Contains) with S a set of
+    integers (S.Naturals0, S.Integers, Range, {0, 1}): integers for
+    by_omega, as Symbol("n", integer=True) is."""
+    from sympy import Contains
+    r = set()
+    for e in exprs:
+        if isinstance(e, Contains) and is_integer_set(e.args[1]):
+            r.add(e.args[0])
+    return r
+
+
+# The terms known to be integers by the premises (integer_members),
+# for the duration of a by_omega.
+known_integers = set()
 
 
 def linear_form (e):
@@ -417,7 +490,7 @@ def certificate_str (cert, hyps, show=str):
 # j), which check_derivation recomputes with SymPy.
 
 def _integer_atoms (coef):
-    return all(a.is_integer is True for a in coef)
+    return all(a.is_integer is True or a in known_integers for a in coef)
 
 
 def tighten (expr, kind):

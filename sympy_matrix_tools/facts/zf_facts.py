@@ -35,7 +35,7 @@ then by_tauto() or by_auto() finishes.
 axiom Un_iff: ∀A B x. x ∈ A ∪ B ↔ x ∈ A ∨ x ∈ B
 """
 
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
 
 from sympy import Symbol, Lambda, Implies, And, Or, Equivalent, Eq, \
     Basic, Set
@@ -96,6 +96,27 @@ _A("Inter_iff", "∀F x. x ∈ ⋂F ↔ (∃X. X ∈ F) ∧ (∀X. X ∈ F → x
 _A("Sigma_iff", "∀A B z. z ∈ A × B ↔ "
    "(∃a b. a ∈ A ∧ b ∈ B ∧ z = pair(a, b))")
 _A("extension", "∀A B. A = B ↔ A ⊆ B ∧ B ⊆ A")
+
+
+def _number_sets ():
+    # The sets of numbers of SymPy (sets of atoms) as subsets, ⊆ folded
+    # (from the memberships of the pack sets; since 0.71.0).
+    from ..fol import by_steps, by_auto
+    from .set_facts import sets
+    for name, a, b, rules in [
+            ("Nat_subset_Nat0", "S.Naturals", "S.Naturals0",
+             [sets.mem_nat0_of_mem_nat]),
+            ("Nat0_subset_Int", "S.Naturals0", "S.Integers",
+             [sets.mem_int_of_mem_nat0]),
+            ("Int_subset_Rat", "S.Integers", "S.Rationals",
+             [sets.mem_rat_of_mem_int]),
+            ("Rat_subset_Real", "S.Rationals", "S.Reals",
+             [sets.mem_real_of_mem_rat]),
+            ("Int_subset_Real", "S.Integers", "S.Reals",
+             [sets.mem_real_of_mem_int])]:
+        zf.lemma(name, "%s ⊆ %s" % (a, b),
+                 by_steps(by_mem_unfold(), by_auto(*rules)), symbols=ZF,
+                 cite="SymPy: %s.is_subset(%s)" % (a, b))
 
 
 def _is_zf_set (t):
@@ -261,3 +282,6 @@ def by_mem_unfold (index=None):
         return r
     return _tactic(proof, "mem_unfold(%s)" % (
         "" if index is None else "index=%r" % (index,)), [], index)
+
+
+_number_sets()

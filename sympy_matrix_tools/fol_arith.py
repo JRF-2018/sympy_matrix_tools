@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
 
 import itertools
 import re
@@ -929,6 +929,41 @@ def _omega_note (label, hyps, vals, steps):
             len(steps))
 
 
+def _member_runs (concl, ints):
+    """The runs (lists of Hyp's) of the negation of a conclusion x ∈ S
+    with S a set of integers of SymPy and x an integer (by SymPy or by
+    the premises, ints), or None (since 0.71.0): x < 0 for S.Naturals0,
+    x < 1 for S.Naturals, nothing for S.Integers; for a finite set (or
+    Range) of e1 < ... < ek, x < e1, x > ek and e_i < x < e_{i+1} for
+    each gap of more than 1 (a gap of 1 has no integer)."""
+    from sympy import S, Contains, Range, FiniteSet, StrictLessThan, \
+        StrictGreaterThan
+    from .linarith import Hyp, is_integer_set
+    if not isinstance(concl, Contains):
+        return None
+    x, S_ = concl.args
+    if not is_integer_set(S_) or not (x.is_integer is True or x in ints):
+        return None
+    def lt (a, b):
+        return Hyp(b - a, ">", ("negated", StrictLessThan(a, b)))
+    if S_ == S.Naturals0:
+        return [[lt(x, 0)]]
+    if S_ == S.Naturals:
+        return [[lt(x, 1)]]
+    if S_ == S.Integers:
+        return []
+    if isinstance(S_, Range) and not S_.size.is_finite:
+        return None
+    es = sorted(S_.args if isinstance(S_, FiniteSet) else list(S_))
+    if not es or len(es) > 1000:
+        return None
+    runs = [[lt(x, es[0])], [lt(es[-1], x)]]
+    for a, b in zip(es, es[1:]):
+        if b - a > 1:
+            runs.append([lt(a, x), lt(x, b)])
+    return runs
+
+
 def by_omega (*facts, index=None, max_rows=4000):
     """A step that proves a subgoal by linear arithmetic over the
     integers (omega of Lean): as by_linarith, but a relation whose
@@ -937,7 +972,12 @@ def by_omega (*facts, index=None, max_rows=4000):
     >= 1 and 2*n >= 1 to n >= 1, also at each step of the elimination.
     It proves n > 0 ⊢ n >= 1, which by_linarith does not.  It is not
     complete for the integers (no dark shadow).  The derivation is
-    checked again with SymPy; explain() shows the roundings."""
+    checked again with SymPy; explain() shows the roundings.
+
+    A premise x ∈ S with S.Naturals0, S.Naturals, S.Integers, a Range or
+    a finite set of integers makes x an integer and gives its bounds,
+    and a conclusion x ∈ S of such an S (x an integer) is proved by
+    refuting each part of its complement (since 0.71.0)."""
     parts = []
     def prove (z, i, x):
         if not parts:
@@ -947,20 +987,33 @@ def by_omega (*facts, index=None, max_rows=4000):
         for name, ps, rel in parts[0]:
             if not ps:
                 hyps += relation_hyps(rel)
-        runs = _negated_runs(concl)
+        from . import linarith as _la
+        ints = _la.integer_members(xprems)
+        runs = _member_runs(concl, ints)
+        if runs is None:
+            runs = _negated_runs(concl)
         if runs is None:
             return None
         notes = []
         label = formula_str(x, turnstile=True)
-        for extra in runs:
-            hs = hyps + extra
-            hs = hs + assumption_hyps([h.expr for h in hs])
-            hs = alpha_canonical(hs)
-            steps = omega_refute(hs, max_rows=max_rows)
-            vals = check_derivation(hs, steps) if steps else None
-            if vals is None:
-                return None
-            notes.append(_omega_note(label, hs, vals, steps))
+        save = set(_la.known_integers)
+        _la.known_integers |= ints
+        try:
+            for extra in runs:
+                hs = hyps + extra
+                hs = hs + assumption_hyps([h.expr for h in hs])
+                hs = alpha_canonical(hs)
+                steps = omega_refute(hs, max_rows=max_rows)
+                vals = check_derivation(hs, steps) if steps else None
+                if vals is None:
+                    return None
+                notes.append(_omega_note(label, hs, vals, steps))
+        finally:
+            _la.known_integers.clear()
+            _la.known_integers |= save
+        if ints:
+            notes.append("omega: integers by the premises: %s" % ", ".join(
+                sorted(str(a) for a in ints)))
         return notes
     return _closer("omega", prove, index, [th.name for th in facts],
                    list(facts), "no contradiction by linear arithmetic "

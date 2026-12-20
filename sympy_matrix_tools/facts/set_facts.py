@@ -27,7 +27,7 @@ that need the quantifiers.
 theorem subset_trans: ∀A B C. A ⊆ B ∧ B ⊆ C → A ⊆ C
 """
 
-__version__ = '0.69.0' # Time-stamp: <2026-12-20T13:36:33Z>
+__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
 
 from sympy import Symbol
 from . import Pack
@@ -97,3 +97,39 @@ sets.axiom("mem_Ioo_of", "∀a b x. [a < x] ∧ [x < b] → "
            symbols=_R)
 sets.axiom("mem_pair", "∀a b x. x ∈ {a, b} → x = a ∨ x = b",
            "Mathlib: Set.mem_insert_iff (→)", symbols=_R)
+
+# The sets of numbers of SymPy: ℕ ⊆ ℕ₀ ⊆ ℤ ⊆ ℚ ⊆ ℝ, as memberships
+# (by_omega proves the first two: it reads x ∈ S.Naturals0 as an integer
+# x >= 0, also in a conclusion), and the integers with their bounds.
+# With these, by_auto passes between the sets (x ∈ S.Naturals → x ∈
+# S.Reals).
+def _number_sets ():
+    from ..fol import by_omega
+    sets.lemma("mem_nat0_of_mem_nat",
+               "∀x. x ∈ S.Naturals → x ∈ S.Naturals0", by_omega(),
+               cite="Mathlib: PNat.val (ℕ+ ⊆ ℕ)")
+    sets.lemma("mem_int_of_mem_nat0",
+               "∀x. x ∈ S.Naturals0 → x ∈ S.Integers", by_omega(),
+               cite="Mathlib: Int.ofNat (ℕ ⊆ ℤ)")
+    sets.lemma("mem_nat0_of_int_nonneg",
+               "∀x. x ∈ S.Integers ∧ [x >= 0] → x ∈ S.Naturals0",
+               by_omega(), cite="Mathlib: Int.toNat_of_nonneg")
+    sets.lemma("mem_nat_of_int_pos",
+               "∀x. x ∈ S.Integers ∧ [x > 0] → x ∈ S.Naturals",
+               by_omega(), cite="Mathlib: Int.toNat_of_nonneg (0 < x)")
+
+
+_number_sets()
+sets.axiom("mem_rat_of_mem_int", "∀x. x ∈ S.Integers → x ∈ S.Rationals",
+           "Mathlib: Int.cast (ℤ ⊆ ℚ)")
+sets.axiom("mem_real_of_mem_rat", "∀x. x ∈ S.Rationals → x ∈ S.Reals",
+           "Mathlib: Rat.cast (ℚ ⊆ ℝ)")
+
+def _real_of ():
+    from ..fol import by_auto
+    sets.lemma("mem_real_of_mem_int", "∀x. x ∈ S.Integers → x ∈ S.Reals",
+               by_auto(sets.mem_rat_of_mem_int, sets.mem_real_of_mem_rat),
+               cite="Mathlib: Int.cast (ℤ ⊆ ℝ)")
+
+
+_real_of()

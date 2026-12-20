@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.71.0] - 2026-12-21
+
+### Added
+- `by_linarith` reads a premise `x ∈ S.Naturals0` (`x >= 0`),
+  `S.Naturals` (`x >= 1`), `Range(a, b)` and a finite set of numbers
+  (`min <= x <= max`).  For `by_omega` these and `x ∈ S.Integers` also
+  make `x` an integer (`explain()` says so), and `by_omega` proves a
+  conclusion `n ∈ S.Naturals0`, `n ∈ S.Naturals`, `n ∈ S.Integers`,
+  `n ∈ {3, 4, 5}` or `n ∈ Range(...)` of an integer `n` by refuting
+  each part of the complement.
+- The sets of numbers in the pack `sets`: `mem_nat0_of_mem_nat`,
+  `mem_int_of_mem_nat0`, `mem_nat0_of_int_nonneg`, `mem_nat_of_int_pos`
+  (proved by `by_omega`), `mem_rat_of_mem_int`, `mem_real_of_mem_rat`
+  (cited axioms), `mem_real_of_mem_int`; and in `zf` with `⊆` folded:
+  `Nat_subset_Nat0`, `Nat0_subset_Int`, `Int_subset_Rat`,
+  `Rat_subset_Real`, `Int_subset_Real`.
+
+
 ## [0.70.0] - 2026-12-20
 
 ### Added

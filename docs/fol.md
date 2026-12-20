@@ -897,7 +897,7 @@ rests on.  Terms are real numbers, as for `by_linarith`.
 | `by_polyrith()` | `polyrith` | the same, with `expr` found (polynomial coefficients up to `max_degree=2`) | the same |
 | `by_field_simp()` | `field_simp` | the conclusion without denominators; `b ≠ 0` remains as a subgoal unless positivity proves it | `together`, `expand` |
 | `by_gcongr()` | `gcongr` | `f(a) <= f(b)` from `a <= b` (sums, products with a common factor, numeric factors, powers, `exp`, `log`); the sign conditions by positivity | the monotonicity of these |
-| `by_omega()` | `omega` | linear arithmetic over the integers (atoms with `integer=True`) | `expand`, the rounding of `E >= 0` |
+| `by_omega()` | `omega` | linear arithmetic over the integers (atoms with `integer=True`, or `n ∈ S.Integers`, `S.Naturals0`, `Range(a, b)`, `{0, 1}` among the premises); also a conclusion `n ∈ S.Naturals0`, `n ∈ {3, 4, 5}` | `expand`, the rounding of `E >= 0` |
 
 ```python
 >>> from sympy import Symbol
@@ -1139,7 +1139,17 @@ is `A(x) ∨ Contains(x, Interval(0, 1))`).
     reason with).
   * `by_linarith` reads a premise `x ∈ Interval(a, b)` as its bounds
     (`a <= x`, `x <= b`, `<` at an open end), so `x ∈ Interval(0, 1) ∧
-    y ∈ Interval(0, 1) → [x + y <= 2]` is `by_linarith()`.  For an
+    y ∈ Interval(0, 1) → [x + y <= 2]` is `by_linarith()`.  Since
+    0.71.0 also `x ∈ S.Naturals0` (`x >= 0`), `S.Naturals` (`x >= 1`),
+    `Range(a, b)` and a finite set of numbers (their least and greatest
+    elements); for `by_omega` these (and `S.Integers`) also make `x` an
+    integer, and `by_omega` proves a conclusion `n ∈ S.Naturals0`, `n ∈
+    {3, 4, 5}` or `n ∈ Range(0, 10)` of an integer `n` by its bounds.
+  * The sets of numbers: `mem_nat0_of_mem_nat`, `mem_int_of_mem_nat0`,
+    `mem_nat0_of_int_nonneg`, `mem_nat_of_int_pos` (proved by
+    `by_omega`), `mem_rat_of_mem_int`, `mem_real_of_mem_rat` (cited
+    axioms) and `mem_real_of_mem_int` of `sets`: ℕ ⊆ ℕ₀ ⊆ ℤ ⊆ ℚ ⊆ ℝ, for
+    `by_auto`.  For an
     interval in the conclusion: `mem_Icc_of`, `mem_Ico_of`,
     `mem_Ioc_of`, `mem_Ioo_of` of `sets` (with `by_auto`, after the
     bounds are premises or `by_have`).
@@ -1216,6 +1226,14 @@ The pack `zf` has the rules of Isabelle/ZF with their names (`cite=`):
     `by_auto(exI)` when unification finds it.
   * Russell's paradox becomes a theorem: `{x ∈ A | ¬(x ∈ x)}` is not
     in `A`, so no set has every set as an element.
+  * The sets of numbers of SymPy are sets of atoms:
+    `{n ∈ S.Naturals0 | [n < 2]}`, `Pow(S.Naturals0)`, `A ⊆ S.Integers`
+    can be written, and `by_linarith`, `by_omega` read `n ∈
+    S.Naturals0` (see "Sets").  `zf` has `Nat_subset_Nat0`,
+    `Nat0_subset_Int`, `Int_subset_Rat`, `Rat_subset_Real`,
+    `Int_subset_Real` with `⊆` folded.  This ℕ is the set of SymPy's
+    numbers, not ω built in ZF: induction is `nat_induct` of `nats` on
+    a variable of numbers.
 
 ```python
 >>> from sympy_matrix_tools.facts import zf, ZF, by_mem_unfold

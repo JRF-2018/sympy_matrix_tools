@@ -474,7 +474,9 @@ sympy_matrix_tools", work as follows.
          Isabelle/ZF, `by_mem_unfold()` then `by_tauto()`/`by_auto()`,
          and `by_use("w")` for an `∃` goal (docs/fol.md, "Sets of ZF").
          A variable applied to itself (`x(x)`) is an error: write `x ∈
-         x` in ZF.  There are no inductive
+         x` in ZF.  `n ∈ S.Naturals0`, `S.Integers`, `Range(a, b)` and `{0, 1}`
+         give bounds to `by_linarith` and integers to `by_omega`, which
+         also proves such a membership; ℕ ⊆ ℤ ⊆ ℝ: `sets.mem_*`.  There are no inductive
          types: write one as a pack of axioms (constructors distinct
          and injective, cases, induction, recursive equations), as
          `facts.nats` does for ℕ.
