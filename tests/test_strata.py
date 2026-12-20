@@ -113,3 +113,42 @@ def test_apply_and_predapply_unify ():
                    symbols=ZF).verify()
     assert Theorem("c", "∀f x. f(x) = x + 1 → f(x) - 1 = x",
                    by_auto()).verify()
+
+
+def test_equal_heads_share_places ():
+    # mem2 = mem makes the places of mem2 those of mem (0.73.1).
+    with pytest.raises(FormulaSyntaxError, match="not stratified"):
+        parse_formula("mem2 = mem ∧ (∀A x. x ∈ A ↔ A(x)) ∧ "
+                      "(∀x. d(x) ↔ ¬mem2(x, x))", symbols=ZF)
+    assert stratify_problem(parse_formula(
+        "mem2 = mem ∧ (∀x. ¬mem2(x, x)) ∧ (∀x. ¬(x ∈ x))",
+        symbols=ZF)) is None
+
+
+def test_summary_through_a_chain ():
+    # L1 has mem(x, x) only in its proof; L2 uses L1 and has no
+    # mem(x, x); L3 uses L2 with the bridge: refused.
+    from sympy_matrix_tools.fol import by_steps, by_have
+    from sympy_matrix_tools.fol_arith import by_use
+    from sympy_matrix_tools.facts import zf
+    R = "{x ∈ A | ¬(x ∈ x)}"
+    l1 = Theorem("L1", "∀A. ¬(%s ∈ A)" % R, by_steps(
+        by_have("¬(%s ∈ %s)" % (R, R), by_auto(zf.CollectD2, forward=True)),
+        by_have("%s ∈ %s" % (R, R), by_auto(zf.CollectI)), by_auto()),
+        symbols=ZF)
+    l2 = Theorem("L2", "∀A. ∃R. ¬(R ∈ A)",
+                 by_steps(by_use(R), by_auto(l1)), symbols=ZF)
+    assert l2.verify()
+    l3 = Theorem("L3", "%s ∧ (∀x. T(x)) → ⊥" % BRIDGE, by_steps(
+        by_have("∀e. e ∈ T", by_auto()),
+        by_have("∃R. ¬(R ∈ T)", by_auto(l2)), by_auto()), symbols=ZF)
+    with pytest.raises(ProofError, match="not stratified"):
+        l3.verify()
+
+
+def test_predicate_is_not_a_term ():
+    # T(0) as a formula and T(0) as a number are not one thing for auto,
+    # though the Apply/PredApply unification of 0.73.0.
+    for st in ["T(0) = 1 → T(0)", "T(0) → T(0) = 1"]:
+        with pytest.raises(ProofError):
+            Theorem("mix", st, by_auto()).verify()

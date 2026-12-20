@@ -5,6 +5,21 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.73.1] - 2026-12-21
+
+### Fixed
+- The levels: an equation of two heads (`mem2 = mem`) now makes their
+  argument places and values one, so `mem2 = mem` with the bridge and
+  `¬mem2(x, x)` is refused (it was accepted, though no tactic could
+  rewrite the head; found by Gemini).
+
+### Added
+- Tests: the summary of levels through a chain of theorems (a lemma
+  with `mem(x, x)` only in its proof, used by a second, used with the
+  bridge by a third: refused), and that a predicate `T(0)` and a term
+  `T(0)` are not identified by `by_auto`.
+
+
 ## [0.73.0] - 2026-12-21
 
 ### Fixed

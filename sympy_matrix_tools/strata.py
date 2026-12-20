@@ -39,7 +39,7 @@ is stratified; mem then takes sets in both places, and an axiom that
 makes its second place a predicate (A(x)) is refused with it.
 """
 
-__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
+__version__ = '0.73.1' # Time-stamp: <2026-12-20T16:47:38Z>
 
 from itertools import count as _count
 from sympy import Basic, Lambda, Symbol, Tuple
@@ -216,7 +216,33 @@ class Strata:
 
     # Checking --------------------------------------------------------
 
+    def _close (self):
+        # Heads at one level have the same places and value: from f = g
+        # (mem2 = mem), the places of f and g are one (congruence;
+        # since 0.73.1).  Repeat until nothing changes.
+        keys = set(self.names) | set(self.parent) \
+            | {a for p in self.above for a in p}
+        while True:
+            seen = {}
+            changed = False
+            for k in keys:
+                if k[0] == "pos":
+                    sig = ("pos", self.find(k[1]), k[2])
+                elif k[0] == "ret":
+                    sig = ("ret", self.find(k[1]))
+                else:
+                    continue
+                if sig in seen:
+                    if self.find(seen[sig]) != self.find(k):
+                        self.union(seen[sig], k)
+                        changed = True
+                else:
+                    seen[sig] = k
+            if not changed:
+                return
+
     def _graph (self):
+        self._close()
         edges = {}
         for h, a in self.above:
             edges.setdefault(self.find(h), set()).add(self.find(a))
@@ -285,6 +311,7 @@ class Strata:
         path), as a frozenset of ("eq", a, b) and ("gt", a, b)."""
         if self._summary is not None:
             return self._summary
+        self._close()
         keys = [k for k in set(self.names) | set(self.parent)
                 | {a for p in self.above for a in p} if _global(k)]
         cls = {}

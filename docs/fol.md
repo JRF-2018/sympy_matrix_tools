@@ -1216,7 +1216,8 @@ value; a constant (an undefined function such as `iterate`, `Un`, or
 a free symbol applied such as `mem`) has the same levels at every use
 in a proof (it is monomorphic); the two sides of each equation have
 the same level (`=` is not one constant: `f = g` of functions and `x =
-y` of individuals can be in one proof); arithmetic has level 0;
+y` of individuals can be in one proof), and heads that are equal
+(`mem2 = mem`) have the same places and value; arithmetic has level 0;
 `λx. t` is above `x` and `t`; each binder has its own variables.
 
 A formula without such levels is refused when it is read and when it
