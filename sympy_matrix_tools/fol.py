@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.72.0' # Time-stamp: <2026-12-20T15:54:36Z>
 
 import itertools
 import re
@@ -217,6 +217,16 @@ def _run_steps (tactic, z, path, verbose, last):
         return z, None
     _failure[0] = None
     y = tactic(z)
+    if y is not None:
+        # Whatever the tactic did, its result must be stratified (no
+        # x(x), also through an instance or a rewriting; since 0.72.0).
+        from .strata import stratify_problem
+        sp_ = stratify_problem(y)
+        if sp_ is not None:
+            _failure[0] = "%s made a formula that is not stratified: %s " \
+                "(a variable applied to itself, Russell's paradox)." % (
+                    getattr(tactic, 'desc', '?'), sp_)
+            y = None
     if y is not None and collapsed(z, y):
         _failure[0] = "%s made a subgoal False." % getattr(tactic, 'desc',
                                                           '?')
@@ -334,6 +344,8 @@ class Theorem:
         _check_bound_shapes(name, statement)
         # The statement as written, for printing.
         self.given = statement
+        from .strata import check_stratified
+        check_stratified(statement, "the statement of %s" % name)
         self.statement = and_implication_normal_form(statement)
         # The statement with the names of the outer variables given by
         # the user (self.statement may rename s2 to s).

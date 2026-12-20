@@ -1206,6 +1206,22 @@ applied to itself (`x(x)`) is an error, also when a substitution would
 make it: with the predicates as sets, `∃R. ∀x. R(x) ↔ ¬x(x)` was
 provable (smt has no types).
 
+Since 0.72.0 this is a check of levels (strata), which holds whatever
+rule makes the formula (sympy_matrix_tools.strata): from their uses,
+each variable gets a level as in a simple type theory.  An application
+`h(a1, ..., an)` of a variable has level 0 and `h` is above each `ai`;
+the sides of an equation have the same level; a term that is not a
+variable (`iterate(T, n, x)`, `A ∪ B`, `x + 1`) has level 0, whatever
+its arguments; `λx. t` is above `x` and `t`.  A formula without such
+levels is refused when it is read, when it is the statement of a
+Theorem (an instance, a cut, ...), and when a step of a proof makes
+it; `auto` does not take such a step.  So `x(x)` cannot come back
+through an instance (`∀P. ∃R. ∀x. R(x) ↔ ¬P(x, x)` at `P := λa b.
+a(b)`), a rewriting (`iterate(T, 0, x) = x` at `x := T` in
+`T(iterate(T, 0, T))`) or a unification, nor Curry's paradox through
+a λ-term.  In ZF, sets are individuals and `x ∈ x` is the constant
+predicate `mem`, so the check does not bother it.
+
 The pack `zf` has the rules of Isabelle/ZF with their names (`cite=`):
 `subsetI`, `subsetD`, `equalityI`, `UnI1`, `UnI2`, `UnE`, `IntI`,
 `IntD1`, `DiffI`, `PowI`, `PowD`, `CollectI`, `CollectD1`,

@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.71.1' # Time-stamp: <2026-12-20T15:28:09Z>
+__version__ = '0.72.0' # Time-stamp: <2026-12-20T15:54:36Z>
 
 import re
 import itertools
@@ -1115,6 +1115,14 @@ def parse_formula (text, symbols=None, predicates=None):
             "give Russell's paradox; smt has no types).  For sets of "
             "sets, use the sets of facts.zf (x ∈ x is a formula there)."
             % sa[0])
+    from .strata import stratify_problem
+    p = stratify_problem(f)
+    if p is not None:
+        raise FormulaSyntaxError(
+            "the formula is not stratified: %s (a variable would be "
+            "applied to itself through equations: Russell's paradox; smt "
+            "has no types).  For sets of sets, use the sets of facts.zf."
+            % p)
     return f
 
 

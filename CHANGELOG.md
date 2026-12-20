@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.72.0] - 2026-12-21
+
+### Fixed
+- Soundness: `x(x)` could still be made indirectly, by an instance
+  (`∀P. ∃R. ∀x. R(x) ↔ ¬P(x, x)` at `P := λa b. a(b)` gave Russell's
+  set) or a rewriting (`iterate(T, 0, x) = x` at `x := T` gave
+  `T(T)`).  A check of levels (strata) now gives each variable a level
+  from its uses, as a simple type theory would, and refuses a formula
+  without them where it is read, as the statement of a Theorem
+  (instances, cut, discharge) and after every step of a proof; `auto`
+  does not take such a step.  It holds whatever rule made the formula.
+
+### Added
+- `sympy_matrix_tools.strata`: `stratify_problem(f)` (None, or why
+  not, e.g. "T above T"), `check_stratified(f)` and
+  `StratificationError`.
+
+
 ## [0.71.1] - 2026-12-21
 
 ### Fixed

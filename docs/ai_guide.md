@@ -473,7 +473,9 @@ sympy_matrix_tools", work as follows.
          of ZF: `symbols=ZF`, the pack `zf` with the rules of
          Isabelle/ZF, `by_mem_unfold()` then `by_tauto()`/`by_auto()`,
          and `by_use("w")` for an `∃` goal (docs/fol.md, "Sets of ZF").
-         A variable applied to itself (`x(x)`) is an error: write `x ∈
+         A variable applied to itself (`x(x)`), directly or through
+         equations, instances or rewritings, is an error ("not
+         stratified"): write `x ∈
          x` in ZF.  `n ∈ S.Naturals0`, `S.Integers`, `Range(a, b)` and `{0, 1}`
          give bounds to `by_linarith` and integers to `by_omega`, which
          also proves such a membership; ℕ ⊆ ℤ ⊆ ℝ: `sets.mem_*`.  There are no inductive
