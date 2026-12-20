@@ -1102,7 +1102,10 @@ True
     `T(a)` and `iterate(T, n, x)`, is one variable `T` (since 0.68.0;
     before, `T(a)` of a free `T` was SymPy's function `T`, another
     thing).  A rule `∀T. M(T) ∧ T(y) = y → ...` applies under
-    quantifiers (`M(T) → ∀y. ...`) too.
+    quantifiers (`M(T) → ∀y. ...`) too.  Leave such a `T` out of
+    `symbols`: `T = Function("T")` there cannot be an argument
+    (`iterate(T, n, x)`), and it is an error that says so (since
+    0.71.1).
 
 ### Sets
 

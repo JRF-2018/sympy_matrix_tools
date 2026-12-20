@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.71.1' # Time-stamp: <2026-12-20T15:28:09Z>
 """Tests of by_sum_congr (Finset.sum_congr), the pack nats (induction
 and iterates of a function) and what came with them (0.68.0)."""
 
@@ -170,3 +170,14 @@ def test_function_variable_bare_and_applied_in_a_rule ():
     with pytest.raises(ProofError) as e:
         th.verify()
     assert "⊢ M(T)" in str(e.value)       # η-reduced, not M(λu. T(u))
+
+
+def test_function_in_symbols_written_bare ():
+    # T = Function("T") in symbols cannot be an argument (0.71.1): a
+    # clear error that says to leave T out of symbols.
+    from sympy_matrix_tools.logic_parser import FormulaSyntaxError
+    from sympy_matrix_tools.facts import iterate
+    with pytest.raises(FormulaSyntaxError, match="leave T out of symbols"):
+        parse_formula("∀n x. iterate(T, n, x) = T(x)",
+                      symbols={"T": Function("T", real=True),
+                               "iterate": iterate})

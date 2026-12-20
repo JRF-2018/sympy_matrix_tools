@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.71.1' # Time-stamp: <2026-12-20T15:28:09Z>
 
 import re
 import itertools
@@ -1151,7 +1151,19 @@ def _with_function_variables (text, symbols, predicates):
     import sympy
     names = set(re.findall(r'(?<![\w.?])([A-Za-z_][A-Za-z0-9_]*)', text))
     add = {}
+    from sympy.core.function import UndefinedFunction
     for n in names:
+        if symbols and isinstance(symbols.get(n), UndefinedFunction) \
+           and re.search(r'(?<![\w.?])%s\b(?!\s*\()' % re.escape(n), text):
+            # T = Function("T") of symbols written bare, iterate(T, n, x):
+            # SymPy refuses a function as an argument (since 0.71.1).
+            raise FormulaSyntaxError(
+                "%s is written bare (as an argument, e.g. iterate(%s, n, x)) "
+                "but symbols has %s = Function(%r), which SymPy does not "
+                "take as an argument.  For a function variable, leave %s "
+                "out of symbols: a name both applied and bare is a "
+                "function variable, %s(a) is Apply(%s, a)." % (
+                    n, n, n, n, n, n, n))
         if (symbols and n in symbols) or (predicates and n in predicates) \
            or hasattr(sympy, n) or n in ('Bot', 'True', 'False', 'Q',
                                          'ALL', 'EX'):

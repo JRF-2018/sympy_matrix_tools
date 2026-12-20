@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.71.1] - 2026-12-21
+
+### Fixed
+- A function `T = Function("T")` in `symbols` written bare, as an
+  argument (`iterate(T, n, x)`), gave SymPy's TypeError "expecting an
+  expression, not UndefinedFunction"; it is now a `FormulaSyntaxError`
+  that says to leave `T` out of `symbols` (then `T` is a function
+  variable, applied and bare).
+
+
 ## [0.71.0] - 2026-12-21
 
 ### Added
