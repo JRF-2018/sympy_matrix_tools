@@ -8,7 +8,7 @@ fol (ForAll, Exists, Implies, And, Or, Bot, PredApply, Wild).
 
 See docs/fol.md.
 """
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 import re
 import itertools
@@ -762,10 +762,37 @@ def parse_formula (text, symbols=None, predicates=None):
     Q.ForAll(Lambda(A, Implies(Implies(Implies(A, Bot), Bot), A)))
     """
     tree = _Parser(text).parse()
+    symbols = _with_function_variables(text, symbols, predicates)
     b = _Builder(symbols, predicates)
     f = b.build(tree, {})
     _last_evaluated[:] = b.evaluated
     return f
+
+
+def _with_function_variables (text, symbols, predicates):
+    """symbols with Symbol(name) for each free name of text that is
+    both applied, T(a), and written bare, iterate(T, n, x): as when it
+    is bound (∀T. ...), T(a) is then Apply(T, a), the same T as the
+    bare one.  Before 0.68.0, T(a) was SymPy's function T, another
+    thing than the Symbol T.  Names that SymPy knows (exp, Sum, ...)
+    are left alone."""
+    import sympy
+    names = set(re.findall(r'(?<![\w.?])([A-Za-z_][A-Za-z0-9_]*)', text))
+    add = {}
+    for n in names:
+        if (symbols and n in symbols) or (predicates and n in predicates) \
+           or hasattr(sympy, n) or n in ('Bot', 'True', 'False', 'Q',
+                                         'ALL', 'EX'):
+            continue
+        applied = re.search(r'(?<![\w.?])%s\s*\(' % re.escape(n), text)
+        bare = re.search(r'(?<![\w.?])%s\b(?!\s*\()' % re.escape(n), text)
+        if applied and bare:
+            add[n] = Symbol(n)
+    if not add:
+        return symbols
+    r = dict(symbols or {})
+    r.update(add)
+    return r
 
 
 # The equations of the last parse_formula that SymPy computed to True

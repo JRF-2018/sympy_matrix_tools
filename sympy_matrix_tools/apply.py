@@ -7,7 +7,7 @@ used for predicates with any number of arguments.
 
 See docs/wild_apply.md.
 """
-__version__ = '0.11.0' # Time-stamp: <2026-11-30T10:50:46Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 from sympy import Expr, MatrixExpr, AppliedPredicate, Lambda,\
     sympify, Wild, Dummy
@@ -23,6 +23,10 @@ class Apply (Expr):
         lmd = sympify(lmd)
         if isinstance(lmd, Lambda) or callable(lmd):
             return lmd(*args, **kwargs)
+        # A lifted metavariable with no parameters, ?T(), given a
+        # value that is not a Lambda (η, hounif): the value itself.
+        if not args and not isinstance(lmd, Wild):
+            return lmd
         return Expr.__new__(cls, lmd, *args, **kwargs)
 
     def _eval_is_commutative (self):

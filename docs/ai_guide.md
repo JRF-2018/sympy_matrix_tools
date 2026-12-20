@@ -460,6 +460,10 @@ sympy_matrix_tools", work as follows.
          log(_)")`), or simplify with them (`by_simp()`, which also
          uses conditional ones such as `log_mul` where the premises
          give `x > 0`; `by_simp_only("h1", ...)` for `simp only`).
+         Sums compared term by term: `by_sum_congr(tac)`
+         (`Finset.sum_congr`).  Induction on ℕ and iterates `iterate(T,
+         n, x)` (`T^[n] x`): the pack `nats`.  A library theorem without
+         a proof here: an axiom with `cite=`.
          Do not write such facts as new axioms when a pack has them:
          `explain()` then shows their sources (`cited:`).
   3. **Build up from small lemmas.**  For a long argument, follow the

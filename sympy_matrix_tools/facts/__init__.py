@@ -28,7 +28,7 @@ The terms are real numbers, as for by_linarith.  The packs:
                 the last term; sums.by_formula() proves a closed form
 """
 
-__version__ = '0.65.0' # Time-stamp: <2026-12-18T05:08:27Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 import random
 from sympy import Symbol, Lambda, Rational, Integer, Sum, Product, \
@@ -226,7 +226,8 @@ def _sample (kind, rng):
 def _truth (f, tol=1e-9):
     """True, False or None (not decided) of a closed formula, computed
     numerically; a premise ∀i. C → P is computed for the integers i in
-    -1..8 (enough for the sums of the checks)."""
+    -6..8 (enough for the sums of the checks, whose bounds are in
+    -3..5)."""
     if f is true or f == True:
         return True
     if f is false or f == False:
@@ -236,7 +237,7 @@ def _truth (f, tol=1e-9):
         vs = lam.signature
         if len(vs) != 1:
             return None
-        for k in range(-1, 9):
+        for k in range(-6, 9):
             t = _truth(lam.expr.xreplace({vs[0]: Integer(k)}), tol)
             if t is not True:
                 return t
@@ -296,25 +297,35 @@ def check_numerically (th, trials=40, seed=0, return_values=None):
         if good >= trials:
             break
         vals = {v: _sample(kinds[v], rng) for v in vs}
+        # Sometimes a function the same as an earlier one, for premises
+        # such as ∀i. f(i) = g(i) (sum_congr).
+        fs = [v for v in vs if kinds[v] == "function"]
+        for j in range(1, len(fs)):
+            if rng.random() < 0.3:
+                vals[fs[j]] = vals[fs[rng.randrange(j)]]
+        body = th.statement
+        if is_ForAll(body):
+            lam = body.arguments[0]
+            body = lam.expr
+        # The premises apart before the values: a false premise would
+        # make P → C True as a whole, counted as a check (before
+        # 0.68.0).
+        parts = [body]
+        if isinstance(body, Implies):
+            parts = list(body.args)
+            parts = sum([list(p.args) if isinstance(p, And) else [p]
+                         for p in parts[:-1]], []) + [parts[-1]]
+        # By name: the variables inside a quantified premise may be
+        # other Symbol's of the same name.
+        byname = {str(v.name): t for v, t in vals.items()}
         try:
-            body = th.statement
-            if is_ForAll(body):
-                lam = body.arguments[0]
-                body = lam.expr
-            # By name: the variables inside a quantified premise may be
-            # other Symbol's of the same name.
-            byname = {str(v.name): t for v, t in vals.items()}
-            body = body.xreplace({a: byname[str(a.name)]
-                                  for a in body.atoms(Symbol)
-                                  if str(a.name) in byname})
-            body = _beta(body)
+            parts = [_beta(q.xreplace({a: byname[str(a.name)]
+                                       for a in q.atoms(Symbol)
+                                       if str(a.name) in byname}))
+                     for q in parts]
         except Exception:
             continue
-        ps, c = ([], body)
-        if isinstance(body, Implies):
-            ps, c = list(body.args[:-1]), body.args[-1]
-            ps = sum([list(p.args) if isinstance(p, And) else [p]
-                      for p in ps], [])
+        ps, c = parts[:-1], parts[-1]
         pt = [_truth(p) for p in ps]
         if not all(t is True for t in pt):
             continue
@@ -348,4 +359,5 @@ def _beta (f):
 
 # The packs (after Pack, which they use).
 from .real_facts import reals
-from .sum_facts import sums, by_formula
+from .sum_facts import sums, by_formula, by_sum_congr
+from .nat_facts import nats, iterate

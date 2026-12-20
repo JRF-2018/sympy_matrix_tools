@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 import re
 import functools
@@ -658,12 +658,26 @@ def _contract_double_lift (z, exclude=()):
                          for a in z.args])
 
 
-def _lift_wild (z, symbols, exclude=()):
+def _wild_arities (z):
+    # The number of arguments of the metavariables applied in z (?T of
+    # ?T(u)), for their bare occurrences (M(?T)).
+    r = {}
+    for a in z.atoms(Apply):
+        f = a.function
+        if isinstance(f, Wild) and not isinstance(a, MatApply):
+            r.setdefault(f, len(a.arguments))
+    return r
+
+
+def _lift_wild (z, symbols, exclude=(), arities=None):
     exclude = set(exclude)
+    if arities is None:
+        arities = _wild_arities(z) if symbols else {}
     
     if isinstance(z, Apply) and z.function.is_Symbol and z.function.is_Wild \
        and z.function not in exclude:
-        args = tuple([_lift_wild(x, symbols, exclude=exclude)
+        args = tuple([_lift_wild(x, symbols, exclude=exclude,
+                                 arities=arities)
                       for x in z.arguments]) + tuple(symbols)
         if isinstance(z, MatApply):
             return MatApply(*z.shape, z.function, *args)
@@ -672,12 +686,22 @@ def _lift_wild (z, symbols, exclude=()):
         if z.is_Matrix:
             # The metavariables in its shape are lifted too (?M of shape
             # (?k + 1)×(?k + 1) is ?M(x) of shape (?k(x) + 1)×...).
-            shape = [_lift_wild(sympify(n), symbols, exclude=exclude)
+            shape = [_lift_wild(sympify(n), symbols, exclude=exclude,
+                                arities=arities)
                      for n in z.shape]
             return MatApply(*shape, Wild(z.name, exclude=z.exclude),
                             *symbols)
         if is_symbol_boolean(z):
             return PredApply(Wild(z.name, exclude=z.exclude), *symbols)
+        if arities.get(z):
+            # A function variable bare, M(?T), where ?T(u) is ?T(u, x):
+            # λu. ?T(u, x) (since 0.68.0; it was ?T(x), of another
+            # arity).
+            from sympy import Dummy
+            us = tuple(Dummy("u%d" % j) for j in range(arities[z]))
+            return Lambda(us, Apply(Wild(z.name, exclude=z.exclude,
+                                         **z.assumptions0),
+                                    *(us + tuple(symbols))))
         # It keeps the assumptions (?k(x) of a nonnegative k).
         return Apply(Wild(z.name, exclude=z.exclude, **z.assumptions0),
                      *symbols)
@@ -694,7 +718,8 @@ def _lift_wild (z, symbols, exclude=()):
                 ws = [w for w in Tuple(*x.shape).free_symbols
                       if w.is_Wild and w not in exclude and w not in b]
                 if ws:
-                    ren[x] = reshape(x, {w: _lift_wild(w, symbols, exclude)
+                    ren[x] = reshape(x, {w: _lift_wild(w, symbols, exclude,
+                                                       arities)
                                          for w in ws})
         if ren:
             # Without evaluation: Eq(M, ZeroMatrix(?k + 1, ...)) would
@@ -704,11 +729,11 @@ def _lift_wild (z, symbols, exclude=()):
         b = set(z.bound_symbols)
         f = z.free_symbols & b
         for x in f:
-            inv[x] = _lift_wild(x, symbols, exclude)
+            inv[x] = _lift_wild(x, symbols, exclude, arities)
         exclude = exclude | b
     return \
         construct_term(z.func,
-                       *[_lift_wild(a, symbols, exclude)
+                       *[_lift_wild(a, symbols, exclude, arities)
                          for a in z.args]).subs(inv)
 
 

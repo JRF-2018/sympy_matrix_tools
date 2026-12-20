@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -226,9 +226,19 @@ def _solve_pattern (p, t, sigma, local):
         a, o.name if hasattr(o, 'name') else 'x'))
     xs = tuple(dx[a] for a in p.arguments)
     body = t.xreplace(dx)
+    value = Lambda(xs, body)
+    # η: λxs. F(xs) is F (since 0.68.0), so that ?T(c) and T(c) give
+    # ?T := T, the T of M(T) elsewhere.  With no arguments, ?T() (a
+    # bare function variable ?T, lifted over nothing) is t itself, so
+    # that ?T(y) elsewhere is t(y) (λ(). T applied to y was an error).
+    if not xs and not getattr(p, 'is_Matrix', False):
+        value = t
+    elif isinstance(body, Apply) and tuple(body.arguments) == xs \
+       and not body.function.free_symbols & set(xs) \
+       and not getattr(p, 'is_Matrix', False):
+        value = body.function
     # Symbols in local but not in the arguments must not appear.
-    r = _bind(p.function, Lambda(xs, body), sigma,
-              local - set(p.arguments))
+    r = _bind(p.function, value, sigma, local - set(p.arguments))
     if r is not None and getattr(p, 'is_Matrix', False) \
        and getattr(t, 'is_Matrix', False):
         # ?M(x) of shape (?k(x) + 1)×...: the shape of the value.
@@ -273,6 +283,23 @@ def _unify (s, t, sigma, local):
 
     if isinstance(s, Lambda) or isinstance(t, Lambda):
         if not (isinstance(s, Lambda) and isinstance(t, Lambda)):
+            # η: a function F is λxs. F(xs) (a function variable bare,
+            # M(T), against λu. ?T(u, x) of a lifted rule).
+            a, b = (s, t) if isinstance(s, Lambda) else (t, s)
+            if b.is_Symbol and not isinstance(b, Wild) \
+               and not getattr(b, 'is_Matrix', False) \
+               and not b.is_Boolean:
+                # The bodies at fresh variables (a Lambda λxs. b(xs)
+                # would be η-reduced back to b by _subst).
+                sd = fresh_symbols(a.signature, lambda v, o: make_dummy(
+                    v, getattr(o, 'name', 'u')))
+                ds = tuple(sd[v] for v in a.signature)
+                try:
+                    ab = a.expr.xreplace(sd)
+                except TypeError:
+                    return
+                yield from _unify(ab, Apply(b, *ds), sigma,
+                                  local | set(ds))
             return
         # Not args, because Lambda(x, x) is IdentityFunction with no args.
         sv, tv = s.signature, t.signature

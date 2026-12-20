@@ -14,7 +14,7 @@ have any name: sums equal up to the names of their indices are equal
 axiom sum_succ: ∀f n. Sum(f(i), (i, 1, n + 1)) = Sum(f(i), (i, 1, n)) + f(n + 1)
 """
 
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 from sympy import Sum, Equality, expand, cancel, Integer, Symbol
 from . import Pack
@@ -24,20 +24,22 @@ sums = Pack("sums")
 # The bounds n and k are integers (n : ℕ in Mathlib): a goal's n must be
 # Symbol("n", integer=True) for the lemmas to apply (as for
 # by_formula), and n*exp(x) is not taken for Sum(c, (i, 1, n)).
-_INT = {"n": Symbol("n", integer=True), "k": Symbol("k", integer=True)}
+_INT = {"n": Symbol("n", integer=True), "k": Symbol("k", integer=True),
+        "m": Symbol("m", integer=True)}
 
 
 def _A (name, statement, cite, tags=()):
     return sums.axiom(name, statement, cite, tags=tags, symbols=_INT)
 
 
-_A("sum_add", "∀f g n. Sum(f(i) + g(i), (i, 1, n)) = "
-   "Sum(f(i), (i, 1, n)) + Sum(g(i), (i, 1, n))",
+# The linearity holds for any bounds m and n (Karr's convention).
+_A("sum_add", "∀f g m n. Sum(f(i) + g(i), (i, m, n)) = "
+   "Sum(f(i), (i, m, n)) + Sum(g(i), (i, m, n))",
    "Mathlib: Finset.sum_add_distrib")
-_A("sum_sub", "∀f g n. Sum(f(i) - g(i), (i, 1, n)) = "
-   "Sum(f(i), (i, 1, n)) - Sum(g(i), (i, 1, n))",
+_A("sum_sub", "∀f g m n. Sum(f(i) - g(i), (i, m, n)) = "
+   "Sum(f(i), (i, m, n)) - Sum(g(i), (i, m, n))",
    "Mathlib: Finset.sum_sub_distrib")
-_A("mul_sum", "∀c f n. Sum(c*f(i), (i, 1, n)) = c*Sum(f(i), (i, 1, n))",
+_A("mul_sum", "∀c f m n. Sum(c*f(i), (i, m, n)) = c*Sum(f(i), (i, m, n))",
    "Mathlib: Finset.mul_sum (←)", tags=("simp",))
 _A("sum_const", "∀c n. Sum(c, (i, 1, n)) = n*c",
    "Mathlib: Finset.sum_const, card_range", tags=("simp",))
@@ -56,6 +58,21 @@ _A("sum_lt_sum", "∀f g n k. (∀i. [1 <= i] ∧ [i <= n] → [f(i) <= g(i)]) "
    "∧ [1 <= k] ∧ [k <= n] ∧ [f(k) < g(k)] → "
    "[Sum(f(i), (i, 1, n)) < Sum(g(i), (i, 1, n))]",
    "Mathlib: Finset.sum_lt_sum")
+
+
+# Sums that agree term by term (Finset.sum_congr); see by_sum_congr.
+# On a range m..n, m <= n + 1 is needed: for n < m - 1, SymPy's sum is
+# minus the sum over n + 1..m - 1 (Karr's convention), outside m..n.
+_A("sum_congr", "∀f g m n. (∀i. f(i) = g(i)) → "
+   "Sum(f(i), (i, m, n)) = Sum(g(i), (i, m, n))",
+   "Mathlib: Finset.sum_congr")
+_A("sum_congr_on", "∀f g m n. [m <= n + 1] ∧ (∀i. [m <= i] ∧ [i <= n] → "
+   "f(i) = g(i)) → Sum(f(i), (i, m, n)) = Sum(g(i), (i, m, n))",
+   "Mathlib: Finset.sum_congr")
+_A("sum_le_sum_on", "∀f g m n. [m <= n + 1] ∧ (∀i. [m <= i] ∧ "
+   "[i <= n] → [f(i) <= g(i)]) → "
+   "[Sum(f(i), (i, m, n)) <= Sum(g(i), (i, m, n))]",
+   "Mathlib: Finset.sum_le_sum")
 
 
 def _formula_parts (concl):
@@ -125,3 +142,130 @@ def by_formula (index=None):
                 "expansion" % (formula_str(x, turnstile=True), n, why)]
     return _closer("sum_formula", prove, index, [], [sums.sum_succ],
                    "sum formula failed.")
+
+
+def _sum_terms (side, k):
+    """The terms of side, a sum of c*Sum(f(i), (i, m, n)) (or 0), as
+    (c*f(k), (m, n)) with the index renamed to k; None if a term has
+    no sum, or more than one."""
+    from sympy import Add, Mul
+    r = []
+    for t in Add.make_args(side):
+        if t == 0:
+            continue
+        fs = Mul.make_args(t)
+        ss = [f for f in fs if isinstance(f, Sum)]
+        if len(ss) != 1 or len(ss[0].limits) != 1 \
+           or len(ss[0].limits[0]) != 3:
+            return None
+        s = ss[0]
+        c = Mul(*[f for f in fs if f is not s])
+        i, m, n = s.limits[0]
+        r.append((c * s.function.xreplace({i: k}), (m, n)))
+    return r
+
+
+def by_sum_congr (by=None, index=0, on=False):
+    """A step for an equation or inequality between sums of the same
+    range (Finset.sum_congr of Lean): each side is a sum of terms
+    c*Sum(f(i), (i, m, n)) (or 0), with the same m and n.  The constant
+    factors are moved in (mul_sum) and the sums added (sum_add), and
+    the subgoal becomes the relation of the summands at a new integer
+    index k: for an equation, ∀k. F(k) = G(k) (sum_congr), and with
+    on=True or for <= and >=, ∀k. [m <= k] ∧ [k <= n] → F(k) <= G(k)
+    with the subgoal m <= n + 1 (sum_congr_on, sum_le_sum_on; SymPy's
+    sums are not empty for n < m - 1).  by, a tactic (e.g.
+    by_linear_combination()), proves the summands' relation at once;
+    m <= n + 1 is tried by linarith.  It rests on the axioms of sums
+    (explain() lists those used)."""
+    from sympy import Add, Le, Ge, Eq, And, Implies, Lambda
+    from sympy.core.relational import Relational
+    from ..fol import ForAll, _failure, _pick, _tactic, _notes, _solves, \
+        _index_opt, by_linarith, by_omega
+    from .. import fol as _fol
+    from ..fol_arith import _replace, _first
+    from ..logic_tools import get_syms_prems_concl, formula_str
+
+    def fresh_k (x):
+        used = {str(v.name) for v in x.atoms(Symbol)}
+        j = 0
+        while ("k" if j == 0 else "k%d" % j) in used:
+            j += 1
+        return Symbol("k" if j == 0 else "k%d" % j, integer=True)
+
+    def proof (z):
+        i = _pick(z, index)
+        if i is None:
+            return None
+        x = get_syms_prems_concl(z)[1][i]
+        lvs, xprems, c = get_syms_prems_concl(x)
+        if not isinstance(c, Relational) or c.rel_op not in (
+                "==", "<=", ">="):
+            _failure[0] = "sum_congr: the conclusion %s is not an " \
+                "equation, <= or >= (for < see sum_lt_sum)." % c
+            return None
+        k = fresh_k(x)
+        ls, rs = _sum_terms(c.lhs, k), _sum_terms(c.rhs, k)
+        if ls is None or rs is None:
+            _failure[0] = "sum_congr: each side must be a sum of terms " \
+                "c*Sum(f(i), (i, m, n)) (or 0): %s." % formula_str(c)
+            return None
+        bounds = {b for _, b in ls + rs}
+        if len(bounds) != 1:
+            _failure[0] = "sum_congr: the sums have different ranges: " \
+                "%s." % ", ".join("%s..%s" % b for b in bounds)
+            return None
+        m, n = bounds.pop()
+        F = Add(*[t for t, _ in ls])
+        G = Add(*[t for t, _ in rs])
+        rel = c.func(F, G)
+        ranged = on or c.rel_op != "=="
+        if ranged:
+            point = ForAll(Lambda(k, Implies(And(Le(m, k), Le(k, n)), rel)))
+            side = Le(m, n + 1)
+            used = sums.sum_le_sum_on if c.rel_op != "==" \
+                else sums.sum_congr_on
+        else:
+            point = ForAll(Lambda(k, rel)) if rel != True else rel
+            side = None
+            used = sums.sum_congr
+        new = []
+        notes = ["sum_congr: %s, as the summands at %s: %s (%s)" % (
+            formula_str(x, turnstile=True), k, formula_str(point),
+            used.name)]
+        def body (f):
+            r = Implies(And(*xprems), f) if xprems else f
+            return ForAll(Lambda(lvs, r)) if lvs else r
+        if by is not None:
+            if not _solves(by, body(point)):
+                _failure[0] = "sum_congr: %s did not prove %s." % (
+                    getattr(by, 'desc', '?'), formula_str(point))
+                return None
+            notes.append("  the summands by %s" % getattr(by, 'desc', '?'))
+        elif point != True:
+            new.append(((), point))
+        if side is not None:
+            if side == True or _solves(_first([by_linarith(), by_omega()]),
+                                       body(side)):
+                notes.append("  %s by linarith" % formula_str(side))
+            else:
+                new.insert(0, ((), side))
+        _notes.extend(notes)
+        # The linearity used: sums added, factors moved in.
+        if len(ls) > 1 or len(rs) > 1:
+            _fol._used_now.append(sums.sum_add)
+        if any(not isinstance(t, Sum) for t in
+               Add.make_args(c.lhs) + Add.make_args(c.rhs) if t != 0):
+            _fol._used_now.append(sums.mul_sum)
+        _fol._used_now.append(used)
+        return _replace(z, i, new)
+
+    opts = []
+    if by is not None:
+        opts.append(getattr(by, 'desc', '?'))
+    if on:
+        opts.append("on=True")
+    t = _tactic(proof, "sum_congr(%s%s)" % (", ".join(opts),
+                                            _index_opt(index)),
+                list(getattr(by, 'uses', ())), index)
+    return t

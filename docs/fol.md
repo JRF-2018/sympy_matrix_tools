@@ -971,7 +971,8 @@ direction or a missing condition.
 | Pack | What |
 |---|---|
 | `reals` | order, `exp`, `log`, `sqrt`, `Abs`, squares (35 entries) |
-| `sums` | finite sums `Sum(f(i), (i, 1, n))`: linearity, `sum_succ`, bounds; `by_formula()` proves a closed form |
+| `sums` | finite sums `Sum(f(i), (i, 1, n))`: linearity, `sum_succ`, bounds, `sum_congr`; `by_formula()` proves a closed form, `by_sum_congr()` compares sums term by term |
+| `nats` | induction on the natural numbers (`nat_induct`, `nat_induct_from`) and iterates `iterate(T, n, x)` of a function (`iterate_zero`, `iterate_succ`, `iterate_succ_apply`) |
 
 `pack.auto`, `pack.simp`, ... are the entries with the tag, e.g.
 `by_auto(*reals.auto)`; `pack.find("exp(_) <= exp(_)")` finds entries
@@ -1046,8 +1047,58 @@ True
     with SymPy; `n` must be `integer=True`.  So must the `n` of a goal
     for the lemmas of `sums` (since 0.67.0; `n*exp(x)` is then not
     taken for `Sum(c, (i, 1, n))` with `n := exp(x)`).
+  * `by_sum_congr(by=None, on=False)` (since 0.68.0) is
+    `Finset.sum_congr` of Lean: when each side is a sum of terms
+    `c*Sum(f(i), (i, m, n))` (or 0) over the same range, the factors
+    are moved in and the sums added, and the subgoal becomes the
+    relation of the summands at a new index `k`: `∀k. F(k) = G(k)`
+    for an equation (`sum_congr`); for `<=` and `>=`, or with
+    `on=True`, `∀k. [m <= k] ∧ [k <= n] → ...` with the subgoal
+    `m <= n + 1` (`sum_le_sum_on`, `sum_congr_on`), which it tries by
+    `by_linarith`.  `by` (e.g. `by_linear_combination()`,
+    `by_positivity()`) proves the summands' relation at once;
+    otherwise it is left as a subgoal.  For example,
+    `Sum((c*z(k) + d - (c*zb + d))*(z(k) - zb), (k, 1, n)) =
+    c*Sum((z(k) - zb)**2, (k, 1, n))` is
+    `by_sum_congr(by_linear_combination())`, and then
+    `[n >= 0] ∧ [c >= 0] → [0 <= ...]` is
+    `by_steps(by_rewrite(cov), by_sum_congr(by_positivity()))`.
+  * `iterate(T, n, x)` of `nats` is `T^[n] x` of Lean: `T` applied
+    `n` times to `x` (SymPy has no notation for it).  With
+    `nat_induct`, `iterate_zero` and `iterate_succ`, a monotone `T`
+    with `T(a) <= a` keeps `x <= a` below `a` for all `n`:
+
+    ```python
+    MONO = "(∀u v. [u <= v] → [T(u) <= T(v)])"
+    N = {"a": a, "x": x, "n": Symbol("n", integer=True, nonnegative=True)}
+    Theorem("trap_below", MONO + " ∧ [T(a) <= a] ∧ [x <= a] → "
+            "∀n. [iterate(T, n, x) <= a]",
+            by_steps(by_induct(nats.nat_induct, "n", goals=["base", "step"]),
+                     by_case("base", by_steps(by_rewrite(nats.iterate_zero),
+                                              by_auto())),
+                     by_case("step", by_steps(
+                         by_rewrite(nats.iterate_succ),
+                         by_have("[T(iterate(T, n, x)) <= T(a)]", by_auto()),
+                         by_linarith()))), symbols=N)
+    ```
+
+    The `n` of the goal must be `integer=True, nonnegative=True` for
+    `nat_induct`.  `auto` matches relations as written, so write `<=`
+    throughout (`[a <= T(a)]`, not `[T(a) >= a]`) to use the
+    monotonicity for the bound from below.
   * A pack of your own: `p = Pack("mine")`, `p.axiom(name, statement,
-    cite, tags=())`, `p.lemma(name, statement, proof, tags=())`.
+    cite, tags=())`, `p.lemma(name, statement, proof, tags=())`.  A
+    theorem of a library cited without its proof is an axiom with
+    `cite=`: e.g. Knaster–Tarski on `[0, 1]`, with `lfp(T)` and
+    `gfp(T)` undefined functions,
+    `Theorem("map_lfp", "∀T. MONO ∧ INTO → T(lfp(T)) = lfp(T)",
+    axiom=True, cite="Mathlib: OrderHom.map_lfp")` (see
+    `test_cited_fixed_points` in tests/test_sum_congr_iterate.py).
+  * A function variable written both applied and bare in one formula,
+    `T(a)` and `iterate(T, n, x)`, is one variable `T` (since 0.68.0;
+    before, `T(a)` of a free `T` was SymPy's function `T`, another
+    thing).  A rule `∀T. M(T) ∧ T(y) = y → ...` applies under
+    quantifiers (`M(T) → ∀y. ...`) too.
 
 ### Bound variables of terms
 

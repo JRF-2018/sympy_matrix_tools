@@ -5,6 +5,37 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.68.0] - 2026-12-20
+
+### Added
+- `facts.by_sum_congr(by=None, on=False)` (`Finset.sum_congr` of Lean):
+  an equation or inequality between sums of the same range becomes
+  the relation of their summands at a new index, proved by `by` or
+  left as a subgoal.  New entries of `sums`: `sum_congr`,
+  `sum_congr_on` and `sum_le_sum_on` (any range `m..n` with `m <= n +
+  1`); `sum_add`, `sum_sub` and `mul_sum` take any range.
+- The pack `facts.nats`: `nat_induct`, `nat_induct_from`, and the
+  iterates `iterate(T, n, x)` of a function (`T^[n] x` of Lean) with
+  `iterate_zero`, `iterate_succ` and the lemma `iterate_succ_apply`.
+- `by_auto` says when a rule it was given has free symbols that are
+  not in the subgoal (a lemma whose `∀a b.` was forgotten holds only
+  for those symbols).
+
+### Fixed
+- A function variable written both applied and bare in a formula,
+  `T(a)` and `iterate(T, n, x)`, is one variable; before, `T(a)` of a
+  free `T` was SymPy's function `T`, and `by_have("[T(...) <= T(a)]")`
+  made a term other than the subgoal's.
+- A rule with a function variable both bare and applied, `∀T y. M(T) ∧
+  T(y) = y → ...`, applies under quantifiers (`M(T) → ∀y. ...`): the
+  bare `?T` is lifted as `λu. ?T(u, y)` (it was `?T(y)`, of another
+  arity), and the unification and the substitution know η (`λu.
+  T(u)` is `T`).
+- `check_numerically` of the fact packs splits the premises before it
+  puts in the values; before, a false premise made `P → C` true as a
+  whole and was counted as a check.  It also checks `∀i` premises on
+  `-6..8`, and sometimes gives two function variables the same value.
+
 ## [0.67.0] - 2026-12-19
 
 ### Fixed

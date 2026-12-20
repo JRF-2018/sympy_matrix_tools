@@ -7,7 +7,7 @@ conditional_apply.
 
 See docs/logic.md.
 """
-__version__ = '0.66.0' # Time-stamp: <2026-12-18T15:26:18Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 import re
 from sympy import preorder_traversal, Eq, Equivalent, And, Implies
@@ -287,10 +287,38 @@ def xreplace_avoiding (t, d):
     for v in d.values():
         fv |= getattr(v, 'free_symbols', set())
     if not fv or not _may_capture(t, fv):
-        return t.xreplace(d)
-    avoid = set().union(*[_names(v) for v in d.values()
-                          if isinstance(v, Basic)]) | _names(t)
-    return _xr(t, d, fv, avoid)
+        r = t.xreplace(d)
+    else:
+        avoid = set().union(*[_names(v) for v in d.values()
+                              if isinstance(v, Basic)]) | _names(t)
+        r = _xr(t, d, fv, avoid)
+    return eta_reduce(r) if isinstance(r, Basic) and r.has(Lambda) \
+        else r
+
+
+def eta_reduce (t):
+    """t with each λxs. F(xs) (Apply, F without xs) made F: a function
+    variable instantiated by a lifted rule (since 0.68.0)."""
+    from .apply import Apply
+    def go (e):
+        if e.is_Atom:
+            return e
+        if isinstance(e, Lambda):
+            b = e.expr
+            xs = tuple(e.signature)
+            # A term (not PredApply: ∃y. P(y) keeps its Lambda).
+            if type(b) is Apply and tuple(b.arguments) == xs \
+               and b.function.is_Symbol \
+               and not b.function.free_symbols & set(xs):
+                return b.function
+        args = [go(a) for a in e.args]
+        if all(a is b for a, b in zip(args, e.args)):
+            return e
+        try:
+            return e.func(*args)
+        except Exception:
+            return e
+    return go(t)
 
 
 def _point_vars (e):

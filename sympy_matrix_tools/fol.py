@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.67.0' # Time-stamp: <2026-12-18T23:11:59Z>
+__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
 
 import itertools
 import re
@@ -1940,14 +1940,21 @@ def by_all (tactic, index=None, close=False):
         getattr(tactic, 'uses', ())), tactic)
 
 
-def _have_formula (formula, lvs, symbols):
+def _have_formula (formula, lvs, symbols, x=None):
     # formula of by_have, where the names of the bound variables of the
     # subgoal (x1, or x for x1 when only one is x...) are those
-    # variables.
+    # variables, and the names of its free symbols those symbols (T of
+    # T(iterate(T, k, x)), a Symbol applied, not a SymPy function T).
     if not isinstance(formula, str):
         return sympify(formula)
     from .logic_parser import parse_formula
-    names = dict(_symbols_now[-1]) if _symbols_now else {}
+    names = {}
+    if x is not None:
+        for v in x.free_symbols:
+            if isinstance(v, (Symbol, MatrixSymbol)) \
+               and not isinstance(v, (Wild, Dummy)):
+                names[str(v.name)] = v
+    names.update(dict(_symbols_now[-1]) if _symbols_now else {})
     names.update(symbols or {})
     bases = {}
     for v in lvs:
@@ -2005,7 +2012,7 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
             _failure[0] = "have(%s): the subgoal has metavariables." % text
             return None
         lvs, xprems, xil = get_syms_prems_concl(x)
-        f = _have_formula(formula, lvs, symbols)
+        f = _have_formula(formula, lvs, symbols, x)
         def close (body):
             vs = tuple(v for v in lvs if v in occurring_symbols(body))
             return ForAll(Lambda(vs, body)) if vs else body
@@ -2291,6 +2298,7 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
                     max_nodes=max_nodes, trace=True,
                     safe=[(_st(r), i) for r, i in safe], forward=forward)
         if path is None:
+            _free_rule_hint(z, list(rules) + [r for r, i in safe])
             return None
         _note_linear(path)
         return path[-1]
@@ -2312,6 +2320,28 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
         resolved[0] = True
     t.resolve = resolve
     return t
+
+
+def _free_rule_hint (z, rules):
+    # A rule whose variables are free (∀a b. forgotten) applies only to
+    # those very symbols: say so when they are not in the subgoal.
+    zs = {str(v.name) for v in z.free_symbols}
+    hints = []
+    for r in rules:
+        f = _st(r)
+        if not isinstance(f, Basic):
+            continue
+        fs = sorted({str(v.name) for v in f.free_symbols
+                     if isinstance(v, (Symbol, MatrixSymbol))
+                     and not isinstance(v, (Wild, Dummy))
+                     and not getattr(v, 'is_Boolean', False)} - zs)
+        if fs:
+            hints.append("%s has the free symbols %s, which are not in "
+                         "the subgoal: it holds only for them (write "
+                         "∀%s. to use it for other terms)"
+                         % (_name(r), ", ".join(fs), " ".join(fs)))
+    if hints:
+        _failure[0] = "auto found no proof; " + "; ".join(hints) + "."
 
 
 def _is_name (text):
