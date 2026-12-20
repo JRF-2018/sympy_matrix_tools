@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.72.0' # Time-stamp: <2026-12-20T15:54:36Z>
+__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
 
 import re
 import functools
@@ -2643,8 +2643,8 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
     budget.n -= 1
     r = _safe_step(proofstate, safe)
     if r is not None:
-        from .strata import stratify_problem
-        if stratify_problem(r) is not None:
+        from .strata import candidate_problem
+        if candidate_problem(r) is not None:
             return
         # Safe steps need no backtracking.
         yield from _iter_auto(r, rules, depth, seen, budget, path, safe,
@@ -2667,13 +2667,13 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
             for r in iter_forward_rule(proofstate, rule):
                 cands.append(r)
     l = []
-    from .strata import stratify_problem
+    from .strata import candidate_problem
     for r in cands:
         # A step whose instance is not stratified (x(x) through a
         # unifier, since 0.72.0) is not taken.
         if r is not None and r not in seen and r not in l \
            and not collapsed(proofstate, r) \
-           and stratify_problem(r) is None:
+           and candidate_problem(r) is None:
             l.append(r)
     l = sorted(l, key=lambda x: len(_subgoals(x)))
     for r in l:

@@ -5,6 +5,30 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.73.0] - 2026-12-21
+
+### Fixed
+- Soundness: the levels of 0.72.0 let a constant take any level at
+  each use, so a "bridge" axiom `∀A x. x ∈ A ↔ A(x)` (sets of ZF also
+  as predicates) gave `⊥`, with `∀x. d(x) ↔ ¬(x ∈ x)` or with a
+  universal predicate and the Russell lemma of ZF (counterexamples by
+  Gemini).  Now each argument place and the value of a function have
+  a level, a constant (an undefined function, or a free symbol applied
+  such as `mem`) has the same levels at every use in a proof, and a
+  proof is checked with its statement, the theorems it uses (each
+  keeps a summary of the levels its proof put on the constants,
+  `Theorem.strata_summary()`) and its steps together.  `=` stays
+  per equation, so `f = g` and `x = y` can be in one proof.
+- An application `T(e)` made from a function variable lifted bare (a
+  term) did not unify with `T(x)` as a formula, so `by_auto` did not
+  prove `(∀x. T(x)) → (∀e. e ∈ T)` with `∀A x. A(x) → x ∈ A`.
+
+### Changed
+- A constant applied without axioms that fix it may give a function:
+  `iterate(T, 0, T) = T ∧ Q(T(x))` alone is stratified (with the
+  axioms of `nats`, it is refused as before).
+
+
 ## [0.72.0] - 2026-12-21
 
 ### Fixed

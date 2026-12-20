@@ -13,13 +13,13 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
     MatrixSymbol, MatAdd, MatMul, Transpose, Trace, ZeroMatrix, Identity, sympify
 from sympy.logic.boolalg import Boolean
-from .apply import Apply
+from .apply import Apply, PredApply
 from .matrix_symbol import make_dummy, fresh_symbols, reshape
 from .unif_tools import construct_term
 
@@ -437,6 +437,11 @@ def _project (a, b, sigma, local):
 
 def _unify_struct (s, t, sigma, local):
     if s.is_Atom or t.is_Atom:
+        return
+    if {type(s), type(t)} == {Apply, PredApply}:
+        # T(e) as a term (a function variable lifted bare, λu. ?T(u))
+        # and as a formula are one application (since 0.72.0).
+        yield from _unify_args(s.args, t.args, sigma, local)
         return
     if type(s) != type(t):
         return

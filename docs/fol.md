@@ -1208,19 +1208,35 @@ provable (smt has no types).
 
 Since 0.72.0 this is a check of levels (strata), which holds whatever
 rule makes the formula (sympy_matrix_tools.strata): from their uses,
-each variable gets a level as in a simple type theory.  An application
-`h(a1, ..., an)` of a variable has level 0 and `h` is above each `ai`;
-the sides of an equation have the same level; a term that is not a
-variable (`iterate(T, n, x)`, `A ∪ B`, `x + 1`) has level 0, whatever
-its arguments; `λx. t` is above `x` and `t`.  A formula without such
-levels is refused when it is read, when it is the statement of a
-Theorem (an instance, a cut, ...), and when a step of a proof makes
-it; `auto` does not take such a step.  So `x(x)` cannot come back
-through an instance (`∀P. ∃R. ∀x. R(x) ↔ ¬P(x, x)` at `P := λa b.
-a(b)`), a rewriting (`iterate(T, 0, x) = x` at `x := T` in
-`T(iterate(T, 0, T))`) or a unification, nor Curry's paradox through
-a λ-term.  In ZF, sets are individuals and `x ∈ x` is the constant
-predicate `mem`, so the check does not bother it.
+each variable gets a level as in a simple type theory, with a level
+for each argument place and for the value of each function (since
+0.73.0).  An application `h(a1, ..., an)` puts `ai` at the level of
+the i-th place of `h`; a variable `h` is above its places and its
+value; a constant (an undefined function such as `iterate`, `Un`, or
+a free symbol applied such as `mem`) has the same levels at every use
+in a proof (it is monomorphic); the two sides of each equation have
+the same level (`=` is not one constant: `f = g` of functions and `x =
+y` of individuals can be in one proof); arithmetic has level 0;
+`λx. t` is above `x` and `t`; each binder has its own variables.
+
+A formula without such levels is refused when it is read and when it
+is the statement of a Theorem.  In a proof, the statement, the
+theorems it uses and every proofstate after a step are checked
+together, and each verified theorem keeps a summary of the levels that
+its statement and its proof put on the constants
+(`Theorem.strata_summary()`), which the proofs that use it check with
+theirs; `auto` does not take a step against them.  So `x(x)` cannot
+come back through an instance (`∀P. ∃R. ∀x. R(x) ↔ ¬P(x, x)` at `P :=
+λa b. a(b)`), a rewriting (`iterate(T, 0, x) = x` at `x := T` in
+`T(iterate(T, 0, T))`), a unification, or a constant used at two
+levels in different theorems.  In ZF, sets are individuals and `x ∈
+x` is `mem(x, x)`, so `mem` takes sets in both places; a "bridge"
+`∀A x. x ∈ A ↔ A(x)` (sets as predicates too), which with ZF or even
+with a predicate `∀x. d(x) ↔ ¬(x ∈ x)` gives `⊥`, is refused with
+them.  This is the part of a type theory that stops Russell's and
+Curry's paradoxes, not a type theory: the number of arguments is not
+checked, and there is no proof that the whole (with SymPy's
+computation and the axioms one adds) is consistent.
 
 The pack `zf` has the rules of Isabelle/ZF with their names (`cite=`):
 `subsetI`, `subsetD`, `equalityI`, `UnI1`, `UnI2`, `UnE`, `IntI`,

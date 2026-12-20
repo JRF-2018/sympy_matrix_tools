@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.72.0' # Time-stamp: <2026-12-20T15:54:36Z>
+__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
 
 import itertools
 import re
@@ -220,8 +220,17 @@ def _run_steps (tactic, z, path, verbose, last):
     if y is not None:
         # Whatever the tactic did, its result must be stratified (no
         # x(x), also through an instance or a rewriting; since 0.72.0).
-        from .strata import stratify_problem
-        sp_ = stratify_problem(y)
+        from . import strata as _st
+        if _st.current:
+            # With the statement, the theorems used and the steps
+            # before (since 0.73.0).
+            s_ = _st.current[-1]
+            for u in _used_now:
+                s_.merge(u.strata_summary())
+            s_.add(y)
+            sp_ = s_.problem()
+        else:
+            sp_ = _st.stratify_problem(y)
         if sp_ is not None:
             _failure[0] = "%s made a formula that is not stratified: %s " \
                 "(a variable applied to itself, Russell's paradox)." % (
@@ -445,16 +454,30 @@ class Theorem:
         if verbose:
             print("%s: %s" % (self.name, formula_str(self.statement)))
             print(_indent(proofstate_str(z0, turnstile=True)))
+        # The levels of the statement and the theorems used, to which
+        # each step adds its proofstate (strata; since 0.73.0).
+        from . import strata as _st
+        st = _st.Strata().add(self.statement)
+        for u in self.uses:
+            st.merge(u.strata_summary())
+        sp_ = st.problem()
+        if sp_ is not None:
+            raise ProofError(_st._message(
+                "%s, with the theorems it uses," % self.name, sp_),
+                self.name, "", "statement", z0)
         last = [None]
         _named.append({a: list(l) for a, l in self._names.items()})
         _symbols_now.append(self._symbols or {})
         _goals.append(_new_goal_state())
+        _st.current.append(st)
         try:
             z, stuck = _run_steps(self.proof, z0, (), verbose, last)
         finally:
             _named.pop()
             _symbols_now.pop()
             _goals.pop()
+            _st.current.pop()
+        self._strata = st.summary()
         if z is None:
             path, t, before = stuck
             why = " " + _failure[0] if _failure[0] else ""
@@ -494,7 +517,27 @@ class Theorem:
             if not any(u is v for v in self.uses):
                 self.uses.append(u)
         self.verified = True
+        if _st.current:
+            # A lemma proved inside another proof (by_have, given=):
+            # its levels go to that proof.
+            _st.current[-1].merge(self._strata)
         return True
+
+    def strata_summary (self):
+        """The levels that this theorem puts on the constants (free
+        symbols, undefined functions): from its statement, the
+        theorems it uses, and its proof once verified (see
+        sympy_matrix_tools.strata)."""
+        s = getattr(self, '_strata', None)
+        if s is not None:
+            return s
+        from . import strata as _st
+        st = _st.Strata().add(self.statement)
+        self._strata = st.summary()     # against cycles of uses
+        for u in self.uses:
+            st.merge(u.strata_summary())
+        self._strata = st.summary()
+        return self._strata
 
     def is_verified (self):
         """Whether the theorem is verified, without running a proof.
