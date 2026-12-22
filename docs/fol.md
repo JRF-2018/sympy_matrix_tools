@@ -1083,6 +1083,44 @@ direction or a missing condition.
 by a pattern; `pack.table()` lists them.  `explain()` shows the cited
 axioms on a line `cited:`.
 
+To show a fact in your own words, state it again with `same_as=`
+(since 0.76.0).  Your statement is proved from the fact, so it is a
+theorem and no new axiom, and the fact is proved from yours, so that
+the two say the same; both are checked when the theorem is made.  Any
+Theorem may be given, not only an entry of a pack.
+
+```python
+>>> from sympy_matrix_tools.facts import nats
+>>> KN = {"k": Symbol("k", integer=True, nonnegative=True)}
+>>> my_induct = Theorem("nat_induct",
+...     "∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)",
+...     same_as=nats.nat_induct, symbols=KN)
+>>> print(my_induct.explain())
+theorem nat_induct: ∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)
+  normal form: ∀Phi k. (Phi(0) ∧ (∀k1. Phi(k1) → Phi(k1 + 1))) → Phi(k)
+  proof: auto(nat_induct)
+  same as: nats.nat_induct (checked both ways)
+  cited: nat_induct [Lean: Nat.rec (induction n)]
+  verified: yes
+>>> Theorem("no_base", "∀Phi k. (∀k. Phi(k) → Phi(k + 1)) → Phi(k)",
+...         same_as=nats.nat_induct, symbols=KN)
+Traceback (most recent call last):
+sympy_matrix_tools.fol.ProofError: no_base: could not be shown to be the same as nats.nat_induct.
+  This was not proved from nats.nat_induct, only the converse: it may say more (is a premise missing?).
+  here: ∀Phi k. (∀k. Phi(k) → Phi(k + 1)) → Phi(k)
+  nats.nat_induct: ∀Phi n. Phi(0) ∧ (∀n. Phi(n) → Phi(n + 1)) → Phi(n)
+
+```
+
+  * The names of the variables, the order of the premises and the
+    direction of inequalities (`a >= b` or `b <= a`) may differ; the
+    kinds of the variables may not (a natural `k` or a real one).
+  * The search is short.  If it fails for a statement that does say
+    the same, give the proofs: `proof=` as usual, from the fact, and
+    `converse=lambda mine: by_auto(mine, ...)`, a function from your
+    statement to the proof of the fact, which must not use the fact.
+    `explain()` names the axioms that the converse needs.
+
 `by_simp(*rules)` rewrites the subgoal with equations until nothing
 changes (`simp` of Lean), and `by_simp_only(*rules)` with the rules
 alone (`simp only`).  Without `only`, the entries tagged `simp` of the

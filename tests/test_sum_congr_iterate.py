@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.71.1' # Time-stamp: <2026-12-20T15:28:09Z>
+__version__ = '0.76.0' # Time-stamp: <2026-12-22T15:34:14Z>
 """Tests of by_sum_congr (Finset.sum_congr), the pack nats (induction
 and iterates of a function) and what came with them (0.68.0)."""
 
@@ -130,7 +130,8 @@ def test_function_variable_applied_and_bare ():
 
 
 def test_auto_hint_for_free_rule ():
-    core = Theorem('core', 'P(a) ∧ Q(a) → ⊥', axiom=True)
+    ax = Theorem('ax', '∀x. P(x) ∧ Q(x) → ⊥', axiom=True)
+    core = Theorem('core', 'P(a) ∧ Q(a) → ⊥', by_auto(ax))
     th = Theorem('t', '(∃y. P(y) ∧ Q(y)) → ⊥', by_auto(core, safe=SAFE))
     with pytest.raises(ProofError, match="free symbols a"):
         th.verify()

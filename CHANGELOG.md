@@ -5,6 +5,24 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.76.0] - 2026-12-23
+
+### Added
+- `Theorem(name, statement, same_as=th)` states the fact `th` (e.g.
+  `nats.nat_induct`) again in other words.  It is proved from `th`,
+  and `th` from it, when it is made; it adds no axiom.  `>=` and `<=`
+  may be exchanged.  `proof=` and `converse=` give the two proofs when
+  `by_auto` does not find them.  `explain()` shows `same as:`, and a
+  proof that uses it still cites the source of `th`.
+
+### Fixed
+- When `by_auto` fails, the advice to write `∀a.` before a rule is
+  given only for a proved lemma, and not for a symbol that is free in
+  an axiom that the lemma rests on, for `⊥`, or for a predicate.  It
+  was wrong for a constant of a theory: `∀e a. m(e, a) = a` is false
+  for the unit `e` of a group.
+
+
 ## [0.75.0] - 2026-12-22
 
 ### Fixed

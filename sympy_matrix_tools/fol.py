@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
+__version__ = '0.76.0' # Time-stamp: <2026-12-22T15:34:14Z>
 
 import itertools
 import re
@@ -60,7 +60,9 @@ from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
     ImmutableMatrix, Integer
 from sympy.logic.boolalg import Boolean, true, false
-from sympy.core.relational import Relational, LessThan, GreaterThan
+from sympy.core.relational import Relational, LessThan, GreaterThan, \
+    StrictGreaterThan
+from .kinds import is_quantifier
 from sympy.parsing.sympy_parser import parse_expr
 from .linarith import relation_hyps, linarith_refute, certificate_str
 from .kinds import guards
@@ -318,6 +320,14 @@ class Theorem:
     used by variables(), instance() and cas().  explain() shows the
     normal form if it is printed differently.
 
+    same_as is a Theorem (e.g. an axiom of a fact pack) that this one
+    states again in its own words and names (since 0.76.0).  It is
+    proved from same_as, by by_auto or the given proof, and rests on
+    it, so it is no new axiom; and same_as is proved from it, by
+    by_auto or by converse(mine), a function from this statement (as
+    an axiom) to a tactic.  Both are done at once, and ProofError is
+    raised if one fails.
+
     >>> contra = Theorem("contra", "(A → B) → (¬B → ¬A)", by_auto())
     >>> contra
     theorem contra: (A → B) → (¬B → ¬A)
@@ -332,7 +342,22 @@ class Theorem:
 
     def __init__ (self, name, statement, proof=None, axiom=False,
                   symbols=None, kind=None, uses=(), assume=None,
-                  cite=None):
+                  cite=None, same_as=None, converse=None):
+        if same_as is not None:
+            if not isinstance(same_as, Theorem):
+                raise TypeError("%s: same_as= is a Theorem, not %r."
+                                % (name, same_as))
+            if axiom or kind not in (None, "theorem"):
+                raise ValueError(
+                    "%s: same_as= makes a theorem that rests on %s; "
+                    "leave out axiom=True." % (name, same_as.name))
+            given = proof is not None
+            if not given:
+                proof = _same_proof(same_as)
+            cite = cite or same_as.cite
+        elif converse is not None:
+            raise ValueError("%s: converse= is for same_as=." % name)
+        self.same_as = same_as
         # The string as written (with the spaces normalized), which is
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
@@ -397,6 +422,71 @@ class Theorem:
                 "%s: the statement is True as SymPy computes it%s, "
                 "so its proof shows nothing." % (name, why),
                 stacklevel=_user_stacklevel())
+        if same_as is not None:
+            self._check_same(converse, given)
+
+    def _check_same (self, converse, given):
+        # That self and same_as follow from each other.  The converse
+        # is only a check: nothing of it goes to uses.
+        lib = self.same_as
+        def tried (th):
+            try:
+                return th.verify(), None
+            except ValueError as e:
+                return False, e
+        ok, why = tried(self)
+        if converse is None:
+            tac = _same_proof(self.statement)
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                tac = converse(Theorem(self.name, self.given, axiom=True))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            back = Theorem(lib.name, lib.given, tac)
+        if self.statement == True and lib.statement != True:
+            bok, bwhy = False, None
+        else:
+            bok, bwhy = tried(back)
+        deps = back.dependencies()
+        if any(u is lib or u.same_as is lib for u in deps):
+            raise ValueError("%s: the proof of converse= uses %s itself."
+                             % (self.name, lib.name))
+        self._converse_uses = [
+            u.name for u in deps if u.kind in ("axiom", "ledger")
+            and not (u.name == self.name and u.given == self.given)]
+        if ok and bok:
+            return
+        lines = ["%s: could not be shown to be the same as %s."
+                 % (self.name, _pack_name(lib))]
+        a, b = _bound_kinds(self.statement), _bound_kinds(lib.statement)
+        if a != b:
+            lines.append(
+                "  The variables differ in kind: %s here, %s in %s (give "
+                "them the same assumptions by symbols=)." % (
+                    ", ".join(a) or "no assumptions",
+                    ", ".join(b) or "no assumptions", _pack_name(lib)))
+        ln = _pack_name(lib)
+        if bok:
+            lines.append("  This was not proved from %s, only the converse: "
+                         "it may say more (is a premise missing?)." % ln)
+        elif ok:
+            lines.append("  This was proved from %s, but not the converse: "
+                         "it may say less (is a premise too many?)." % ln)
+        else:
+            lines.append("  Neither was proved from the other: another "
+                         "statement, or auto does not find the proofs "
+                         "(give them by proof= and converse=).")
+        lines.append("  here: %s" % (self.source
+                                     or formula_str(self.given)))
+        lines.append("  %s: %s" % (ln, lib.source
+                                   or formula_str(lib.given)))
+        # The failure of a proof that the user gave.
+        if why is not None and given:
+            lines.append("  proof=: %s" % why)
+        if bwhy is not None and converse is not None:
+            lines.append("  converse=: %s" % bwhy)
+        raise ProofError("\n".join(lines), self.name, "", "same_as", None)
 
     def _premise_names (self, statement, symbols, assume):
         fixed, prems, concl = _peel(statement)
@@ -1198,6 +1288,11 @@ class Theorem:
                     lp = getattr(l.proof, 'desc', None)
                     if lp:
                         lines.append("    proof: %s" % lp)
+            if self.same_as is not None:
+                more = getattr(self, '_converse_uses', ())
+                lines.append("  same as: %s (checked both ways%s)" % (
+                    _pack_name(self.same_as), ", the converse with %s"
+                    % ", ".join(more) if more else ""))
         if self.kind == "ledger":
             d, name = self.ledger
             lines.append("  by %s" % d._fact_status(name)[1])
@@ -1215,9 +1310,14 @@ class Theorem:
             lines.append("  cited: %s" % ", ".join(
                 "%s [%s]" % (u.name, u.cite) for u in l))
         l = [u for u in deps if u.kind == "theorem"
-             and getattr(u, 'lemma_of', None) is None]
+             and getattr(u, 'lemma_of', None) is None
+             # A restatement under the same name is shown once.
+             and not (u.same_as is not None
+                      and u.same_as.name == u.name)]
         if l:
-            lines.append("  theorems: %s" % ", ".join(u.name for u in l))
+            lines.append("  theorems: %s" % ", ".join(
+                u.name if u.same_as is None else "%s (same as %s)"
+                % (u.name, _pack_name(u.same_as)) for u in l))
         lines.append("  verified: %s" % ("yes" if self.is_verified()
                                          else "no"))
         return "\n".join(lines)
@@ -1232,6 +1332,12 @@ class Theorem:
     def __repr__ (self):
         return "%s %s: %s" % (self.kind, self.name,
                               self.source or formula_str(self.given))
+
+
+def _pack_name (th):
+    # nats.nat_induct for an entry of a fact pack.
+    p = getattr(th, 'pack', None)
+    return "%s.%s" % (p, th.name) if p else th.name
 
 
 def _mp_proof (statement, d, lemmas):
@@ -2437,18 +2543,29 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
 
 
 def _free_rule_hint (z, rules):
-    # A rule whose variables are free (∀a b. forgotten) applies only to
-    # those very symbols: say so when they are not in the subgoal.
+    # A lemma whose variables are free (∀a b. forgotten) applies only
+    # to those very symbols: say so when they are not in the subgoal.
+    # The advice to write ∀a. is right only if the lemma was proved
+    # for any a: not for an axiom (e is the unit of the group, psd a
+    # predicate that the axioms define), nor for a symbol that is free
+    # in an axiom or a ledger fact that the lemma rests on.
     zs = {str(v.name) for v in z.free_symbols}
     hints = []
     for r in rules:
+        if not isinstance(r, Theorem) or r.kind not in ("theorem",
+                                                        "instance"):
+            continue
         f = _st(r)
         if not isinstance(f, Basic):
             continue
+        fixed = {Bot} | {a.function for a in f.atoms(Apply, PredApply)}
+        for u in r.dependencies():
+            if u.kind in ("axiom", "ledger"):
+                fixed |= _st(u).free_symbols
+        fixed = {str(v) for v in fixed}
         fs = sorted({str(v.name) for v in f.free_symbols
                      if isinstance(v, (Symbol, MatrixSymbol))
-                     and not isinstance(v, (Wild, Dummy))
-                     and not getattr(v, 'is_Boolean', False)} - zs)
+                     and not isinstance(v, (Wild, Dummy))} - zs - fixed)
         if fs:
             hints.append("%s has the free symbols %s, which are not in "
                          "the subgoal: it holds only for them (write "
@@ -2456,6 +2573,45 @@ def _free_rule_hint (z, rules):
                          % (_name(r), ", ".join(fs), " ".join(fs)))
     if hints:
         _failure[0] = "auto found no proof; " + "; ".join(hints) + "."
+
+
+def _less_form (f):
+    # f with a >= b and a > b written b <= a and b < a.
+    return f.xreplace({r: r.reversed for r in f.atoms(
+        GreaterThan, StrictGreaterThan)}) if isinstance(f, Basic) else f
+
+
+def _same_proof (rule):
+    """The proof of a statement from rule, a Theorem or a formula that
+    says the same (Theorem(..., same_as=...)): by_auto, with the
+    inequalities of both turned to <= and <.  The search is short: the
+    rule is applied once or twice, and with a rule like le_trans a
+    long one takes minutes to fail."""
+    whole = by_auto(rule, max_nodes=30)
+    def proof (z):
+        gvs, prems, il = get_syms_prems_concl(z)
+        nprems = [_less_form(p) for p in prems]
+        f = _less_form(_st(rule))
+        if nprems == prems and f == _st(rule):
+            return whole(z)
+        r = Implies(And(*nprems), il) if nprems else il
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        y = by_auto(f, max_nodes=30)(
+            and_implication_normal_form(r, free_dummy=False))
+        if y is not None:
+            _notes.append("a >= b was read as b <= a (and > as <)")
+        return y
+    return _tactic(proof, whole.desc, [rule])
+
+
+def _bound_kinds (f):
+    # The kinds of the bound variables of f, e.g. ["integer
+    # nonnegative"], for the message of same_as=.
+    return sorted({" ".join(sorted(
+        k for k in kind(v) if not (k == "rational" and v.is_integer)))
+        for q in f.atoms(AppliedPredicate) if is_quantifier(q)
+        for v in q.arguments[0].signature if kind(v)})
 
 
 def _auto_progress (z, rules):
