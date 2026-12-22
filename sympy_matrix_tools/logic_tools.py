@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
 
 import re
 import functools
@@ -31,6 +31,8 @@ from .unif_tools import rename_bound_symbols_uniquely, construct_term, \
     xreplace_avoiding, renamed_symbol
 from .apply import Apply, MatApply, PredApply
 from .hounif import ho_unify, eval_matrix_ops, _keeps_assumptions
+from .kinds import fact_kinds, with_facts, takes, kind, is_quantifier, \
+    quantifier_kinds, at_kind
 
 
 ForAll = Predicate("ForAll")
@@ -213,7 +215,7 @@ def alpha_key (e):
     have the same key: Sum(a(i), (i, 1, n)) and Sum(a(k), (k, 1,
     n))."""
     from .unif_tools import binder_parts
-    def go (e, depth):
+    def go (e, depth, quantified=False):
         if e.is_Atom:
             return e
         bp = binder_parts(e)
@@ -226,8 +228,12 @@ def alpha_key (e):
             ws, ren = [], {}
             for k, v in enumerate(vs):
                 name = "_alpha%d" % (depth + k)
+                # (Those of a quantifier are: ∃n. P(n) of the natural
+                # numbers is not ∃x. P(x).)
                 w = renamed_symbol(v.xreplace(ren), name) \
-                    if isinstance(v, MatrixSymbol) else Symbol(name)
+                    if isinstance(v, MatrixSymbol) else Symbol(
+                        name, **({k: True for k in kind(v)}
+                                 if quantified else {}))
                 ren[v] = w
                 ws.append(w)
             try:
@@ -236,7 +242,8 @@ def alpha_key (e):
                 return rebuild(ws, ts)
             except Exception:
                 return e
-        args = [go(a, depth) for a in e.args]
+        q = is_quantifier(e)
+        args = [go(a, depth, q) for a in e.args]
         try:
             return construct_term(e.func, *args)
         except Exception:
@@ -808,6 +815,17 @@ def _shapes_agree (r, terms, subst):
             if (sympify(a).xreplace(r) - b).expand() != 0:
                 return False
     for z in terms:
+        for m in z.atoms(Apply):
+            # ?k(x): λx. x has lost the assumptions of x.
+            if isinstance(m, (MatApply, PredApply)) \
+               or not isinstance(m.function, Wild) or m.function not in r \
+               or is_symbol_boolean(m.function):
+                continue
+            v = subst(m, r)
+            if not getattr(v, 'is_Matrix', False) \
+               and not (isinstance(v, Boolean) and not v.is_Symbol) \
+               and not takes(m.function, v):
+                return False
         for m in z.atoms(MatApply):
             if m.function not in r:
                 continue
@@ -820,9 +838,16 @@ def _shapes_agree (r, terms, subst):
     return True
 
 
-def _match_or_unify (z1, z2, exclude=()):
+def _match_or_unify (z1, z2, exclude=(), prems=()):
+    # prems are the premises of the subgoal, which may say of what kind
+    # a term is (x ∈ S.Naturals0); see the module kinds.
     d = fresh_symbols(list(set(exclude)),
                       lambda v, o: make_dummy(v, o.name))
+    kinds = {t.xreplace(d): a for t, a in fact_kinds(tuple(prems)).items()}
+    return with_facts(kinds, _match_or_unify_in(z1, z2, d))
+
+
+def _match_or_unify_in (z1, z2, d):
     inv = {y: v for v, y in d.items()}
     z1 = z1.xreplace(d)
     z2 = z2.xreplace(d)
@@ -891,7 +916,8 @@ def _resolve_implications (x, z, bounded=None, fw=(), gvs=()):
     zvs, zprems, zil = get_syms_prems_concl(z)
     assert not zvs
 
-    for d in _match_or_unify(xil, zil, exclude=fw + gvs + lvs):
+    for d in _match_or_unify(xil, zil, exclude=fw + gvs + lvs,
+                             prems=xprems):
         done = True
         for k, v in d.items():
             if k in bounded and bounded[k] & v.free_symbols:
@@ -984,6 +1010,17 @@ def iter_resolve_implications (proofstate, z, index=None, num=0,
 
     """
 
+    yield from _iter_resolve(proofstate, z, index, num, resolver, **kwargs)
+    # A rule about any domain (exI, exE) for the kinds of variables in
+    # the proofstate, e.g. ∃n. P(n) of the natural numbers.
+    if z.has(PredApply):
+        for v in quantifier_kinds(proofstate):
+            for z1 in at_kind(z, v):
+                yield from _iter_resolve(proofstate, z1, index, num,
+                                         resolver, **kwargs)
+
+
+def _iter_resolve (proofstate, z, index, num, resolver, **kwargs):
     gvs = ()
     proofstate, z = rename_bound_symbols_uniquely([proofstate, z],
                                                   free_dummy=False)
@@ -1074,12 +1111,14 @@ def _eresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
     for i, u in enumerate(xprems):
         if rigid and not _same_head(u, zprems[elim_index]):
             continue
-        for d1 in _match_or_unify(u, zprems[elim_index], exclude=fw + gvs + lvs):
+        for d1 in _match_or_unify(u, zprems[elim_index],
+                                  exclude=fw + gvs + lvs, prems=xprems):
             w = _subst(d1, xprems, zprems, xil, zil)
             if w is None:
                 continue
             nxprems, nzprems, nxil, nzil = w
-            for d2 in _match_or_unify(nxil, nzil, exclude=fw + gvs + lvs):
+            for d2 in _match_or_unify(nxil, nzil, exclude=fw + gvs + lvs,
+                                      prems=nxprems):
                 w = _subst(d2, nxprems, nzprems)
                 if w is None:
                     continue
@@ -1198,7 +1237,7 @@ def _dresolve_implications (x, z, bounded=None, fw=(), gvs=(), elim_index=0,
 
     for i, u in enumerate(xprems):
         for d1 in _match_or_unify(u, zprems[elim_index],
-                                  exclude=fw + gvs + lvs):
+                                  exclude=fw + gvs + lvs, prems=xprems):
             w = _subst(d1, xprems, zprems, xil, zil)
             if w is None:
                 continue
@@ -1299,7 +1338,8 @@ def _remove_trivial_assumptions (x, bounded=None, fw=(), gvs=()):
         z = make_outer_forall_wild(z)
         z = make_bound_symbols_wild(z)
         z = lift_wild(z, gvs + lvs, exclude=f)
-        for d in _match_or_unify(xil, z, exclude=fw + gvs + lvs):
+        for d in _match_or_unify(xil, z, exclude=fw + gvs + lvs,
+                                 prems=xprems):
             done = True
             for k, v in d.items():
                 if k in bounded and bounded[k] & v.free_symbols:
@@ -1310,7 +1350,8 @@ def _remove_trivial_assumptions (x, bounded=None, fw=(), gvs=()):
         zvs, zprems, zil = get_syms_prems_concl(z)
         assert not zvs
         if zprems:
-            for d in _match_or_unify(xil, zil, exclude=fw + gvs + lvs):
+            for d in _match_or_unify(xil, zil, exclude=fw + gvs + lvs,
+                                     prems=xprems):
                 done = True
                 for k, v in d.items():
                     if k in bounded and bounded[k] & v.free_symbols:
@@ -1365,7 +1406,8 @@ def iter_forward_rule (proofstate, rule):
                 if rp.function != h.function \
                    or len(rp.arguments) != len(h.arguments):
                     continue
-                for d in itertools.islice(ho_unify(rp, h), 1):
+                for d in itertools.islice(with_facts(fact_kinds(tuple(
+                        xprems)), ho_unify(rp, h)), 1):
                     if not W <= set(d):
                         continue
                     try:
@@ -1786,7 +1828,8 @@ def _region_rewrite (target, at, x, occurrence, l, r, conds, ws, lift,
                 "first)" % (_term_str(u), ", ".join(
                     sorted(str(v) for v in u.free_symbols & bound)))
         try:
-            for d in ho_unify(l, u):
+            for d in with_facts(fact_kinds(tuple(
+                    get_syms_prems_concl(x)[1])), ho_unify(l, u)):
                 if not set(d.keys()) <= ws:
                     continue
                 try:
@@ -2219,12 +2262,13 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
             rs = ForAll(Lambda(gvs, rs))
         yield and_implication_normal_form(rs, free_dummy=False)
         return
+    kinds = fact_kinds(tuple(xprems))
     seen = []
     for u in _subterms(target):
         if u.is_Boolean and not isinstance(u, Equality):
             if not isinstance(l, Boolean):
                 continue
-        for d in ho_unify(l, u):
+        for d in with_facts(kinds, ho_unify(l, u)):
             if not set(d.keys()) <= ws:
                 continue
             t = lift_wild(xreplace_avoiding(r, d), gvs + lvs, exclude=fw)
@@ -2251,7 +2295,7 @@ def iter_rewrite_goal (proofstate, eq, index=0, reverse=False,
     # Nothing matched: try the products of consecutive factors inside
     # a MatMul, which SymPy flattens (x.T*M*y in 2*x.T*M*y).
     for u in _subproducts(target):
-        for d in ho_unify(l, u):
+        for d in with_facts(kinds, ho_unify(l, u)):
             if not set(d.keys()) <= ws:
                 continue
             try:
@@ -2453,12 +2497,13 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
             lambda u: _is_formula(u) == _is_formula(l) and u not in heads
             and not isinstance(u, Tuple), symbols, regions)
         return None if r_ is None else rebuild([r_[0]] + r_[1])
+    kinds = fact_kinds(tuple(xprems))
     for u in _subterms(target):
         # A term (e.g. a pattern variable) rewrites no formula and no
         # function symbol of an application.
         if _is_formula(u) != _is_formula(l) or u in heads:
             continue
-        for d in ho_unify(l, u):
+        for d in with_facts(kinds, ho_unify(l, u)):
             if not set(d.keys()) <= pws:
                 continue
             try:
@@ -2477,7 +2522,7 @@ def rewrite_goal_by_assumption (proofstate, index=0, num=0, reverse=False,
         return None
     # As consecutive factors of a MatMul (x.T*M*y in 2*x.T*M*y).
     for u in _subproducts(target):
-        for d in ho_unify(l, u):
+        for d in with_facts(kinds, ho_unify(l, u)):
             if not set(d.keys()) <= pws:
                 continue
             try:

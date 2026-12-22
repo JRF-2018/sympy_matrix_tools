@@ -818,6 +818,50 @@ gl*: ∀M N. (psd(M) ∧ psd(N)) → psd(M + N)
 
 ```
 
+### Variables of a kind: natural numbers
+
+smt has no types, but a variable may have assumptions of SymPy, and a
+theorem about `n = Symbol("n", integer=True, nonnegative=True)` is
+about the natural numbers only.  Since 0.75.0 (it was not checked
+well before, and induction could prove a false statement about real
+numbers), its variable takes only a term that is known to have the
+same sign and to be an integer, in one of two ways:
+
+  * by assumptions: the variable of the goal is also declared
+    `integer=True, nonnegative=True`;
+  * by a premise of the subgoal: `x ∈ S.Naturals0` (or `S.Naturals`,
+    `S.Integers`, `Range(a, b)`, `{0, 1}`; also as `mem` of the sets
+    of ZF), or `[x > 0]`, `[x >= 0]` for the sign.  Then `x` may be a
+    plain or a real symbol, and `x + 1` is a natural number too.
+
+```python
+>>> from sympy import Symbol
+>>> from sympy_matrix_tools.fol import Theorem, by_auto, by_induct, by_steps
+>>> from sympy_matrix_tools.facts import nats
+>>> R = {"x": Symbol("x", real=True)}
+>>> Theorem("on_nat", "P(0) ∧ (∀x. P(x) → P(x + 1)) → "
+...         "(∀x. x ∈ S.Naturals0 → P(x))",
+...         by_steps(by_induct(nats.nat_induct, "x"), by_auto()),
+...         symbols=R).verify()
+True
+>>> Theorem("on_reals", "P(0) ∧ (∀x. P(x) → P(x + 1)) → (∀x. P(x))",
+...         by_steps(by_induct(nats.nat_induct, "x"), by_auto()),
+...         symbols=R).verify()  # doctest: +IGNORE_EXCEPTION_DETAIL
+Traceback (most recent call last):
+ProofError: on_reals: the proof failed at step 1
+
+```
+
+This holds for every step that uses a theorem or a `∀` premise.  `∃n.
+P(n)` of the natural numbers is not `∃x. P(x)`: a witness must be a
+natural number, and one taken out of a premise is.  `th.instance(n=x)`
+gives `∀x. x ∈ S.Naturals0 → P(x)` when `x` is not known to be one.
+That a term is real is not asked for, only that it is not known to be
+otherwise (`Trace(x.T*A*x)`, `f(x)`); a rewriting rule outside `∀` is
+stricter there.  An induction axiom of your own needs the assumptions
+on its variable as well: written with a plain `k`, it claims induction
+for every number.
+
 ### Linear arithmetic
 
 `by_linarith()` (since 0.63.0) proves a subgoal whose premises

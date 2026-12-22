@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
+__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -22,6 +22,8 @@ from sympy.logic.boolalg import Boolean
 from .apply import Apply, PredApply
 from .matrix_symbol import make_dummy, fresh_symbols, reshape
 from .unif_tools import construct_term
+from .kinds import takes, kind, is_quantifier
+from sympy.functions.elementary.miscellaneous import IdentityFunction
 
 
 _COMMUTATIVE = (And, Or, Equivalent)
@@ -142,21 +144,27 @@ def _keeps_assumptions (w, v, strict=None):
     # ?k(x) (a value x ↦ t) only refuses a t that SymPy knows to
     # break them (-1, but Trace(x.T*A*x) for a real one), unless
     # strict (in a shape).
+    #
+    # In both, the value must be known to have the sign of w and to be
+    # an integer if w is, by its assumptions or by the premises of the
+    # subgoal (x ∈ S.Naturals0), see the module kinds (since 0.75.0;
+    # before, ?k(x) took any symbol, so that induction on the natural
+    # numbers proved statements about the real ones).
     if w.is_Matrix or _is_boolean_wild(w):
         return True
     if isinstance(v, Lambda):
-        v = v.expr
-        if getattr(v, 'is_Matrix', False) or isinstance(v, Boolean):
+        if isinstance(v, IdentityFunction):
             return True
-        if strict is None:
-            strict = False
-    for key, val in w.assumptions0.items():
-        if key == 'commutative':
-            continue
-        b = getattr(v, 'is_' + key, None)
-        if b != val and (strict is not False or b is not None):
-            return False
-    return True
+        v = v.expr
+        if getattr(v, 'is_Matrix', False) \
+           or isinstance(v, Boolean) and not v.is_Symbol:
+            return True
+        # The variables of a Lambda are new symbols (of λx. x without
+        # assumptions), of which the premises say nothing: the terms
+        # themselves are looked at in _solve_pattern and in
+        # logic_tools._shapes_agree.
+        return takes(w, v, loose=True)
+    return takes(w, v, strict=strict is not False)
 
 
 def _offset (s, t):
@@ -222,6 +230,12 @@ def _bind_shape (ws, vs, sigma, local):
 
 def _solve_pattern (p, t, sigma, local):
     # p = F(a1, ..., an) with distinct symbols ai.
+    if not getattr(p, 'is_Matrix', False) \
+       and not getattr(t, 'is_Matrix', False) \
+       and not (isinstance(t, Boolean) and not t.is_Symbol) \
+       and not _is_boolean_wild(p.function) \
+       and not takes(p.function, t):
+        return None
     dx = fresh_symbols(p.arguments, lambda a, o: make_dummy(
         a, o.name if hasattr(o, 'name') else 'x'))
     xs = tuple(dx[a] for a in p.arguments)
@@ -264,6 +278,9 @@ def _unify (s, t, sigma, local):
         return
     if isinstance(t, Wild):
         r = _bind(t, s, sigma, local)
+        if r is None and isinstance(s, Wild):
+            # ?x := ?n for a ?n that is a natural number.
+            r = _bind(s, t, sigma, local)
         if r is not None:
             yield r
         return
@@ -445,6 +462,13 @@ def _unify_struct (s, t, sigma, local):
         return
     if type(s) != type(t):
         return
+    if is_quantifier(s) and is_quantifier(t):
+        # ∃n. P(n) of the natural numbers is not ∃x. P(x) of the real
+        # ones (since 0.75.0).
+        ls, lt = s.arguments[0], t.arguments[0]
+        if [kind(v) for v in ls.signature] \
+           != [kind(v) for v in lt.signature]:
+            return
     if isinstance(s, MatMul):
         # The scalar coefficient is split into its factors, so that
         # -?M unifies with (-s2)*A*A.T by ?M := s2*A*A.T.

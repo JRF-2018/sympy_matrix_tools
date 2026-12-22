@@ -5,6 +5,36 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.75.0] - 2026-12-22
+
+### Fixed
+- Soundness: a theorem about the natural numbers (a variable with
+  `integer=True, nonnegative=True`) could be used for a real, an
+  integer or a plain variable.  `by_induct(nats.nat_induct, "x")`
+  proved `P(0) ∧ (∀x. P(x) → P(x + 1)) → (∀x. P(x))` for a real `x`,
+  and so `⊥` from true premises.  The same held for `∀n` premises,
+  the witness of `∃n` (`by_use("1/2")`, `exI`), `∀n` and `∃n` inside
+  formulas taken for `∀x` and `∃x`, and `instance(n=x)`.  Now the
+  term must be known to have the sign of the variable and to be an
+  integer if it is (module `kinds`).
+
+### Added
+- The premises of the subgoal show the kind of a term: `x ∈
+  S.Naturals0`, `S.Naturals`, `S.Integers`, `Range(a, b)`, `{0, 1}`
+  (also `mem` of ZF), `[x > 0]`, ...  So induction works on `∀x. x ∈
+  S.Naturals0 → P(x)` with a plain `x`, and `by_rewrite` with a rule
+  about positive numbers under `[x > 0]`.
+- `exI`, `exE` and other rules about any domain work for the domain
+  of the quantifier; a witness taken out of `∃n` is a natural number.
+
+### Changed
+- `th.instance(n=x)`, where `x` is not known to be of the kind of
+  `n`, has the premise that it is (`x ∈ S.Naturals0 → ...`), and
+  raises `ValueError` when it is known not to be.
+- A proof by induction on a variable without assumptions fails with
+  the rule of `nats`; the message says what to add.
+
+
 ## [0.74.0] - 2026-12-22
 
 ### Added

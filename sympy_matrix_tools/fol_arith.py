@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
 
 import itertools
 import re
@@ -38,6 +38,7 @@ from .logic_tools import get_syms_prems_concl, and_implication_normal_form, \
     formula_str, separate_cond_num, formula_match, get_prems_index, \
     make_proofstate, pattern_cond
 from .matrix_symbol import occurring_symbols
+from .kinds import takes, kind, fact_kinds
 from .linarith import relation_hyps, assumption_hyps, omega_refute, \
     alpha_canonical, alpha_canonical_exprs, linarith_refute, \
     certificate_str, Hyp, \
@@ -174,7 +175,16 @@ def by_use (witness, index=0, symbols=None):
                 return None
         else:
             w = witness
-        body = xreplace_avoiding(lam.expr, {lam.signature[0]: w})
+        v = lam.signature[0]
+        if not getattr(v, 'is_Matrix', False) \
+           and not getattr(w, 'is_Matrix', False) \
+           and not takes(v, sympify(w), kinds=fact_kinds(tuple(xprems))):
+            _failure[0] = "use: %s is not known to be %s, as the variable " \
+                "%s of %s is (a premise such as %s ∈ S.Naturals0 or [%s > " \
+                "0] shows it)." % (w, ", ".join(kind(v)) or "so", v,
+                                   formula_str(c), w, w)
+            return None
+        body = xreplace_avoiding(lam.expr, {v: w})
         if len(lam.signature) > 1:
             body = Exists(Lambda(lam.signature[1:], body))
         _notes.append("use: %s, with the witness %s" % (

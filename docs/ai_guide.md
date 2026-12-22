@@ -488,6 +488,11 @@ sympy_matrix_tools", work as follows.
          types: write one as a pack of axioms (constructors distinct
          and injective, cases, induction, recursive equations), as
          `facts.nats` does for ℕ.
+         A theorem about a natural number `n` (`integer=True,
+         nonnegative=True`), such as `nats.nat_induct`, applies only to
+         variables declared so, or with `x ∈ S.Naturals0` among the
+         premises (docs/fol.md, "Variables of a kind"); declare `n` so
+         in `symbols`.
          Do not write such facts as new axioms when a pack has them:
          `explain()` then shows their sources (`cited:`).
   3. **Build up from small lemmas.**  For a long argument, follow the

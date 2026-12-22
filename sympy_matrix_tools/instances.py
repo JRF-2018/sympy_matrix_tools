@@ -10,7 +10,7 @@ SMT solver or grind of Lean.  Only which instances are tried is
 decided here; an instance of a true ∀ is true, whatever was matched.
 """
 
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
 
 import itertools
 from sympy import Add, Mul, MatrixSymbol, Lambda
@@ -20,16 +20,7 @@ from .apply import Apply
 from .logic_tools import _subterms, alpha_key, get_syms_prems_concl, \
     _split_concl, _SUBST_ERRORS, is_symbol_boolean
 from .unif_tools import xreplace_avoiding, binder_parts
-
-
-# Assumptions of a variable that a value must be known to satisfy
-# (∀k with nonnegative=True is not used at j - 1).  The others (real,
-# finite, ...) only refuse a value known to break them: the terms of
-# the relations are taken as real numbers, as in by_linarith.
-_STRICT = frozenset(["positive", "negative", "nonnegative", "nonpositive",
-                     "nonzero", "zero", "integer", "noninteger", "even",
-                     "odd", "rational", "irrational", "prime",
-                     "composite"])
+from .kinds import takes, with_facts, fact_kinds
 
 
 def _is_applied (t):
@@ -65,13 +56,7 @@ def _fits (w, v):
             and tuple(w.shape) == tuple(v.shape)
     if is_symbol_boolean(w) and not isinstance(v, Boolean):
         return False
-    for k, val in w.assumptions0.items():
-        if k == 'commutative':
-            continue
-        b = getattr(v, 'is_' + k, None)
-        if b != val and (b is not None or (k in _STRICT and val)):
-            return False
-    return True
+    return takes(w, v)
 
 
 def match (p, g, d, ws):
@@ -118,11 +103,18 @@ def _function_variables (f, ws):
             if isinstance(t, Apply) and t.function in ws}
 
 
-def substitutions (part, grounds, extra=(), limit=200):
+def substitutions (part, grounds, extra=(), limit=200, known=()):
     """The dicts {w: term} for all the variables ws of the part (ws,
     hs, q) found by matching its applied terms with the grounds; a
     variable may also be one of the terms extra (not a function
-    variable).  At most limit."""
+    variable).  At most limit.  known are formulas that hold there,
+    which may give the kind of a term (x ∈ S.Naturals0)."""
+    def it ():
+        yield _substitutions(part, grounds, extra, limit)
+    return next(with_facts(fact_kinds(tuple(known)), it()))
+
+
+def _substitutions (part, grounds, extra, limit):
     ws, hs, q = part
     if not ws:
         return [{}]

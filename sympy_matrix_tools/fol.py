@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
 
 import itertools
 import re
@@ -53,6 +53,7 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
     formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal, \
     iter_linear_equations, _premise_index, split_goals, \
+    fact_kinds, with_facts, takes, kind, \
     eresolve_implications
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
@@ -62,6 +63,7 @@ from sympy.logic.boolalg import Boolean, true, false
 from sympy.core.relational import Relational, LessThan, GreaterThan
 from sympy.parsing.sympy_parser import parse_expr
 from .linarith import relation_hyps, linarith_refute, certificate_str
+from .kinds import guards
 
 
 # Formulas that bind matrices (e.g. ForAll M. psd(M)) need MatrixDummy
@@ -573,6 +575,11 @@ class Theorem:
 
         The new free symbols of the values are bound again by ForAll
         (forall introduction), unless over gives the symbols to bind.
+        A value that is not known to have the sign of the variable, or
+        to be an integer when the variable is, gives a premise: ∀n.
+        P(n) of the natural numbers at a real x is x ∈ S.Naturals0 →
+        P(x) (since 0.75.0).
+
         An instance is useful when unification cannot find the terms,
         e.g. ForAll x. phi(x) instantiated with x := P*x.
 
@@ -585,7 +592,7 @@ class Theorem:
         """
         vs, body = get_forall_symbols(self.display)
         byname = {str(v.name): v for v in vs}
-        d = {}
+        d, guard = {}, []
         for k, t in subs.items():
             if k not in byname:
                 raise ValueError("%s has no variable %s; the variables "
@@ -604,6 +611,17 @@ class Theorem:
                     isinstance(t, Boolean)
                     and (not t.is_Symbol or is_symbol_boolean(t))):
                 raise ValueError("%s := %s: %s is a formula." % (k, t, k))
+            if not v.is_Matrix and not is_symbol_boolean(v) \
+               and not isinstance(t, Lambda) and not takes(v, t, kinds={}):
+                # Not known to be of the kind of v (a natural number):
+                # that it is becomes a premise (since 0.75.0).
+                g = None if any(getattr(t, 'is_' + a, None) is False
+                                for a in kind(v)) else guards(v, t)
+                if not g or any(f == False for f in g):
+                    raise ValueError(
+                        "%s := %s: %s is not known to be %s, as %s is."
+                        % (k, t, t, ", ".join(kind(v)) or "so", k))
+                guard += g
             d[v] = t
         # The other variables follow the values in their shapes (M of
         # shape (k + 1)×(k + 1) with k := 0).
@@ -629,6 +647,8 @@ class Theorem:
                                              free_wild=False,
                                              free_dummy=False)[0][0]
         body = body.xreplace(d)
+        if guard:
+            body = Implies(And(*guard), body)
         if over is None:
             over = _variables(list(d.values()),
                               exclude=self.display.free_symbols)
@@ -649,15 +669,15 @@ class Theorem:
         th.given = th.display
         th._symbols = self._symbols
         rest_names = [str(v.name) for v in vs if v not in d]
-        if getattr(self, 'discharged', None) is not None \
-           or getattr(self, '_written', False):
+        if not guard and (getattr(self, 'discharged', None) is not None
+                          or getattr(self, '_written', False)):
             g = self._given_instance(subs, rest_names, over, ren)
             if g is not None and and_implication_normal_form(g) \
                == th.statement:
                 th.given = g
                 th._written = True
         # The hypotheses and the conclusion, for given.
-        hc = self._hyp_parts()
+        hc = None if guard else self._hyp_parts()
         if hc is not None:
             hyps, concl = hc
             r = self._given_instance(
@@ -2822,16 +2842,24 @@ def _assumption_hint (st, works_with, label):
             if "integer" in ks or len(ks) > 1:
                 ks = [k for k in ks if k != "real"]
             return ", ".join("%s=True" % k for k in ks) or "assumptions"
+        # A natural number etc. is a condition of the theorem, not to be
+        # dropped; that a term is real is only not known to SymPy.
+        if any(kind(v) for v in drop):
+            what = "give the variable there the same assumptions, or add " \
+                "what it is as a premise (n ∈ S.Naturals0, [x > 0])"
+        else:
+            what = "(e.g. an entry M[i, j] is not known to be real, nor " \
+                "is 1/n for an integer n that may be 0).  Write such " \
+                "variables of the theorem without assumptions, give the " \
+                "term its assumptions (n with positive=True), or give " \
+                "the value by instance(...)"
         return ("%s would apply if %s %s had no assumptions (%s): a term "
-                "there is not known to satisfy them (e.g. an entry M[i, j] "
-                "is not known to be real, nor is 1/n for an integer n that "
-                "may be 0).  Write such variables of the theorem without "
-                "assumptions, give the term its assumptions (n with "
-                "positive=True), or give the value by instance(...)." % (
+                "there is not known to satisfy them%s%s." % (
                     label, "its variable" if len(drop) == 1
                     else "its variables",
                     " ".join(str(v) for v in drop),
-                    "; ".join("%s: %s" % (v, orig(v)) for v in drop)))
+                    "; ".join("%s: %s" % (v, orig(v)) for v in drop),
+                    " " if what.startswith("(") else "; ", what))
     except Exception:
         pass
     return None
@@ -2960,7 +2988,13 @@ def by_induct (rule, var, index=0, joint=None, goals=None):
             bodies.append(body)
         inst = rule.instance(**{str(pvs[0].name): Lambda(k, And(*bodies))})
         if not joined:
-            return resolve_implications(z, inst.statement, index=ii[0])
+            y = resolve_implications(z, inst.statement, index=ii[0])
+            if y is None:
+                _failure[0] = _assumption_hint(
+                    inst.statement, lambda g: resolve_implications(
+                        z, g, index=ii[0]) is not None,
+                    "induct(%s)" % rule.name)
+            return y
         # The instance is used as its parts, one for each subgoal; the
         # base case and the step of the parts are the same subgoals.
         # Resolution may move and rename the subgoals, so they are
@@ -3348,7 +3382,7 @@ def _linarith_instances (x, rules, extra, products, hints, max_rows,
     for n in range(rounds):
         grounds = _in.ground_terms(known + [concl])
         for k, (name, f, part) in enumerate(parts):
-            for d in _in.substitutions(part, grounds, extra):
+            for d in _in.substitutions(part, grounds, extra, known=known):
                 key = (k, frozenset(d.items()))
                 if key in tried or count >= max_instances:
                     continue
