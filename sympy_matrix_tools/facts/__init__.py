@@ -28,7 +28,7 @@ The terms are real numbers, as for by_linarith.  The packs:
                 the last term; sums.by_formula() proves a closed form
 """
 
-__version__ = '0.70.0' # Time-stamp: <2026-12-20T14:51:49Z>
+__version__ = '0.77.0' # Time-stamp: <2026-12-22T16:57:37Z>
 
 import random
 from sympy import Symbol, Lambda, Rational, Integer, Sum, Product, \
@@ -81,8 +81,9 @@ class Pack:
     def axiom (self, name, statement, cite, tags=(), symbols=None):
         """Add an axiom cited from cite (a source, e.g. "Mathlib:
         Real.exp_pos")."""
-        if not cite:
-            raise ValueError("%s: an axiom of a pack needs cite=." % name)
+        if not cite or not isinstance(cite, str):
+            raise ValueError("%s: an axiom of a pack needs cite=, its "
+                             "source as a string." % name)
         return self._add(Theorem(name, statement, axiom=True, cite=cite,
                                  symbols=symbols), tags)
 

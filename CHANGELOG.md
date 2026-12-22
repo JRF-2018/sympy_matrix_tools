@@ -5,6 +5,20 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.77.0] - 2026-12-23
+
+### Changed
+- `cite=` takes a Theorem, e.g. `cite=nats.nat_induct`, for a fact
+  stated again in other words: it is checked both ways, as `same_as=`
+  of 0.76.0, which is removed (write `cite=` instead).  `explain()`
+  shows `restates: nats.nat_induct (checked both ways)`.  A string is
+  the source of an axiom, as before.
+
+### Fixed
+- `axiom=True, cite=nats.nat_induct` took any statement as an axiom
+  with that source, without a check.  It is an error now.
+
+
 ## [0.76.0] - 2026-12-23
 
 ### Added

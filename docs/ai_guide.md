@@ -470,8 +470,9 @@ sympy_matrix_tools", work as follows.
          (`Finset.sum_congr`).  Induction on ℕ and iterates `iterate(T,
          n, x)` (`T^[n] x`): the pack `nats`.  A library theorem without
          a proof here: an axiom with `cite=`.  To write a library fact
-         in your own words, `Theorem(name, "...", same_as=nats.nat_induct)`:
-         a theorem, checked both ways, not a new axiom.
+         in your own words, `Theorem(name, "...", cite=nats.nat_induct)`
+         (the entry, not a string): a theorem, checked both ways, not a
+         new axiom.
        * sets: `x ∈ A ∪ B`, `A ⊆ B`, `Aᶜ`, `{y | φ}`, `image(f, A)`
          are read in membership (a set variable is a predicate, as
          `Set α = α → Prop`); `by_tauto()` for the algebra of sets, the

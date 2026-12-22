@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.76.0' # Time-stamp: <2026-12-22T15:34:14Z>
+__version__ = '0.77.0' # Time-stamp: <2026-12-22T16:57:37Z>
 
 import itertools
 import re
@@ -320,10 +320,13 @@ class Theorem:
     used by variables(), instance() and cas().  explain() shows the
     normal form if it is printed differently.
 
-    same_as is a Theorem (e.g. an axiom of a fact pack) that this one
-    states again in its own words and names (since 0.76.0).  It is
-    proved from same_as, by by_auto or the given proof, and rests on
-    it, so it is no new axiom; and same_as is proved from it, by
+    cite is the source of an axiom, a string that explain() shows and
+    nothing checks (e.g. "Mathlib: le_trans"), or a Theorem, e.g. an
+    entry of a fact pack, that this one states in its own words and
+    names (since 0.77.0; same_as= in 0.76.0).  Then the statement is
+    proved from the cited one, by by_auto or the given proof, and
+    rests on it, so it is no new axiom; and the cited one is proved
+    from it, by
     by_auto or by converse(mine), a function from this statement (as
     an axiom) to a tactic.  Both are done at once, and ProofError is
     raised if one fails.
@@ -342,22 +345,27 @@ class Theorem:
 
     def __init__ (self, name, statement, proof=None, axiom=False,
                   symbols=None, kind=None, uses=(), assume=None,
-                  cite=None, same_as=None, converse=None):
-        if same_as is not None:
-            if not isinstance(same_as, Theorem):
-                raise TypeError("%s: same_as= is a Theorem, not %r."
-                                % (name, same_as))
+                  cite=None, converse=None):
+        # The Theorem that this one restates, or None.
+        self.restates = None
+        if cite is not None and not isinstance(cite, (str, Theorem)):
+            raise TypeError("%s: cite= is a string (a source) or a "
+                            "Theorem (e.g. nats.nat_induct), not %r."
+                            % (name, cite))
+        if isinstance(cite, Theorem):
+            lib = self.restates = cite
             if axiom or kind not in (None, "theorem"):
                 raise ValueError(
-                    "%s: same_as= makes a theorem that rests on %s; "
-                    "leave out axiom=True." % (name, same_as.name))
+                    "%s: with cite=%s, a Theorem, this is a theorem that "
+                    "is checked against it; leave out axiom=True (or "
+                    "give the source as a string)."
+                    % (name, _pack_name(lib)))
             given = proof is not None
             if not given:
-                proof = _same_proof(same_as)
-            cite = cite or same_as.cite
+                proof = _same_proof(lib)
+            cite = lib.cite
         elif converse is not None:
-            raise ValueError("%s: converse= is for same_as=." % name)
-        self.same_as = same_as
+            raise ValueError("%s: converse= is for a Theorem as cite=." % name)
         # The string as written (with the spaces normalized), which is
         # printed: SymPy sorts the arguments of And and Or.
         self.source = None
@@ -422,13 +430,13 @@ class Theorem:
                 "%s: the statement is True as SymPy computes it%s, "
                 "so its proof shows nothing." % (name, why),
                 stacklevel=_user_stacklevel())
-        if same_as is not None:
+        if self.restates is not None:
             self._check_same(converse, given)
 
     def _check_same (self, converse, given):
-        # That self and same_as follow from each other.  The converse
+        # That self and the cited theorem follow from each other.  The converse
         # is only a check: nothing of it goes to uses.
-        lib = self.same_as
+        lib = self.restates
         def tried (th):
             try:
                 return th.verify(), None
@@ -449,7 +457,7 @@ class Theorem:
         else:
             bok, bwhy = tried(back)
         deps = back.dependencies()
-        if any(u is lib or u.same_as is lib for u in deps):
+        if any(u is lib or u.restates is lib for u in deps):
             raise ValueError("%s: the proof of converse= uses %s itself."
                              % (self.name, lib.name))
         self._converse_uses = [
@@ -486,7 +494,7 @@ class Theorem:
             lines.append("  proof=: %s" % why)
         if bwhy is not None and converse is not None:
             lines.append("  converse=: %s" % bwhy)
-        raise ProofError("\n".join(lines), self.name, "", "same_as", None)
+        raise ProofError("\n".join(lines), self.name, "", "cite", None)
 
     def _premise_names (self, statement, symbols, assume):
         fixed, prems, concl = _peel(statement)
@@ -1288,10 +1296,10 @@ class Theorem:
                     lp = getattr(l.proof, 'desc', None)
                     if lp:
                         lines.append("    proof: %s" % lp)
-            if self.same_as is not None:
+            if self.restates is not None:
                 more = getattr(self, '_converse_uses', ())
-                lines.append("  same as: %s (checked both ways%s)" % (
-                    _pack_name(self.same_as), ", the converse with %s"
+                lines.append("  restates: %s (checked both ways%s)" % (
+                    _pack_name(self.restates), ", the converse with %s"
                     % ", ".join(more) if more else ""))
         if self.kind == "ledger":
             d, name = self.ledger
@@ -1312,12 +1320,12 @@ class Theorem:
         l = [u for u in deps if u.kind == "theorem"
              and getattr(u, 'lemma_of', None) is None
              # A restatement under the same name is shown once.
-             and not (u.same_as is not None
-                      and u.same_as.name == u.name)]
+             and not (u.restates is not None
+                      and u.restates.name == u.name)]
         if l:
             lines.append("  theorems: %s" % ", ".join(
-                u.name if u.same_as is None else "%s (same as %s)"
-                % (u.name, _pack_name(u.same_as)) for u in l))
+                u.name if u.restates is None else "%s (restates %s)"
+                % (u.name, _pack_name(u.restates)) for u in l))
         lines.append("  verified: %s" % ("yes" if self.is_verified()
                                          else "no"))
         return "\n".join(lines)
@@ -2583,7 +2591,7 @@ def _less_form (f):
 
 def _same_proof (rule):
     """The proof of a statement from rule, a Theorem or a formula that
-    says the same (Theorem(..., same_as=...)): by_auto, with the
+    says the same (a Theorem given as cite=): by_auto, with the
     inequalities of both turned to <= and <.  The search is short: the
     rule is applied once or twice, and with a rule like le_trans a
     long one takes minutes to fail."""
@@ -2607,7 +2615,8 @@ def _same_proof (rule):
 
 def _bound_kinds (f):
     # The kinds of the bound variables of f, e.g. ["integer
-    # nonnegative"], for the message of same_as=.
+    # nonnegative"], for the message of a cite= that
+    # does not fit.
     return sorted({" ".join(sorted(
         k for k in kind(v) if not (k == "rational" and v.is_integer)))
         for q in f.atoms(AppliedPredicate) if is_quantifier(q)

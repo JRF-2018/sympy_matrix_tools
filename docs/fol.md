@@ -1083,27 +1083,29 @@ direction or a missing condition.
 by a pattern; `pack.table()` lists them.  `explain()` shows the cited
 axioms on a line `cited:`.
 
-To show a fact in your own words, state it again with `same_as=`
-(since 0.76.0).  Your statement is proved from the fact, so it is a
-theorem and no new axiom, and the fact is proved from yours, so that
-the two say the same; both are checked when the theorem is made.  Any
-Theorem may be given, not only an entry of a pack.
+To write a fact of a pack in your own words, cite the entry itself:
+`cite=nats.nat_induct`, not a string (since 0.77.0; `same_as=` in
+0.76.0).  Your statement is proved from the entry, so it is a theorem
+and no new axiom, and the entry is proved from yours, so that the two
+say the same; both are checked when the theorem is made.  Any Theorem
+may be cited so.  A string (`axiom=True, cite="Mathlib: le_trans"`) is
+only a note of the source, which nothing checks.
 
 ```python
 >>> from sympy_matrix_tools.facts import nats
 >>> KN = {"k": Symbol("k", integer=True, nonnegative=True)}
 >>> my_induct = Theorem("nat_induct",
 ...     "∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)",
-...     same_as=nats.nat_induct, symbols=KN)
+...     cite=nats.nat_induct, symbols=KN)
 >>> print(my_induct.explain())
 theorem nat_induct: ∀Phi k. Phi(0) ∧ (∀k. Phi(k) → Phi(k + 1)) → Phi(k)
   normal form: ∀Phi k. (Phi(0) ∧ (∀k1. Phi(k1) → Phi(k1 + 1))) → Phi(k)
   proof: auto(nat_induct)
-  same as: nats.nat_induct (checked both ways)
+  restates: nats.nat_induct (checked both ways)
   cited: nat_induct [Lean: Nat.rec (induction n)]
   verified: yes
 >>> Theorem("no_base", "∀Phi k. (∀k. Phi(k) → Phi(k + 1)) → Phi(k)",
-...         same_as=nats.nat_induct, symbols=KN)
+...         cite=nats.nat_induct, symbols=KN)
 Traceback (most recent call last):
 sympy_matrix_tools.fol.ProofError: no_base: could not be shown to be the same as nats.nat_induct.
   This was not proved from nats.nat_induct, only the converse: it may say more (is a premise missing?).
@@ -1120,6 +1122,8 @@ sympy_matrix_tools.fol.ProofError: no_base: could not be shown to be the same as
     `converse=lambda mine: by_auto(mine, ...)`, a function from your
     statement to the proof of the fact, which must not use the fact.
     `explain()` names the axioms that the converse needs.
+  * For a consequence of an entry (a weaker statement), do not cite
+    it so; prove it, `by_auto(reals.le_trans)`.
 
 `by_simp(*rules)` rewrites the subgoal with equations until nothing
 changes (`simp` of Lean), and `by_simp_only(*rules)` with the rules
