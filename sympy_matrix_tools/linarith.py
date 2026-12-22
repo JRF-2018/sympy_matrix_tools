@@ -21,7 +21,7 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
+__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
 
 from fractions import Fraction
 import itertools
@@ -405,6 +405,13 @@ def alpha_canonical (hyps):
     if not ren:
         return list(hyps)
     return [Hyp(h.expr.xreplace(ren), h.kind, h.source) for h in hyps]
+
+
+def alpha_canonical_exprs (exprs):
+    """The expressions with their binding terms equal up to the names
+    of the bound variables made the same, as alpha_canonical."""
+    hs = alpha_canonical([Hyp(sympify(e), "=", None) for e in exprs])
+    return [h.expr for h in hs]
 
 
 def symbol_sign_hyps (exprs, known=()):

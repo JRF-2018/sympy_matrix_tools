@@ -5,6 +5,39 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.74.0] - 2026-12-22
+
+### Added
+- `by_linarith(inst=True)`: the premises `∀ws. H → Q` and `H → Q`, and
+  facts with variables, are used at the terms of the subgoal, found by
+  matching (module `instances`); `inst=[terms]` gives more terms.
+  `explain()` shows the instances used.
+- `by_auto(arith=True)`: the search removes the subgoals that
+  `by_linarith(inst=True)` proves.  A bistability theorem that took
+  25 s with a transitivity lemma takes 0.03 s.
+- `by_safe(index=None, cases=False)` (`clarify`, `safe` of Isabelle):
+  takes the subgoals apart by the safe rules and leaves the rest.
+- `by_positivity` accepts a sum whose sign follows from the premises
+  by linear arithmetic, also inside a term: `1 - p > 0` from `p < 1`,
+  `p*(1 - p) > 0`.
+- Messages: `by_auto` says what the safe steps leave; `by_rule` and
+  `by_auto` say when a rule fails only by the assumptions of a
+  variable (a real `m` and `Sum(...)/n`, where `n` may be 0);
+  `by_have` names the symbols that are not in the subgoal (`z(i)`
+  where the index is `k`), and `by_sum_congr` passes on why its
+  tactic failed.
+
+### Fixed
+- `A ↔ B` without variables was not split into two subgoals, as `∀a.
+  (A ↔ B)` was.
+- `by_linear_combination` and `by_polyrith` took sums that differ in
+  the names of their indices for different terms.
+- `by_sum_congr(tac)` failed when SymPy computes the relation of the
+  summands to `True`.
+- `by_auto` stopped with an `IndexError` of SymPy for a candidate with
+  the identity function as an argument; the candidate is skipped.
+
+
 ## [0.73.1] - 2026-12-21
 
 ### Fixed

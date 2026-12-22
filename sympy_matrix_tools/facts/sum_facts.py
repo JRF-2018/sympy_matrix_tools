@@ -14,7 +14,7 @@ have any name: sums equal up to the names of their indices are equal
 axiom sum_succ: ∀f n. Sum(f(i), (i, 1, n + 1)) = Sum(f(i), (i, 1, n)) + f(n + 1)
 """
 
-__version__ = '0.68.0' # Time-stamp: <2026-12-20T13:07:23Z>
+__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
 
 from sympy import Sum, Equality, expand, cancel, Integer, Symbol
 from . import Pack
@@ -236,10 +236,12 @@ def by_sum_congr (by=None, index=0, on=False):
         def body (f):
             r = Implies(And(*xprems), f) if xprems else f
             return ForAll(Lambda(lvs, r)) if lvs else r
-        if by is not None:
+        if by is not None and point != True:
+            _failure[0] = None
             if not _solves(by, body(point)):
-                _failure[0] = "sum_congr: %s did not prove %s." % (
-                    getattr(by, 'desc', '?'), formula_str(point))
+                why = " " + _failure[0] if _failure[0] else ""
+                _failure[0] = "sum_congr: %s did not prove %s.%s" % (
+                    getattr(by, 'desc', '?'), formula_str(point), why)
                 return None
             notes.append("  the summands by %s" % getattr(by, 'desc', '?'))
         elif point != True:

@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
+__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
 
 import re
 import functools
@@ -158,7 +158,10 @@ def and_implication_normal_form (il, free_wild=True, free_dummy=True,
     l = []
     while prems:
         x = prems.pop(0)
+        # A subgoal A <-> B (a premise of the FrozenGoal) is split as
+        # ForAll x. (A <-> B) is, also without variables (since 0.74.0).
         sp = _split_concl(x) if isinstance(x, (Implies, AppliedPredicate)) \
+            or isinstance(x, Equivalent) and isinstance(il, FrozenGoal) \
             else None
         if sp is None:
             l.append(x)
@@ -767,8 +770,9 @@ def make_proofstate (z, split_prems=False):
 
 
 # SymPy may refuse an instance, e.g. zoo > 0 (TypeError) for [1/x > 0]
-# with x := 0.  Such a candidate of a proof step is skipped.
-_SUBST_ERRORS = (TypeError, ValueError, ZeroDivisionError)
+# with x := 0.  Such a candidate of a proof step is skipped.  (IndexError:
+# a bug of SymPy 1.14 for f(Lambda(x, x)) <= a.)
+_SUBST_ERRORS = (TypeError, ValueError, ZeroDivisionError, IndexError)
 
 
 def _subst (d, *parts):
@@ -2633,7 +2637,7 @@ def _forall_instances (proofstate, safe):
 
 
 def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
-                forward=False):
+                forward=False, closer=None):
     path = path + (proofstate,)
     if not _subgoals(proofstate):
         yield path
@@ -2648,8 +2652,15 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
             return
         # Safe steps need no backtracking.
         yield from _iter_auto(r, rules, depth, seen, budget, path, safe,
-                              forward)
+                              forward, closer)
         return
+    if closer is not None:
+        r = closer(proofstate)
+        if r is not None:
+            # Subgoals proved whole: no backtracking.
+            yield from _iter_auto(r, rules, depth, seen, budget, path,
+                                  safe, forward, closer)
+            return
     cands = []
     for r in iter_remove_trivial_assumptions(proofstate):
         cands.append(r)
@@ -2678,11 +2689,11 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
     l = sorted(l, key=lambda x: len(_subgoals(x)))
     for r in l:
         yield from _iter_auto(r, rules, depth - 1, seen | {proofstate},
-                              budget, path, safe, forward)
+                              budget, path, safe, forward, closer)
 
 
 def iter_auto (proofstate, rules=(), depth=6, max_nodes=2000,
-               trace=False, safe=(), forward=False):
+               trace=False, safe=(), forward=False, closer=None):
     """Search proofs by backtracking with iterative deepening.
 
     Each step removes a trivial assumption or resolves a subgoal by
@@ -2697,19 +2708,23 @@ def iter_auto (proofstate, rules=(), depth=6, max_nodes=2000,
     ForAll x. Exists y. L(x, y)), may also be instantiated with new
     metavariables (allE of Isabelle, keeping the assumption) as a
     step.  With forward=True, a rule may also be used forward, from a
-    premise of a subgoal (see iter_forward_rule).
+    premise of a subgoal (see iter_forward_rule).  closer is a function
+    that removes the subgoals that it proves from a proofstate, or
+    returns None (e.g. linear arithmetic, for by_auto(arith=True)); it
+    is tried at each node first.
     """
     budget = _Budget(max_nodes)
     for d in range(1, depth + 1):
         for path in _iter_auto(proofstate, rules, d, frozenset(), budget,
-                               safe=safe, forward=forward):
+                               safe=safe, forward=forward,
+                               closer=closer):
             yield list(path) if trace else path[-1]
         if budget.n <= 0:
             return
 
 
 def auto (proofstate, rules=(), depth=6, max_nodes=2000, trace=False,
-          safe=(), forward=False):
+          safe=(), forward=False, closer=None):
     """Return the first result of iter_auto, or None.  With
     forward=True, the search without rules used forward comes first,
     and if it fails, the search with them (see iter_forward_rule)."""
@@ -2717,7 +2732,7 @@ def auto (proofstate, rules=(), depth=6, max_nodes=2000, trace=False,
     for fw in modes:
         for r in iter_auto(proofstate, rules=rules, depth=depth,
                            max_nodes=max_nodes, trace=trace, safe=safe,
-                           forward=fw):
+                           forward=fw, closer=closer):
             return r
     return None
 

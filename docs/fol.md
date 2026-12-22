@@ -416,6 +416,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_use("w", index=0)` | give the witness `w` for the goal `∃x. φ(x)` of a subgoal (`use` of Lean) |
 | `by_mem_unfold(index=None)` | read the memberships and inclusions of the sets of ZF by their iff rules (`facts.by_mem_unfold`; see "Sets of ZF") |
 | `by_linarith(*facts, index=None)` | prove a linear inequality (or `=`, `∨` of inequalities, `⊥`) from the inequalities among the premises (`linarith` of Lean); `products=True`, `hints=["a - b"]` for some nonlinear ones (`nlinarith`) |
+| `by_safe(index=None, cases=False)` | take the subgoals apart by the safe rules and leave the rest (`clarify`/`safe` of Isabelle), e.g. before `by_all(by_linarith())` |
 | `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
 | `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
 | `by_field_simp()`, `by_gcongr()` | clear denominators, leaving `b ≠ 0` (`field_simp`); reduce `f(a) <= f(b)` to `a <= b` by monotonicity (`gcongr`) |
@@ -879,9 +880,60 @@ True
   * The terms of the relations are taken as real numbers, as in an
     ordered field (`Real` of Lean).  A hint `t` gives `t**2 >= 0`
     for any symbols in it.
-  * It does not split cases (a premise `A ∨ B`) and does not use
-    rules with variables; use `by_auto`, `by_rule` or `by_have`
-    first, or `by_each(by_linarith())` on the subgoals.
+  * `inst=True` (since 0.74.0) also uses the premises `∀ws. H1 ∧ ...
+    → Q` and `H → Q`, and facts with variables, at the terms of the
+    subgoal: the applied terms of the rule (`T(u)`, `T(v)`) are
+    matched with those of the subgoal (`T(x)`, `T(a)`), and `Q` is
+    added when each `H_i` is a premise or follows by linear
+    arithmetic; `Q` may bring new terms, for three rounds.
+    `inst=["x", "2*a"]` gives more terms to try, for a variable that
+    no applied term shows.  `explain()` shows the instances used.  A
+    variable takes only the terms known to have its sign and to be an
+    integer if it is (`integer=True`, `positive=True`); that a term is
+    real is taken for granted, as for all terms here.  It finds the
+    usual instances, not all of them; give one by `by_have`
+    otherwise.
+  * It does not split cases (a premise `A ∨ B`); use
+    `by_steps(by_safe(cases=True), by_all(by_linarith()))`.
+
+`by_auto(*rules, arith=True)` (since 0.74.0) is `by_auto` that removes,
+at each step of its search, the subgoals that `by_linarith(inst=True)`
+proves with the rules (as `grind` of Lean, or `auto` of Isabelle with
+its arithmetic):
+
+```python
+>>> from sympy_matrix_tools.fol import by_auto, by_all, by_safe, by_steps
+>>> R = {v: symbols(v, real=True) for v in "abtuvwx"}
+>>> trap = Theorem("trap", "(∀u v. [u <= v] → [T(u) <= T(v)]) ∧ "
+...                "[T(a) <= a] ∧ [x <= a] → [T(x) <= a]",
+...                by_auto(arith=True), symbols=R)
+>>> trap.verify()
+True
+>>> print(trap.explain().splitlines()[2].strip())
+instance: T(x) <= T(a), by ∀u v. u <= v → T(u) <= T(v) at u := x, v := a
+>>> Theorem("below", "∀F G t a. (∀s. [G(s) <= F(s)]) → [G(t) + a <= "
+...         "F(t) + a]", by_linarith(inst=True), symbols=R).verify()
+True
+
+```
+
+`by_safe()` (since 0.74.0) goes as far as the safe rules go and leaves
+the rest as subgoals: `∧` and `↔` of the conclusion are split, the
+witness of an `∃` among the premises becomes a variable, and a premise
+`A → B` with `A` among the premises becomes `B`.  (`→` and `∀` of the
+conclusion and `∧` of the premises are taken apart by every step.)
+`cases=True` splits the premises `A ∨ B` too.  No `∀` is instantiated
+and no witness is chosen, so nothing is lost.  It does not fail when
+there is nothing to do.  When `by_auto` fails, its message shows what
+these steps leave.
+
+```python
+>>> Theorem("safe", "(∃w. w = x + 1 ∧ [w > 3]) → [x > 2] ∧ [x > 1]",
+...         by_steps(by_safe(), by_all(by_linarith())),
+...         symbols=R).verify()
+True
+
+```
 
 ### Arithmetic tactics
 
@@ -933,14 +985,18 @@ True
 ```
 
   * `by_positivity` fails on a negative coefficient (`-a > 0`), as
-    in Lean; use `by_linarith`.
+    in Lean; use `by_linarith`.  But the sign of a sum, also inside a
+    term, may follow from the premises by linear arithmetic (since
+    0.74.0): `[p > 0] ∧ [p < 1] → [0 < p*(1 - p)]`.
   * `by_linear_combination("0")` (the default) proves an identity, as
     `ring` of Lean; `by_cas("expand")` does the same in place.  The
     names in `expr` are those of the premises (`h1`, `h2`, ... of a
     `Theorem`, the facts of a `Proof`, `name=` of `by_have`), of the
     `facts` given (equations without variables, by their names), and
     the variables of the subgoal.  `expr` must be 0 when the
-    equations hold (`h1 - 1` is refused).
+    equations hold (`h1 - 1` is refused).  Sums equal up to the
+    names of their indices are one term (since 0.74.0; also for
+    `by_polyrith`).
   * `by_polyrith` solves for the coefficients by linear algebra
     (SymPy has no lifting of a Gröbner basis); it shows the call of
     `by_linear_combination` to write instead, which is faster.

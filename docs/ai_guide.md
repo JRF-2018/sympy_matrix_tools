@@ -448,6 +448,12 @@ sympy_matrix_tools", work as follows.
          of Lean): `by_linarith()`, with no axioms such as `a > 0 ∧ b >
          0 → a + b > 0`; `products=True` or `hints=["a - b"]` for
          products and squares (docs/fol.md, "Linear arithmetic").
+         When a `∀` premise or a lemma is needed at terms of the goal
+         (`T` is monotone, `∀s. [G(s) <= F(s)]`): `by_linarith(lemma,
+         inst=True)`, or `by_auto(lemma, arith=True)` for logic around
+         it, instead of a `by_have` for each instance.  To see what
+         remains after the routine steps: `by_safe()`, then
+         `by_all(by_linarith())`.
        * other arithmetic after Lean (docs/fol.md, "Arithmetic
          tactics"): `by_positivity()` for `0 < e`, `by_linear_combination`
          and `by_polyrith()` for an equation from equations,

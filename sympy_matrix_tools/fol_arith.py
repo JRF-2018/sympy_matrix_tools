@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.71.0' # Time-stamp: <2026-12-20T15:08:34Z>
+__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
 
 import itertools
 import re
@@ -39,7 +39,8 @@ from .logic_tools import get_syms_prems_concl, and_implication_normal_form, \
     make_proofstate, pattern_cond
 from .matrix_symbol import occurring_symbols
 from .linarith import relation_hyps, assumption_hyps, omega_refute, \
-    alpha_canonical, \
+    alpha_canonical, alpha_canonical_exprs, linarith_refute, \
+    certificate_str, Hyp, \
     check_derivation, linear_form
 
 
@@ -250,7 +251,9 @@ class _Facts:
     (also from e > c with c >= 0 ...) and e ≠ 0."""
     def __init__ (self, xprems):
         self.d = {}
-        for h in _premise_hyps(xprems):
+        self.signs = {}
+        self.hyps = _premise_hyps(xprems)
+        for h in self.hyps:
             if h.kind == "=":
                 continue
             c, a = h.expr.as_coeff_Add()
@@ -270,6 +273,29 @@ class _Facts:
 
     def get (self, e):
         return self.d.get(e)
+
+    def linear (self, e):
+        """(props, why) of a sum e whose sign follows from the premises
+        by linear arithmetic (1 - p > 0 from p < 1; since 0.74.0), by
+        a checked certificate, or None."""
+        if not self.hyps:
+            return None
+        if e not in self.signs:
+            self.signs[e] = None
+            atoms = e.free_symbols
+            if any(h.expr.free_symbols & atoms for h in self.hyps):
+                # The negation of e > 0, of e >= 0 and of e < 0.
+                for props, neg in ((POS, Hyp(-e, ">=", "%s <= 0" % (e,))),
+                                   (NONNEG, Hyp(-e, ">", "%s < 0" % (e,))),
+                                   (NONZERO, Hyp(e, ">=", "%s >= 0"
+                                                 % (e,)))):
+                    r = linarith_refute(self.hyps + [neg], max_rows=300)
+                    if r is not None:
+                        cert, hyps, c = r
+                        self.signs[e] = props, "linarith, %s" % \
+                            certificate_str(cert, hyps, formula_str)
+                        break
+        return self.signs[e]
 
 
 def positivity (e, facts):
@@ -300,10 +326,16 @@ def positivity (e, facts):
         if e.is_positive:
             return leaf(e, POS, "assumption")
         if isinstance(e, Add):
+            n0 = len(leaves)
             rs = [go(a) for a in e.args]
             if all("nonneg" in r for r in rs):
                 return (POS if any("pos" in r for r in rs) else NONNEG) \
                     | base
+            l = facts.linear(e) if facts is not None else None
+            if l is not None:
+                # What the terms showed is not needed.
+                del leaves[n0:]
+                return leaf(e, l[0], l[1]) | base
             return base
         if isinstance(e, Mul):
             c, rest = e.as_coeff_Mul()
@@ -409,7 +441,9 @@ def by_positivity (index=None):
     products and powers of positive terms, even powers, exp, abs,
     numbers, the assumptions of symbols (positive=True), and premises
     such as x > 0, x >= 0, x > 1, x ≠ 0.  A negative coefficient
-    fails.  Terms are real numbers.  With index None, every subgoal
+    fails, but a sum whose sign follows from the premises by linear
+    arithmetic is accepted, also inside (1 - p > 0 from p < 1, and p*(1
+    - p) > 0; since 0.74.0).  Terms are real numbers.  With index None, every subgoal
     that it proves is removed; explain() shows the reasons."""
     def prove (z, i, x):
         lvs, xprems, concl = get_syms_prems_concl(x)
@@ -443,9 +477,15 @@ def _check_combination (goal, combo, eqs):
     zero = expand(combo.xreplace({p: Integer(0) for p in eqs}))
     if zero != 0 and cancel(zero) != 0:
         return False
-    d = goal.lhs - goal.rhs - combo.xreplace(
-        {p: e.lhs - e.rhs for p, e in eqs.items()})
-    d = expand(d)
+    # Sums equal up to the names of their indices are one term (since
+    # 0.74.0), made so first, so that they cancel in the expansion.
+    ps = list(eqs)
+    l, r, combo, *ds = alpha_canonical_exprs(
+        [goal.lhs, goal.rhs, combo] + [eqs[p].lhs for p in ps]
+        + [eqs[p].rhs for p in ps])
+    d = l - r - combo.xreplace(
+        {p: a - b for p, a, b in zip(ps, ds, ds[len(ps):])})
+    d, = alpha_canonical_exprs([expand(d)])
     return d == 0 or cancel(d) == 0
 
 
@@ -561,10 +601,13 @@ def find_combination (goal, eqs, max_degree=2):
     solving for the coefficients of the monomials up to max_degree in
     the atoms (an ansatz; a Gröbner basis does not give the
     coefficients in SymPy), or None."""
-    g = expand(goal.lhs - goal.rhs)
+    # (Sums equal up to the names of their indices are one atom.)
+    qs = list(eqs)
+    g, *es = [expand(e) for e in alpha_canonical_exprs(
+        [goal.lhs - goal.rhs] + [eqs[p].lhs - eqs[p].rhs for p in qs])]
     if g == 0:
         return {}
-    ps = {p: expand(e.lhs - e.rhs) for p, e in eqs.items()}
+    ps = dict(zip(qs, es))
     if not ps:
         return None
     try:

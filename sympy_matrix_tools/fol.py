@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.73.0' # Time-stamp: <2026-12-20T16:35:31Z>
+__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
 
 import itertools
 import re
@@ -52,7 +52,8 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     _split_concl, _map_terms, is_symbol_boolean, collapsed, _term_str, \
     _SUBST_ERRORS, FrozenGoal, get_prems_index, separate_cond_num, \
     formula_match, pattern_cond, proofstate_str, at_by_shape, at_subgoal, \
-    iter_linear_equations, _premise_index
+    iter_linear_equations, _premise_index, split_goals, \
+    eresolve_implications
 from .hounif import eval_matrix_ops, ho_unify
 from .unif_tools import construct_term
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
@@ -2027,6 +2028,23 @@ def _have_formula (formula, lvs, symbols, x=None):
     return parse_formula(formula, symbols=names)
 
 
+def _stray_names (f, x, lvs):
+    # For a formula f of by_have that was not proved: its free symbols
+    # that are not in the subgoal x, e.g. i of z(i) for the k of
+    # by_sum_congr.
+    here = {v for v in occurring_symbols(x) | set(lvs)
+            if not isinstance(v, Wild)}
+    names = {str(v) for v in here}
+    stray = sorted({str(v) for v in f.free_symbols} - names)
+    if not stray:
+        return ""
+    return "  (%s %s not in the subgoal; its variables are %s%s.)" % (
+        ", ".join(stray), "is" if len(stray) == 1 else "are",
+        ", ".join(str(v) for v in lvs) or "none",
+        "".join(", and its other symbols " + s for s in [", ".join(sorted(
+            str(v) for v in here - set(lvs)))] if s))
+
+
 def by_have (formula, by=None, index=0, symbols=None, name=None,
              using=None, goals=None):
     """A step that adds formula as a premise of the subgoal of the
@@ -2103,9 +2121,10 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
                     why = " " + _failure[0] if _failure[0] else ""
                     left = "" if y is None else " (subgoals remain:\n%s)" \
                         % proofstate_str(y, turnstile=True)
-                    _failure[0] = "have(%s): %s did not prove %s%s.%s" % (
-                        text, getattr(by, 'desc', '?'),
-                        formula_str(st, turnstile=True), left, why)
+                    _failure[0] = "have(%s): %s did not prove %s%s.%s%s" \
+                        % (text, getattr(by, 'desc', '?'),
+                           formula_str(st, turnstile=True), left,
+                           _stray_names(f, x, lvs), why)
                     return None
                 if and_implication_normal_form(melt_theorem(y)) != st:
                     _failure[0] = "have(%s): %s proved %s." % (
@@ -2307,7 +2326,7 @@ def _side_desc (side):
 
 
 def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
-             forward=False):
+             forward=False, arith=False):
     """A proof by the auto tactic with rules (Theorem's or formulas).
 
     A rule whose conclusion is an And or an Equivalent (a definition
@@ -2330,7 +2349,15 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
     a rule ∀ws. P(ws) ∧ ... → Q, whose instance Q' becomes a premise
     (frule of Isabelle), e.g. inside(A, sqrt(u)*x) gives
     Trace(u*x.T*A*x) <= 1 by ∀M y. inside(M, y) ↔ [Trace(y.T*M*y) <= 1],
-    whose conclusion does not show y.  A goal ⊥ with a premise that is an inequality is always
+    whose conclusion does not show y.
+
+    With arith=True (since 0.74.0), at each step of the search the
+    subgoals that by_linarith(inst=True) proves are removed: linear
+    arithmetic from the premises, with the ∀ premises and the rules
+    at the terms of the subgoal (as grind of Lean, or auto of
+    Isabelle with its arithmetic).
+
+    A goal ⊥ with a premise that is an inequality is always
     tried as the complementary inequality (a <= b for a > b).
     """
     # In a Proof, a name of a fact (by_auto("h1")) adds the fact to
@@ -2354,15 +2381,22 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
             y = _close_by(z, _st(r))
             if y is not None and not get_syms_prems_concl(y)[1]:
                 return y
+        closer = _ArithCloser(rules) if arith else None
         path = auto(z, _rules(list(rules) + elims), depth=depth,
                     max_nodes=max_nodes, trace=True,
-                    safe=[(_st(r), i) for r, i in safe], forward=forward)
+                    safe=[(_st(r), i) for r, i in safe], forward=forward,
+                    closer=closer)
         if path is None:
             _free_rule_hint(z, list(rules) + [r for r, i in safe])
+            if _failure[0] is None:
+                _failure[0] = _auto_progress(z, rules)
             return None
+        if closer is not None:
+            closer.note(path)
         _note_linear(path)
         return path[-1]
-    fopt = ["forward=True"] if forward else []
+    fopt = (["forward=True"] if forward else []) \
+        + (["arith=True"] if arith else [])
     desc = "auto(%s)" % ", ".join(names + [_name(r) for r in rules] + fopt)
     cond = index
     if cond is not None:
@@ -2402,6 +2436,130 @@ def _free_rule_hint (z, rules):
                          % (_name(r), ", ".join(fs), " ".join(fs)))
     if hints:
         _failure[0] = "auto found no proof; " + "; ".join(hints) + "."
+
+
+def _auto_progress (z, rules):
+    # What by_auto says when it fails: a rule that would apply without
+    # the assumptions of its variables, and the subgoals that the safe
+    # steps leave (since 0.74.0), or None.
+    why = []
+    try:
+        if len(rules) <= 10:
+            for r in rules:
+                for f in _rules([r]):
+                    if resolve_implications(z, f, index=0) is None:
+                        h = _assumption_hint(f, lambda g:
+                            resolve_implications(z, g, index=0)
+                            is not None, _name(r))
+                        if h is not None:
+                            why.append(h)
+        y, used = _safe_steps(z, False)
+        if y != z and get_syms_prems_concl(y)[1]:
+            why.append("After the safe steps (by_safe) there remain:\n%s"
+                       % proofstate_str(y, turnstile=True))
+    except Exception:
+        pass
+    return "auto found no proof.  " + "  ".join(why) if why else None
+
+
+def _same_formula (p, q):
+    return p == q or type(p) == type(q) and _same_up_to_bound(p, q)
+
+
+def _known (f, fs):
+    return any(_same_formula(f, g) for g in fs)
+
+
+def _safe_premises (z):
+    # One step on the premises of a subgoal: it is proved when its
+    # conclusion or ⊥ is one of them; A → B (or A <-> B) with A among
+    # them becomes B.  None if there is nothing to do.
+    gvs, prems, il = get_syms_prems_concl(z)
+    for i, x in enumerate(prems):
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        new = None
+        if Bot in xprems or _known(xil, xprems):
+            new = []
+        else:
+            for k, p in enumerate(xprems):
+                rest = xprems[:k] + xprems[k + 1:]
+                q = None
+                if isinstance(p, Implies):
+                    *hs, c = p.args
+                    hs = [a for h in hs for a in And.make_args(h)]
+                    if all(_known(h, rest) for h in hs):
+                        q = c
+                elif isinstance(p, Equivalent) and len(p.args) == 2:
+                    a, b = p.args
+                    q = b if _known(a, rest) else a if _known(b, rest) \
+                        else None
+                if q is not None:
+                    y = Implies(And(*rest, q), xil)
+                    new = [ForAll(Lambda(lvs, y)) if lvs else y]
+                    break
+        if new is None:
+            continue
+        nprems = prems[:i] + new + prems[i + 1:]
+        r = Implies(And(*nprems), il) if nprems else il
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        return and_implication_normal_form(r, free_dummy=False)
+    return None
+
+
+def _safe_steps (z, cases, max_steps=200):
+    # (the proofstate after the safe steps, the theorems used).
+    used = []
+    rules = [(r, k) for r, k in SAFE if cases or k == Exists]
+    for n in range(max_steps):
+        y = split_goals(z)
+        if y is None:
+            y = _safe_premises(z)
+        if y is None:
+            for r, k in rules:
+                y = eresolve_implications(z, r.statement, elim_index=k,
+                                          rigid=True)
+                if y is not None:
+                    if r not in used:
+                        used.append(r)
+                    break
+        if y is None or y == z or collapsed(z, y):
+            break
+        z = y
+    return z, used
+
+
+def by_safe (index=None, cases=False):
+    """A step that takes the subgoals apart by the safe rules only and
+    leaves what remains (clarify of Isabelle; since 0.74.0): → and ∀ of
+    the conclusion and ∧ of the premises (which the normal form does),
+    ∧ and <-> of the conclusion (a subgoal for each part), an ∃ among
+    the premises (its witness becomes a variable), a premise A → B (or
+    A <-> B) with A among the premises (it becomes B); a subgoal whose
+    conclusion, or ⊥, is a premise is proved.  With cases=True, also ∨
+    among the premises (a subgoal for each case; safe of Isabelle).
+    Nothing that may lose the proof is done: no ∀ premise is
+    instantiated, and no witness or side of ∨ is chosen.
+
+    It works on all the subgoals, or on the one chosen by index, and
+    does not fail when there is nothing to do, so that the next step
+    can be by_all(by_linarith()).  With verify(verbose=True) the
+    subgoals that remain are shown."""
+    def steps (z):
+        y, used = _safe_steps(z, cases)
+        _used_now.extend(u for u in used if u not in _used_now)
+        if y == z:
+            # Not a failure (also in by_all): as a step that only names.
+            _name_events[0] += 1
+        return y
+    proof = steps
+    if index is not None:
+        def proof (z):
+            i = _pick(z, index)
+            return None if i is None else _focus_step(steps, z, i)
+    opts = ([_index_str(index)] if index is not None else []) \
+        + (["cases=True"] if cases else [])
+    return _tactic(proof, "safe(%s)" % ", ".join(opts), [], index)
 
 
 def _is_name (text):
@@ -2448,6 +2606,10 @@ def by_rule (th, index=0, num=0, goals=None):
         if i is None:
             return None
         y = apply(z, i, th)
+        if y is None and _failure[0] is None:
+            _failure[0] = _assumption_hint(
+                and_implication_normal_form(_st(th)),
+                lambda g: apply(z, i, g) is not None, "rule(%s)" % _name(th))
         if y is not None and goals:
             cases = _rule_cases(th, goals, "rule(%s)" % _name(th))
             _name_new_goals(z, i, y, [
@@ -2621,41 +2783,55 @@ def _rewrite_hint (z, i, attempt, name, st, asm):
                             "it with index= (or by_each)."
                             % (name, i, _goal_str(sub), j,
                                _goal_str(prems[j])))
+        return _assumption_hint(
+            st, lambda g: attempt(z, i, asm, g) is not None,
+            "rewrite(%s)" % name)
+    except Exception:
+        pass
+    return None
+
+
+def _assumption_hint (st, works_with, label):
+    # That the step label with the theorem st would work without the
+    # assumptions of its variables, or None; works_with(formula) tells
+    # whether it works with another formula.
+    try:
         vs = get_syms_prems_concl(st)[0]
         assumed = [v for v in vs if isinstance(v, Symbol)
                    and not isinstance(v, Wild)
-                   and any(val for val in v.assumptions0.values())]
-        if assumed:
-            def works (drop):
-                plain = st.xreplace({v: Symbol(v.name) for v in drop})
-                return attempt(z, i, asm, and_implication_normal_form(
-                    plain)) is not None
-            if works(assumed):
-                # Keep the assumptions that do not matter.
-                drop = list(assumed)
-                for v in assumed:
-                    if works([w for w in drop if w != v]):
-                        drop.remove(v)
-                def orig (v):
-                    # The main assumptions (the others follow).
-                    d = v.assumptions0
-                    ks = [k for k in ("integer", "positive", "negative",
-                                      "nonnegative", "nonpositive",
-                                      "nonzero", "real") if d.get(k)]
-                    if "integer" in ks or len(ks) > 1:
-                        ks = [k for k in ks if k != "real"]
-                    return ", ".join("%s=True" % k for k in ks) \
-                        or "assumptions"
-                return ("rewrite(%s) would apply if %s %s had no "
-                        "assumptions (%s): a term there is not known to "
-                        "satisfy them (e.g. an entry M[i, j] is not known "
-                        "to be real).  Write such variables of the "
-                        "theorem without assumptions." % (
-                            name, "its variable" if len(drop) == 1
-                            else "its variables",
-                            " ".join(str(v) for v in drop),
-                            "; ".join("%s: %s" % (v, orig(v))
-                                      for v in drop)))
+                   and any(val for k, val in v.assumptions0.items()
+                           if k != "commutative")]
+        if not assumed:
+            return None
+        def works (drop):
+            plain = st.xreplace({v: Symbol(v.name) for v in drop})
+            return works_with(and_implication_normal_form(plain))
+        if not works(assumed):
+            return None
+        # Keep the assumptions that do not matter.
+        drop = list(assumed)
+        for v in assumed:
+            if works([w for w in drop if w != v]):
+                drop.remove(v)
+        def orig (v):
+            # The main assumptions (the others follow).
+            d = v.assumptions0
+            ks = [k for k in ("integer", "positive", "negative",
+                              "nonnegative", "nonpositive",
+                              "nonzero", "real") if d.get(k)]
+            if "integer" in ks or len(ks) > 1:
+                ks = [k for k in ks if k != "real"]
+            return ", ".join("%s=True" % k for k in ks) or "assumptions"
+        return ("%s would apply if %s %s had no assumptions (%s): a term "
+                "there is not known to satisfy them (e.g. an entry M[i, j] "
+                "is not known to be real, nor is 1/n for an integer n that "
+                "may be 0).  Write such variables of the theorem without "
+                "assumptions, give the term its assumptions (n with "
+                "positive=True), or give the value by instance(...)." % (
+                    label, "its variable" if len(drop) == 1
+                    else "its variables",
+                    " ".join(str(v) for v in drop),
+                    "; ".join("%s: %s" % (v, orig(v)) for v in drop)))
     except Exception:
         pass
     return None
@@ -3093,6 +3269,218 @@ def _linarith_proves (x, facts, products, hints, max_rows):
     return notes + [(label, u) for u in res]
 
 
+def _used_sources (res):
+    # The sources (relations) of the hypotheses in a refutation.
+    cert, hyps, c = res
+    r, todo = [], [h for l, h in zip(cert, hyps) if l != 0]
+    while todo:
+        h = todo.pop()
+        if isinstance(h.source, tuple) and h.source[0] == "product":
+            todo += h.source[1:]
+        elif isinstance(h.source, Basic):
+            r.append(h.source)
+    return r
+
+
+def _linarith_instances (x, rules, extra, products, hints, max_rows,
+                         rounds=3, max_instances=150):
+    """For a subgoal x, as _linarith_proves, with the ∀ and →
+    premises and the rules [(name, formula)] at the terms of x (see
+    the module instances): an instance H1 ∧ ... → Q adds Q when each
+    H_i is a premise or is proved by linear arithmetic.  Q may bring
+    new terms, for a few rounds.  Returns (notes as text, instances
+    used), or None."""
+    from . import instances as _in
+    from .linarith import Hyp
+    if x.has(Wild):
+        return None
+    lvs, prems, concl = get_syms_prems_concl(x)
+    runs = _negated_runs(concl)
+    if runs is None:
+        return None
+    parts = []
+    def add_rule (name, f):
+        for part in _in.rule_parts(f):
+            ws, hs, q = part
+            if (ws or hs or name is not None) and not (
+                    q in ws or isinstance(q, Apply) and q.function in ws):
+                parts.append((name, f, part))
+    hyps = []
+    known = list(prems)
+    for p in prems:
+        hs = relation_hyps(p)
+        if hs is not None:
+            hyps += hs
+        elif is_ForAll(p) or isinstance(p, (Implies, Equivalent)):
+            add_rule(None, p)
+    for name, f in rules:
+        add_rule(name, f)
+    label = formula_str(x, turnstile=True)
+    records = {}        # q -> (text, instance, [(hypothesis, proofs)])
+
+    def finish (rs):
+        notes, used, seen = [], [], set()
+        def walk (q):
+            if q in seen or q not in records:
+                return
+            seen.add(q)
+            text, inst, sides = records[q]
+            for h, proofs in sides:
+                walk(h)
+                for res in proofs:
+                    for s in _used_sources(res):
+                        walk(s)
+            notes.append(text)
+            used.append(inst)
+            for h, proofs in sides:
+                for res in proofs:
+                    notes.append("  " + _linarith_note(
+                        "its premise %s" % formula_str(h), res))
+        for res in rs:
+            for s in _used_sources(res):
+                walk(s)
+        return notes + [_linarith_note(label, res) for res in rs], used
+
+    rs = _refute_all(hyps, runs, products, hints, max_rows)
+    if rs is not None:
+        return finish(rs)
+    pending, tried, count = [], set(), 0
+    for n in range(rounds):
+        grounds = _in.ground_terms(known + [concl])
+        for k, (name, f, part) in enumerate(parts):
+            for d in _in.substitutions(part, grounds, extra):
+                key = (k, frozenset(d.items()))
+                if key in tried or count >= max_instances:
+                    continue
+                tried.add(key)
+                r = _in.instantiate(part, d)
+                if r is None or _known(r[1], known):
+                    continue
+                count += 1
+                pending.append((name, f, d) + r)
+        new, changed = False, True
+        while changed:
+            changed = False
+            for t in list(pending):
+                name, f, d, hs, q = t
+                sides = []
+                for h in hs:
+                    g = next((p for p in known if _same_formula(h, p)),
+                             None)
+                    if g is not None:
+                        sides.append((g, []))
+                        continue
+                    res = _refute_all(hyps, _negated_runs(h) or [],
+                                      products, hints, min(max_rows, 500)) \
+                        if isinstance(h, Relational) \
+                        and relation_hyps(h, negate=not isinstance(
+                            h, Equality)) is not None else None
+                    if not res:
+                        break
+                    sides.append((h, res))
+                else:
+                    pending.remove(t)
+                    if q in records or _known(q, known):
+                        continue
+                    changed = new = True
+                    records[q] = (
+                        "instance: %s, by %s%s" % (
+                            formula_str(q), name or formula_str(f),
+                            " at " + ", ".join(
+                                "%s := %s" % (w, _term_str(v))
+                                for w, v in sorted(d.items(), key=str))
+                            if d else ""),
+                        Implies(And(*hs), q) if hs else q, sides)
+                    known.append(q)
+                    if q == Bot or q == False:
+                        hyps.append(Hyp(Integer(-1), ">=", q))
+                    else:
+                        hyps += relation_hyps(q) or []
+        if not new:
+            return None
+        rs = _refute_all(hyps, runs, products, hints, max_rows)
+        if rs is not None:
+            return finish(rs)
+    return None
+
+
+def _stratified_instances (used):
+    # Whether the instances used are stratified with the proof: they
+    # are in no proofstate, so nothing else checks them (_add_levels
+    # adds them to its levels when they are used).
+    from . import strata as _strata
+    if not used:
+        return True
+    p = _strata.candidate_problem(And(*used, evaluate=False))
+    if p is not None:
+        _failure[0] = "an instance is not stratified: %s." % p
+        return False
+    return True
+
+
+def _add_levels (used):
+    from . import strata as _strata
+    if _strata.current:
+        for u in used:
+            _strata.current[-1].add(u)
+
+
+class _ArithCloser:
+    """For by_auto(arith=True): removes from a proofstate the subgoals
+    that _linarith_instances proves with the rules."""
+    def __init__ (self, rules, max_tries=300):
+        self.rules = [(_name(r), f) for r in rules for f in _rules([r])]
+        self.cache = {}
+        self.tries = max_tries
+
+    def prove (self, x):
+        if x not in self.cache:
+            if x.has(Wild) or self.tries <= 0:
+                return None
+            self.tries -= 1
+            r = _linarith_instances(x, self.rules, (), False, (), 1000)
+            if r is not None and not _stratified_instances(r[1]):
+                r = None
+            self.cache[x] = r
+        return self.cache[x]
+
+    def __call__ (self, z):
+        prems = get_syms_prems_concl(z)[1]
+        done = [i for i, x in enumerate(prems)
+                if self.prove(x) is not None]
+        return _without(z, done) if done else None
+
+    def note (self, path):
+        # The notes and the levels of the subgoals removed on the path.
+        for p, q in zip(path, path[1:]):
+            prems = get_syms_prems_concl(p)[1]
+            done = [i for i, x in enumerate(prems)
+                    if self.cache.get(x) is not None]
+            if done and _without(p, done) == q:
+                for i in done:
+                    notes, used = self.cache[prems[i]]
+                    _notes.extend(notes)
+                    _add_levels(used)
+
+
+def _without (z, done):
+    # The proofstate z without the subgoals of the numbers done.
+    gvs, prems, il = get_syms_prems_concl(z)
+    rest = [p for i, p in enumerate(prems) if i not in done]
+    rs = Implies(And(*rest), il) if rest else il
+    if gvs:
+        rs = ForAll(Lambda(gvs, rs))
+    return and_implication_normal_form(rs, free_dummy=False)
+
+
+def _read_term (text, lvs, symbols, x):
+    # A term written with the names of the variables of the subgoal x,
+    # as by_have reads a formula, or None.
+    e = _have_formula("%s = __w" % text, lvs,
+                      dict(symbols or {}, __w=Dummy("w")), x)
+    return getattr(e, 'lhs', None)
+
+
 def _linarith_note (label, res):
     cert, hyps, c = res
     why = "%s < 0" % c if c < 0 else "0, but the strict ones make it > 0"
@@ -3102,7 +3490,7 @@ def _linarith_note (label, res):
 
 
 def by_linarith (*facts, index=None, products=False, hints=(),
-                 max_rows=4000):
+                 max_rows=4000, inst=False):
     """A step that proves a subgoal by linear arithmetic over an
     ordered field (linarith of Lean): the relations among its premises
     (a < b, a <= b, a = b, ...; with rational coefficients, other terms
@@ -3129,6 +3517,16 @@ def by_linarith (*facts, index=None, products=False, hints=(),
     negated conclusion are also used (nlinarith of Lean), and hints
     are terms t whose squares t**2 >= 0 are used, e.g. hints=["a - b"]
     (strings are read with the symbols of the theorem).
+
+    With inst=True (since 0.74.0), the premises ∀ws. H1 ∧ ... → Q (and
+    H → Q) are used too, at the terms of the subgoal: their applied
+    terms are matched with those of the subgoal, e.g. ∀u v. [u <= v] →
+    [T(u) <= T(v)] at T(x) and T(a), and Q is added when each H_i is a
+    premise or follows by linear arithmetic.  The facts may then have
+    variables as well.  inst=[t, ...] also gives the terms t (strings
+    are read as in by_have) as values, for variables that no applied
+    term shows.  explain() shows the instances used.  It finds the
+    usual instances, not all: otherwise give one by by_have.
 
     With index None, every subgoal that it proves is removed, and it
     fails if there is none; otherwise only the subgoal of the index
@@ -3158,24 +3556,45 @@ def by_linarith (*facts, index=None, products=False, hints=(),
             idx = [i for i, x in enumerate(prems) if formula_match(m, x)]
         hs = hint_terms()
         done = []
+        if inst:
+            rules = [(_name(th), f) for th in facts for f in _rules([th])]
         for i in idx:
+            if inst:
+                extra = []
+                if inst is not True:
+                    lvs = get_syms_prems_concl(prems[i])[0]
+                    extra = [_read_term(t, lvs, None, prems[i])
+                             if isinstance(t, str) else sympify(t)
+                             for t in inst]
+                r = _linarith_instances(
+                    prems[i], rules, [t for t in extra if t is not None],
+                    products, hs, max_rows)
+                if r is not None and _stratified_instances(r[1]):
+                    done.append(i)
+                    _notes.extend(r[0])
+                    _add_levels(r[1])
+                continue
             r = _linarith_proves(prems[i], rels(), products, hs, max_rows)
             if r is not None:
                 done.append(i)
                 for label, res in r:
                     _notes.append(_linarith_note(label, res))
         if not done:
+            tips = [] if products else ["products=True or hints="]
+            if not inst and any(
+                    is_ForAll(p) or isinstance(p, Implies) and p.args[1] != Bot
+                    for i in idx for p in get_syms_prems_concl(prems[i])[1]):
+                tips.append("inst=True to use the ∀ and → premises")
+            if _failure[0] is not None and "stratified" in _failure[0]:
+                return None
             _failure[0] = "no linear combination of the relations " \
-                "(premises%s and the negated conclusion) is a " \
+                "(premises%s%s and the negated conclusion) is a " \
                 "contradiction%s." % (
                     ", facts" if facts else "",
-                    "" if products else "; try products=True or hints=")
+                    ", instances" if inst else "",
+                    "; try " + ", or ".join(tips) if tips else "")
             return None
-        rest = [p for i, p in enumerate(prems) if i not in done]
-        rs = Implies(And(*rest), il) if rest else il
-        if gvs:
-            rs = ForAll(Lambda(gvs, rs))
-        return and_implication_normal_form(rs, free_dummy=False)
+        return _without(z, done)
     opts = [_name(th) for th in facts]
     if index is not None:
         opts.append("index=%s" % _index_str(index))
@@ -3183,6 +3602,9 @@ def by_linarith (*facts, index=None, products=False, hints=(),
         opts.append("products=True")
     if hints:
         opts.append("hints=%s" % (list(map(str, hints)),))
+    if inst:
+        opts.append("inst=%s" % (True if inst is True
+                                 else list(map(str, inst)),))
     return _tactic(proof, "linarith(%s)" % ", ".join(opts), list(facts),
                    index)
 
