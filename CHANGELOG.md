@@ -5,6 +5,14 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.78.1] - 2026-12-25
+
+### Added
+- `explain()` says also for `by_linear_combination` when a coefficient
+  cancels a denominator `L` of an equation and the premises do not
+  show `L ≠ 0` (0.78.0 did for `by_polyrith`).
+
+
 ## [0.78.0] - 2026-12-25
 
 ### Added

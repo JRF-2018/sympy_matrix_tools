@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
+__version__ = '0.78.1' # Time-stamp: <2026-12-25T14:00:10Z>
 """Tests of 0.78.0: by_simp("*") with relations among the premises,
 polyrith with denominators, by_field_simp(asm=), and the integer index
 of the pack sums."""
@@ -74,6 +74,20 @@ def test_polyrith_says_what_it_cancels ():
                  symbols=R)
     assert th.verify()
     assert "SymPy cancels L, taking L ≠ 0" in th.explain()
+
+
+def test_linear_combination_says_what_it_cancels ():
+    f = 's = 1 - m/L → u*L*s = u*(L - m)'
+    note = "SymPy cancels L, taking L ≠ 0"
+    for g, e, shown in ((f, 'L*u*h1', True),
+                        ('[0 < L] ∧ ' + f, 'L*u*h2', False),
+                        ('¬(L = 0) ∧ ' + f, 'L*u*h2', False),
+                        # Nothing is cancelled.
+                        ('s = 1 - m/L → u*s = u*(1 - m/L)', 'u*h1', False),
+                        ('x = y → u*x = u*y', 'u*h1', False)):
+        th = Theorem('t', g, by_linear_combination(e), symbols=R)
+        assert th.verify()
+        assert (note in th.explain()) == shown, g
 
 
 def test_polyrith_failures ():

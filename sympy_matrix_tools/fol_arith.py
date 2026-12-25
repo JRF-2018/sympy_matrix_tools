@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
+__version__ = '0.78.1' # Time-stamp: <2026-12-25T14:00:10Z>
 
 import itertools
 import re
@@ -598,6 +598,8 @@ def by_linear_combination (expr="0", *facts, index=0):
     may be any terms, e.g. "x*h1 - 2*h2".  It checks that lhs - rhs -
     expr expands (or cancels) to 0, and that expr is 0 when the
     equations hold.  expr="0" proves an identity (ring of Lean).
+    explain() says when a coefficient cancels a denominator L of an
+    equation and the premises do not show L ≠ 0 (since 0.78.1).
     by_polyrith finds expr."""
     fq = _fact_eqs(facts)
     def prove (z, i, x):
@@ -613,10 +615,11 @@ def by_linear_combination (expr="0", *facts, index=0):
                 "0." % expr
             return None
         return ["linear_combination: %s, as lhs - rhs = %s with %s, by "
-                "SymPy's expansion" % (
+                "SymPy's expansion%s" % (
                     formula_str(x, turnstile=True), expr,
                     ", ".join("%s: %s" % (str(p.name), formula_str(e))
-                              for p, e in eqs.items()) or "no premises")]
+                              for p, e in eqs.items()) or "no premises",
+                    _cancelled(combo, eqs, xprems))]
     return _closer("linear_combination", prove, index,
                    [repr(expr)] + [th.name for th in facts], list(facts),
                    "linear_combination failed.")

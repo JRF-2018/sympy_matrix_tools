@@ -1046,7 +1046,8 @@ True
     `by_linear_combination` to write instead, which is faster.
     Since 0.78.0 it also clears the denominators of the equations
     (`s = 1 - m/L ⊢ u*L*s = u*(L - m)`), and `explain()` says when a
-    cancellation takes `L ≠ 0` that the premises do not show (SymPy
+    cancellation takes `L ≠ 0` that the premises do not show (also for
+    `by_linear_combination`, since 0.78.1; SymPy
     computes `L/L` as 1; with `x/0 = 0` of Lean such an equation may
     be false at `L = 0`).
   * `by_field_simp` works on the conclusion, or on a premise with
