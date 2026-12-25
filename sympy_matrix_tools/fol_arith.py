@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
+__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
 
 import itertools
 import re
@@ -32,7 +32,7 @@ from sympy.parsing.sympy_parser import parse_expr
 from . import fol as _fol
 from .fol import Theorem, ForAll, Bot, _tactic, _pick, _failure, _notes, \
     _named_premise, _NoPremise, _is_premise_name, _names_now, \
-    _match_premise, _symbols_now, _index_str, _index_opt, _base_name, \
+    _match_premise, _symbols_now, _index_str, _index_opt, _asm_opt, _base_name, \
     _linarith_facts, _negated_runs, _goal_str
 from .logic_tools import get_syms_prems_concl, and_implication_normal_form, \
     formula_str, separate_cond_num, formula_match, get_prems_index, \
@@ -54,12 +54,13 @@ NONZERO = frozenset(["nonzero"])
 
 def _replace (z, i, concls):
     """z with its subgoal i, ∀lvs. H → C, replaced by ∀lvs. H ∧ extra
-    → c for each (extra, c) in concls (none: the subgoal is proved)."""
+    → c for each (extra, c) in concls (none: the subgoal is proved);
+    (extra, c, p) leaves the premise p out of H."""
     gvs, prems, il = get_syms_prems_concl(z)
     lvs, xprems, xil = get_syms_prems_concl(prems[i])
     new = []
-    for extra, c in concls:
-        hs = list(xprems) + list(extra)
+    for extra, c, *out in concls:
+        hs = [p for p in xprems if p not in out] + list(extra)
         body = Implies(And(*hs), c) if hs else c
         vs = tuple(v for v in lvs if v in occurring_symbols(body))
         new.append(ForAll(Lambda(vs, body)) if vs else body)
@@ -499,6 +500,30 @@ def _check_combination (goal, combo, eqs):
     return d == 0 or cancel(d) == 0
 
 
+def _cancelled (combo, eqs, xprems):
+    """A note naming the denominators b of the equations that the
+    coefficients of combo cancel, when b ≠ 0 does not follow from the
+    premises by positivity (SymPy takes b/b = 1), or ""."""
+    r = []
+    zero = {p: Integer(0) for p in eqs}
+    for p, e in eqs.items():
+        d = e.lhs - e.rhs
+        bs = _denominators(d)
+        if not bs:
+            continue
+        den = fraction(cancel(combo.diff(p).xreplace(zero) * d))[1]
+        for b in bs:
+            # b is cancelled if it does not divide the denominator now.
+            if b not in r \
+               and not fraction(cancel(den / b))[1].is_number \
+               and prove_positivity(list(xprems) + [Eq(b, 0)],
+                                    Bot) is None:
+                r.append(b)
+    return "; SymPy cancels %s, taking %s" % (
+        ", ".join(str(b) for b in r),
+        " and ".join("%s ≠ 0" % b for b in r)) if r else ""
+
+
 def _premise_name (z, i, p):
     # A name of the premise p of the subgoal i (h1, a fact of a Proof,
     # name= of by_have), or None.
@@ -601,8 +626,23 @@ def _monomials (gens, d):
     r = [Integer(1)]
     for k in range(1, d + 1):
         for c in itertools.combinations_with_replacement(gens, k):
-            r.append(Mul(*c))
+            m = Mul(*c)
+            # L*(1/L) is 1 again; each monomial is one unknown.
+            if m not in r:
+                r.append(m)
     return r
+
+
+def _cleared (goal, eqs):
+    # goal and eqs {p: lhs - rhs} without denominators: (numerator of
+    # goal, numerators, {p: factor that turns a coefficient of a
+    # numerator into one of the equation}), or None if there are none.
+    g, dg = fraction(together(goal))
+    parts = {p: fraction(together(e)) for p, e in eqs.items()}
+    if all(d.is_number for d in [dg] + [d for n, d in parts.values()]):
+        return None
+    return expand(g), {p: expand(n) for p, (n, d) in parts.items()}, \
+        {p: d / dg for p, (n, d) in parts.items()}
 
 
 def find_combination (goal, eqs, max_degree=2):
@@ -610,7 +650,11 @@ def find_combination (goal, eqs, max_degree=2):
     (L_p - R_p) for the goal lhs = rhs and the equations eqs, by
     solving for the coefficients of the monomials up to max_degree in
     the atoms (an ansatz; a Gröbner basis does not give the
-    coefficients in SymPy), or None."""
+    coefficients in SymPy), or None.  With denominators, it is tried
+    also for the equations multiplied by them (N = 0 for N/D = 0;
+    since 0.78.0), where max_degree is that of the coefficients of
+    the N; the coefficients returned are those of the equations as
+    given."""
     # (Sums equal up to the names of their indices are one atom.)
     qs = list(eqs)
     g, *es = [expand(e) for e in alpha_canonical_exprs(
@@ -620,6 +664,18 @@ def find_combination (goal, eqs, max_degree=2):
     ps = dict(zip(qs, es))
     if not ps:
         return None
+    r = _find_coefficients(g, ps, max_degree)
+    if r is None:
+        c = _cleared(g, ps)
+        if c is not None:
+            r = _find_coefficients(c[0], c[1], max_degree)
+            if r is not None:
+                r = {p: cancel(v * c[2][p]) for p, v in r.items()}
+    return r
+
+
+def _find_coefficients (g, ps, max_degree):
+    # Polynomials {p: c} with g = Σ c*ps[p], of degree <= max_degree.
     try:
         polys = Poly(g + sum(ps.values()) + Symbol("_one_"))
     except Exception:
@@ -656,7 +712,8 @@ def by_polyrith (*facts, index=0, max_degree=2):
     """A step that proves an equation from the equations among the
     premises (and the facts) by finding the coefficients of a
     linear_combination (polyrith of Lean): monomials up to max_degree
-    in the atoms, by linear algebra.  The combination is checked as by
+    in the atoms, by linear algebra, also after clearing the
+    denominators of the equations.  The combination is checked as by
     by_linear_combination, and explain() shows it with the call to
     write instead (by_linear_combination("...")) when the premises
     have names."""
@@ -682,20 +739,25 @@ def by_polyrith (*facts, index=0, max_degree=2):
         cs = find_combination(concl, eqs, max_degree)
         if cs is None:
             _failure[0] = "polyrith: no combination of the equations " \
-                "with coefficients of degree <= %d." % max_degree
+                "with coefficients of degree <= %d%s." % (
+                    max_degree, "" if eqs else " (there is no equation "
+                    "among the premises)")
             return None
         combo = Add(*[c * p for p, c in cs.items()])
         if not _check_combination(concl, combo, eqs):
+            _failure[0] = "polyrith: found lhs - rhs = %s, but SymPy " \
+                "does not expand or cancel the difference to 0." % combo
             return None
         if all(names[p] for p in cs):
             call = "; write by_linear_combination(%r)" % str(
                 combo.xreplace({p: Symbol(names[p]) for p in cs}))
         else:
             call = ""
-        return ["polyrith: %s, as lhs - rhs = %s, by SymPy's expansion%s"
+        return ["polyrith: %s, as lhs - rhs = %s, by SymPy's expansion%s%s"
                 % (formula_str(x, turnstile=True),
                    " + ".join("(%s)·(%s)" % (c, formula_str(eqs[p]))
-                              for p, c in cs.items()) or "0", call)]
+                              for p, c in cs.items()) or "0",
+                   _cancelled(combo, eqs, xprems), call)]
     return _closer("polyrith", prove, index,
                    [th.name for th in facts], list(facts),
                    "polyrith failed.")
@@ -727,14 +789,67 @@ def _split_sides (num):
     return Add(*pos), -Add(*neg)
 
 
-def by_field_simp (index=0):
+def _clear_relation (rel, xprems, what):
+    """The relation rel (called what in the reasons) without its
+    denominators: (relation, bases b whose b ≠ 0 is to be shown,
+    notes), or a str, the reason why not.  The relations are
+    equivalent when the bases are not 0."""
+    if not isinstance(rel, Relational) or relation_hyps(rel) is None:
+        return "%s is not a relation of numbers" % what
+    bases = _denominators(rel.lhs) + [
+        b for b in _denominators(rel.rhs)
+        if b not in _denominators(rel.lhs)]
+    if not bases:
+        return "%s has no denominator" % what
+    num, den = fraction(together(rel.lhs - rel.rhs))
+    # The denominator must be made of the bases.
+    for f in Mul.make_args(den):
+        b = f.base if isinstance(f, Pow) else f
+        if not (f.is_number or b in bases):
+            return "the denominator %s of %s is not made of %s" % (
+                den, what, bases)
+    notes = []
+    if isinstance(rel, Equality):
+        n, m = _split_sides(num)
+        main = Eq(n, m)
+    else:
+        r = prove_positivity(xprems, Gt(den, 0))
+        if r is None:
+            return "the sign of the denominator %s is not known " \
+                "(positivity)" % den
+        notes.append("denominator %s > 0 by positivity (%s)"
+                     % (den, ", ".join(r[2])))
+        h = relation_hyps(rel)[0]
+        # rel is e > 0 or e >= 0 with e = lhs - rhs or rhs - lhs.
+        sign = 1 if expand(h.expr - (rel.lhs - rel.rhs)) == 0 else -1
+        n, m = _split_sides(sign * num)
+        main = Gt(n, m) if h.kind == ">" else Ge(n, m)
+    left = []
+    for b in bases:
+        if Eq(b, 0) == False:
+            notes.append("%s ≠ 0 by SymPy" % b)
+        elif prove_positivity(list(xprems) + [Eq(b, 0)], Bot) is not None:
+            notes.append("%s ≠ 0 by positivity" % b)
+        else:
+            left.append(b)
+    return main, left, notes
+
+
+def by_field_simp (index=0, asm=None):
     """A step that clears the denominators of the conclusion of a
     subgoal (field_simp of Lean): an equation lhs = rhs becomes N = M
     with lhs - rhs = (N - M)/D, and a relation a < b (<=, >, >=)
     becomes one without denominators when D is positive (by
     by_positivity).  Each denominator b (of b**-1, b**-2, ... in the
     conclusion) adds the subgoal b ≠ 0, unless by_positivity proves
-    it from the premises.  SymPy's together and expand are trusted."""
+    it from the premises.  asm clears those of a premise instead
+    (field_simp at h; since 0.78.0): its name, its number or a pattern
+    (e.g. asm="h1", asm="[_/_ <= _]").  SymPy's together and expand
+    are trusted."""
+    cell = [asm]
+    def resolve (facts):
+        if isinstance(asm, str) and asm in facts:
+            cell[0] = facts[asm]
     def proof (z):
         i = _pick(z, index)
         if i is None:
@@ -743,65 +858,47 @@ def by_field_simp (index=0):
         if x.has(_fol.Wild):
             return None
         lvs, xprems, concl = get_syms_prems_concl(x)
-        if not isinstance(concl, Relational) \
-           or relation_hyps(concl) is None:
-            _failure[0] = "field_simp: the conclusion is not a relation " \
-                "of numbers."
-            return None
-        bases = _denominators(concl.lhs) + [
-            b for b in _denominators(concl.rhs)
-            if b not in _denominators(concl.lhs)]
-        if not bases:
-            _failure[0] = "field_simp: the conclusion has no denominator."
-            return None
-        num, den = fraction(together(concl.lhs - concl.rhs))
-        # The denominator must be made of the bases.
-        for f in Mul.make_args(den):
-            b = f.base if isinstance(f, Pow) else f
-            if not (f.is_number or b in bases):
-                _failure[0] = "field_simp: the denominator %s is not made " \
-                    "of %s." % (den, bases)
+        a = None
+        if asm is not None:
+            a = _named_premise(z, i, cell[0])
+            if a is _NoPremise:
                 return None
-        notes = []
-        if isinstance(concl, Equality):
-            n, m = _split_sides(num)
-            main = Eq(n, m)
-        else:
-            r = prove_positivity(xprems, Gt(den, 0))
-            if r is None:
-                _failure[0] = "field_simp: the sign of the denominator %s " \
-                    "is not known (positivity)." % den
+            if a not in xprems:
+                k = get_prems_index(list(xprems), pattern_cond(a))
+                if k is None:
+                    _failure[0] = "field_simp: no premise %r in the " \
+                        "subgoal %s." % (asm, _goal_str(x))
+                    return None
+                a = xprems[k]
+        rel = concl if a is None else a
+        r = _clear_relation(rel, xprems, "the conclusion" if a is None
+                            else "the premise %s" % formula_str(a))
+        if isinstance(r, str):
+            _failure[0] = "field_simp: %s." % r
+            return None
+        main, left, notes = r
+        if a is not None:
+            if main == True:
+                _failure[0] = "field_simp: the premise %s says nothing " \
+                    "without its denominators." % formula_str(a)
                 return None
-            notes.append("denominator %s > 0 by positivity (%s)"
-                         % (den, ", ".join(r[2])))
-            h = relation_hyps(concl)[0]
-            # concl is e > 0 or e >= 0 with e = lhs - rhs or rhs - lhs.
-            sign = 1 if expand(h.expr - (concl.lhs - concl.rhs)) == 0 \
-                else -1
-            n, m = _split_sides(sign * num)
-            main = Gt(n, m) if h.kind == ">" else Ge(n, m)
-        if main == True:
+            new = [([Bot if main == False else main], concl, a)]
+        elif main == True:
             new = []
         elif main == False:
             _failure[0] = "field_simp: %s is false." % formula_str(main)
             return None
         else:
             new = [([], main)]
-        for b in bases:
-            if Eq(b, 0) == False:
-                notes.append("%s ≠ 0 by SymPy" % b)
-                continue
-            r = prove_positivity(list(xprems) + [Eq(b, 0)], Bot)
-            if r is not None:
-                notes.append("%s ≠ 0 by positivity" % b)
-            else:
-                new.append(([Eq(b, 0)], Bot))
+        new += [([Eq(b, 0)], Bot) for b in left]
         _notes.append("field_simp: %s to %s%s" % (
-            formula_str(concl), formula_str(main),
+            formula_str(rel), formula_str(main),
             "; " + "; ".join(notes) if notes else ""))
         return _replace(z, i, new)
-    return _tactic(proof, "field_simp(%s)" % _index_opt(index).lstrip(", "),
-                   [], index)
+    t = _tactic(proof, "field_simp(%s)" % (
+        _index_opt(index) + _asm_opt(None, asm)).lstrip(", "), [], index)
+    t.resolve = resolve
+    return t
 
 
 # Monotonicity --------------------------------------------------------
@@ -1214,10 +1311,11 @@ def by_simp (*rules, only=False, cas=None, asm=None, index=0,
                         get_syms_prems_concl(zz)[1][0])
                     if p not in xprems:
                         continue
-                    k = list(xprems).index(p)
                     if a is not None and p == a:
                         continue
-                    t = by_rewrite_asm(k, index=0, occurrence="any",
+                    # By the premise itself: a number counts only the
+                    # equations.
+                    t = by_rewrite_asm(p, index=0, occurrence="any",
                                        side=disch, asm=a)
                     label = formula_str(p)
                 elif isinstance(r, str):

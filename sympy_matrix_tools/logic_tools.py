@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
+__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
 
 import re
 import functools
@@ -21,7 +21,7 @@ from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
     MatMul, MatAdd, Transpose, Mul, Trace, GreaterThan, LessThan, \
     StrictGreaterThan, StrictLessThan, Tuple, block_collapse, MatrixExpr, \
-    ZeroMatrix, MatrixBase, Add, S, cancel
+    ZeroMatrix, MatrixBase, Add, Pow, S, cancel
 from sympy.core.parameters import evaluate
 from sympy.logic.boolalg import BooleanFunction, Boolean
 from sympy.unify import unify
@@ -1781,7 +1781,14 @@ def _rewrite_places (target, paths, rewrite):
                 args = [rec(a, path + (i,), bound)
                         for i, a in enumerate(t.args)]
                 if any(a is not b for a, b in zip(args, t.args)):
-                    node = construct_term(t.func, *args)
+                    if isinstance(t, (Add, Mul, Pow)) and any(
+                            isinstance(a, (Add, Mul, Pow))
+                            and a is not b for a, b in zip(args, t.args)):
+                        # d*(m/L) is d*m/L, as SymPy writes it (since
+                        # 0.78.0; else it is not equal to it).
+                        node = t.func(*args)
+                    else:
+                        node = construct_term(t.func, *args)
         if path in paths:
             r = rewrite(node, bound)
             if isinstance(r, str):

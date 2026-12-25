@@ -419,7 +419,7 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_safe(index=None, cases=False)` | take the subgoals apart by the safe rules and leave the rest (`clarify`/`safe` of Isabelle), e.g. before `by_all(by_linarith())` |
 | `by_positivity()`, `by_omega()` | prove `0 < e`, `0 <= e`, `e ≠ 0` from the form of `e` (`positivity`); integer linear arithmetic (`omega`) |
 | `by_linear_combination("c*h1 + h2")`, `by_polyrith()` | prove an equation as a combination of equations among the premises (`linear_combination`); find the combination (`polyrith`) |
-| `by_field_simp()`, `by_gcongr()` | clear denominators, leaving `b ≠ 0` (`field_simp`); reduce `f(a) <= f(b)` to `a <= b` by monotonicity (`gcongr`) |
+| `by_field_simp()`, `by_gcongr()` | clear denominators, leaving `b ≠ 0` (`field_simp`; `asm=` for those of a premise); reduce `f(a) <= f(b)` to `a <= b` by monotonicity (`gcongr`) |
 | `by_simp(*rules)`, `by_simp_only(*rules)` | rewrite to a fixpoint with equations, conditional ones where their conditions are proved, and the `simp` entries of the fact packs (`simp`, `simp only`); see "Fact packs and simp" |
 | `by_induct(rule, var, index=0)` | induction on `var` by an induction axiom `rule`; `joint=[0, 1]` proves `∀k. A ∧ B` by one induction |
 | `by_steps(*tactics)` | apply tactics in order |
@@ -1044,7 +1044,14 @@ True
   * `by_polyrith` solves for the coefficients by linear algebra
     (SymPy has no lifting of a Gröbner basis); it shows the call of
     `by_linear_combination` to write instead, which is faster.
-  * `by_field_simp` works on the conclusion; for an inequality, the
+    Since 0.78.0 it also clears the denominators of the equations
+    (`s = 1 - m/L ⊢ u*L*s = u*(L - m)`), and `explain()` says when a
+    cancellation takes `L ≠ 0` that the premises do not show (SymPy
+    computes `L/L` as 1; with `x/0 = 0` of Lean such an equation may
+    be false at `L = 0`).
+  * `by_field_simp` works on the conclusion, or on a premise with
+    `asm="h1"` or a pattern (`field_simp at h1`; since 0.78.0), e.g.
+    `[G/(G + D) <= q]` to `[q*(D + G) >= G]`; for an inequality, the
     denominator must be positive by positivity.  The subgoals `b ≠ 0`
     that remain are `b = 0 ∧ ... ⊢ ⊥`, e.g. for `by_linarith` or
     `by_positivity`.
@@ -1192,7 +1199,10 @@ True
     on `n`, checking `F(a - 1) = 0` and `F(n + 1) - F(n) = f(n + 1)`
     with SymPy; `n` must be `integer=True`.  So must the `n` of a goal
     for the lemmas of `sums` (since 0.67.0; `n*exp(x)` is then not
-    taken for `Sum(c, (i, 1, n))` with `n := exp(x)`).
+    taken for `Sum(c, (i, 1, n))` with `n := exp(x)`).  The `i` of
+    their premises `∀i. ...` is an integer too (since 0.78.0), so
+    that a premise `∀i. [1 <= i] ∧ [i <= n] → [x(i) <= M]` with `i`
+    in `symbols` as `integer=True` applies to the terms.
   * `by_sum_congr(by=None, on=False)` (since 0.68.0) is
     `Finset.sum_congr` of Lean: when each side is a sum of terms
     `c*Sum(f(i), (i, m, n))` (or 0) over the same range, the factors

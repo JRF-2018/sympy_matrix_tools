@@ -5,6 +5,33 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.78.0] - 2026-12-25
+
+### Added
+- `by_field_simp(asm="h1")` clears the denominators of a premise
+  (`field_simp at h1` of Lean).
+- `by_polyrith` also clears the denominators of the equations.  When a
+  coefficient cancels a denominator `L` and the premises do not show
+  `L ≠ 0`, `explain()` says so.
+
+### Changed
+- The index `i` of the premises `∀i. ...` of the pack `sums`
+  (`sum_le_sum`, `sum_lt_sum`, `single_le_sum`, ...) is an integer, so
+  that a premise about the integers `i` applies to the subgoal (it did
+  not since 0.75.0).
+
+### Fixed
+- `by_simp("*")` and `by_simp_only("*")` took the number of a premise
+  for that of an equation: with a relation such as `[0 < L]` before
+  the equations they made no progress, or used another equation than
+  the one that `explain()` shows.
+- Rewriting with `occurrence="any"` (also `by_simp`) left a product in
+  a product, `d*(m/L)`, which is not equal to `d*m/L`.
+- `by_polyrith(max_degree=3)` failed without a reason when a variable
+  and its inverse occur (`L*(1/L)` was counted as a monomial besides
+  1).
+
+
 ## [0.77.0] - 2026-12-23
 
 ### Changed

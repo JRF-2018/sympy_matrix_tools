@@ -14,7 +14,7 @@ have any name: sums equal up to the names of their indices are equal
 axiom sum_succ: ∀f n. Sum(f(i), (i, 1, n + 1)) = Sum(f(i), (i, 1, n)) + f(n + 1)
 """
 
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
 
 from sympy import Sum, Equality, expand, cancel, Integer, Symbol
 from . import Pack
@@ -23,9 +23,10 @@ sums = Pack("sums")
 
 # The bounds n and k are integers (n : ℕ in Mathlib): a goal's n must be
 # Symbol("n", integer=True) for the lemmas to apply (as for
-# by_formula), and n*exp(x) is not taken for Sum(c, (i, 1, n)).
-_INT = {"n": Symbol("n", integer=True), "k": Symbol("k", integer=True),
-        "m": Symbol("m", integer=True)}
+# by_formula), and n*exp(x) is not taken for Sum(c, (i, 1, n)).  So is
+# the index i (since 0.78.0): the subgoal ∀i. f(i) <= g(i) is about the
+# integers i, and a premise about them applies to it.
+_INT = {v: Symbol(v, integer=True) for v in ("n", "k", "m", "i")}
 
 
 def _A (name, statement, cite, tags=()):

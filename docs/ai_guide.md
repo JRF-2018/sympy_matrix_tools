@@ -457,7 +457,8 @@ sympy_matrix_tools", work as follows.
        * other arithmetic after Lean (docs/fol.md, "Arithmetic
          tactics"): `by_positivity()` for `0 < e`, `by_linear_combination`
          and `by_polyrith()` for an equation from equations,
-         `by_field_simp()` for denominators, `by_gcongr()` for
+         `by_field_simp()` for denominators (`asm="h1"` for those of
+         a premise), `by_gcongr()` for
          monotonicity, `by_omega()` for integers.
        * known facts of the reals and of sums (docs/fol.md, "Fact
          packs and simp"): `from sympy_matrix_tools.facts import reals,
