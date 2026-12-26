@@ -18,7 +18,7 @@ tactics are also in fol (from sympy_matrix_tools.fol import
 by_positivity, ...).
 """
 
-__version__ = '0.78.1' # Time-stamp: <2026-12-25T14:00:10Z>
+__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
 
 import itertools
 import re
@@ -1293,9 +1293,15 @@ def by_simp (*rules, only=False, cas=None, asm=None, index=0,
         for r in rule_set():
             if r == "*":
                 lvs, xprems, xil = get_syms_prems_concl(x)
+                eqs = []
                 for k, p in enumerate(xprems):
                     if _scalar_eq(p) or isinstance(p, Equality):
-                        names.append(("premise", k, p))
+                        eqs.append(("premise", k, p))
+                # The larger left sides first: T(0) = 1 would rewrite
+                # inside F(T(0)) = b, which then matches nothing.
+                eqs.sort(key=lambda e: -sum(
+                    1 for u in _preorder(e[2].lhs)))
+                names += eqs
             else:
                 names.append(("rule", r, None))
         used = {}

@@ -10,12 +10,14 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.78.0' # Time-stamp: <2026-12-25T13:58:01Z>
+__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
 
 import re
 import functools
 import itertools
 import operator
+import time
+import warnings
 from sympy.printing.str import StrPrinter
 from sympy import And, Implies, Predicate, Lambda, AppliedPredicate, Wild,\
     sympify, Basic, Symbol, MatrixSymbol, Equivalent, Or, Not, Equality, \
@@ -208,12 +210,13 @@ def _term_binders (e):
     return e.has(Lambda) and go(e, False)
 
 
-def alpha_key (e):
+def alpha_key (e, all_binders=False):
     """e with the variables of its binders (sums, products, integrals,
     limits, Lambda, ...: unif_tools.binder_parts) renamed by their
     depth, so that terms equal up to the names of the bound variables
     have the same key: Sum(a(i), (i, 1, n)) and Sum(a(k), (k, 1,
-    n))."""
+    n)).  A formula whose only binders are quantifiers is returned as
+    it is (the normal form names them), except with all_binders."""
     from .unif_tools import binder_parts
     def go (e, depth, quantified=False):
         if e.is_Atom:
@@ -248,7 +251,7 @@ def alpha_key (e):
             return construct_term(e.func, *args)
         except Exception:
             return e
-    if not _term_binders(e):
+    if not all_binders and not _term_binders(e):
         return e
     return go(e, 0)
 
@@ -2647,8 +2650,25 @@ def _subgoals (proofstate):
 
 
 class _Budget:
-    def __init__ (self, n):
-        self.n = n
+    """The number n of proofstates left to a search, which warns once
+    when it takes long (it would look as if it hung)."""
+    def __init__ (self, n, seconds=30):
+        self.n = self.max = n
+        self.seconds = seconds
+        self.start = time.monotonic()
+
+    def spend (self):
+        self.n -= 1
+        if self.seconds is not None \
+           and time.monotonic() - self.start > self.seconds:
+            warnings.warn(
+                "auto is still searching after %d s (%d of max_nodes=%d "
+                "proofstates).  A smaller max_nodes= fails sooner; to "
+                "split into cases, by_cases(...) before it is faster "
+                "than disjE among the rules."
+                % (self.seconds, self.max - self.n, self.max),
+                stacklevel=2)
+            self.seconds = None
 
 
 def _safe_step (proofstate, safe):
@@ -2696,7 +2716,7 @@ def _iter_auto (proofstate, rules, depth, seen, budget, path=(), safe=(),
         return
     if depth <= 0 or budget.n <= 0:
         return
-    budget.n -= 1
+    budget.spend()
     r = _safe_step(proofstate, safe)
     if r is not None:
         from .strata import candidate_problem

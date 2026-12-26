@@ -5,6 +5,39 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.79.0] - 2026-12-26
+
+### Added
+- `by_cases("[t <= a]")` splits a subgoal into the cases of a formula
+  and its negation (`by_cases` of Lean); for a relation of numbers the
+  other case is `a < t`.
+- `by_subst("z = u")` eliminates a variable by an equation among the
+  premises (`subst` of Lean).
+- `by_linarith(products=True)` also multiplies equations by terms:
+  `z = u ∧ [S*z < g] → [S*u < g]`.
+- `by_linarith(inst=True)` and `by_auto(arith=True)` use the negated
+  conclusion for the premises of the instances:
+  `y = 1 ∧ ([S < g] → y = 0) → [g <= S]`.
+- When `by_auto` fails, it says which rules are missing (`disjI1` and
+  `disjI2` for a `∨` of the conclusion, `botE` for contradictory
+  premises, `safe=SAFE` for a `∨` among the premises), and suggests
+  `by_cases` for premises about two complementary cases.
+- A warning when a search of `by_auto` takes more than 30 s, and when
+  `by_have` is given an `∨` that SymPy computes to True.
+
+### Changed
+- `by_simp("*")` uses the equations among the premises with the larger
+  left sides first: with `T(0) = 1` and `F(T(0)) = b`, `F(T(0))`
+  becomes `b` whatever the order of the premises.  (A proof that
+  depended on the order could fail in 0.78.0.)
+
+### Fixed
+- `by_safe` takes `a > b` and `b < a` for the same premise.
+- A finished proof of a conjunction of many `∃` statements was refused
+  ("the proof proved ...") because the bound variables were numbered
+  in another order.
+
+
 ## [0.78.1] - 2026-12-25
 
 ### Added

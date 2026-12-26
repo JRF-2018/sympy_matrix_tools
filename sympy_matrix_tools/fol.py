@@ -29,7 +29,7 @@ statements may be about matrices, and Derivation.theorem turns the
 facts of a derivation ledger into Theorem's.  explain() shows what a
 theorem rests on.  See docs/fol.md.
 """
-__version__ = '0.77.0' # Time-stamp: <2026-12-22T16:57:37Z>
+__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
 
 import itertools
 import re
@@ -56,12 +56,12 @@ from .logic_tools import ForAll, is_ForAll, make_proofstate, \
     fact_kinds, with_facts, takes, kind, \
     eresolve_implications
 from .hounif import eval_matrix_ops, ho_unify
-from .unif_tools import construct_term
+from .unif_tools import construct_term, xreplace_avoiding
 from sympy import Contains, FiniteSet, Range, MatrixBase, MatrixExpr, \
     ImmutableMatrix, Integer
 from sympy.logic.boolalg import Boolean, true, false
 from sympy.core.relational import Relational, LessThan, GreaterThan, \
-    StrictGreaterThan
+    StrictGreaterThan, StrictLessThan, Unequality
 from .kinds import is_quantifier
 from sympy.parsing.sympy_parser import parse_expr
 from .linarith import relation_hyps, linarith_refute, certificate_str
@@ -609,7 +609,7 @@ class Theorem:
                 self.name, ".".join(str(i) for i in path),
                 getattr(t, 'desc', '?'), z)
         z = melt_theorem(z)
-        if and_implication_normal_form(z) != self.statement:
+        if not _is_statement(z, self.statement):
             raise ValueError("%s: the proof proved %s." % (self.name, z))
         self.notes = list(dict.fromkeys(_notes))
         # The theorems that the tactics chose while proving (e.g. the
@@ -2225,6 +2225,10 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
             return None
         lvs, xprems, xil = get_syms_prems_concl(x)
         f = _have_formula(formula, lvs, symbols, x)
+        if f == True and re.search(r"∨|\\/|\|", text):
+            warnings.warn("have(%s): SymPy computes it to True, so it adds "
+                          "no premise; to split into its cases, use "
+                          "by_cases." % text, stacklevel=2)
         def close (body):
             vs = tuple(v for v in lvs if v in occurring_symbols(body))
             return ForAll(Lambda(vs, body)) if vs else body
@@ -2260,7 +2264,7 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
                            formula_str(st, turnstile=True), left,
                            _stray_names(f, x, lvs), why)
                     return None
-                if and_implication_normal_form(melt_theorem(y)) != st:
+                if not _is_statement(melt_theorem(y), st):
                     _failure[0] = "have(%s): %s proved %s." % (
                         text, getattr(by, 'desc', '?'),
                         formula_str(melt_theorem(y)))
@@ -2294,6 +2298,177 @@ def by_have (formula, by=None, index=0, symbols=None, name=None,
         t = _forward(t, by)
     if name is not None:
         t.defined_names = list(getattr(t, 'defined_names', ())) + [name]
+    return t
+
+
+def _complement (f):
+    """The other case of the formula f: b < a for a <= b (the order of
+    the real numbers is linear), A for ¬A, and ¬f otherwise."""
+    if isinstance(f, Relational) and relation_hyps(f) is not None:
+        for c, d in ((LessThan, lambda a, b: StrictLessThan(b, a)),
+                     (GreaterThan, StrictLessThan),
+                     (StrictLessThan, lambda a, b: LessThan(b, a)),
+                     (StrictGreaterThan, LessThan)):
+            if isinstance(f, c):
+                return d(f.lhs, f.rhs)
+    if isinstance(f, Unequality):
+        return Equality(f.lhs, f.rhs)
+    if isinstance(f, Implies) and f.args[1] == Bot:
+        return f.args[0]
+    if isinstance(f, Not):
+        return f.args[0]
+    return neg(f)
+
+
+def by_cases (formula, name=None, index=0, symbols=None, goals=None):
+    """A step that splits the subgoal of the index into the cases of
+    formula (by_cases of Lean; rcases le_or_gt a b for a relation;
+    since 0.79.0): ∀xs. H → C becomes ∀xs. H ∧ formula → C and ∀xs. H ∧
+    ¬formula → C, in this order.  For a relation, the other case is
+    written with < or <=: by_cases("[t <= a]") gives t <= a and a < t.
+    formula may be any formula, e.g. "P(x)" or "x = y", a string being
+    read as in by_have.
+
+        by_steps(by_cases("[t <= a]"), by_all(by_auto(arith=True)))
+
+    name names the new premise, in both cases (or [n1, n2], one for
+    each).  goals names the two subgoals (see by_name_goal), e.g.
+    goals=["le", "gt"] for by_case("le", ...).  It rests on
+    excluded_middle, so on the axiom ccontr."""
+    cond = pattern_cond(index, symbols)
+    text = formula if isinstance(formula, str) else formula_str(formula)
+    goals = _goal_list(goals, "cases(%s)" % text)
+    if goals is not None and len(goals) > 2:
+        raise ValueError("cases(%s): there are 2 cases, but goals has %d "
+                         "names." % (text, len(goals)))
+    names = [name, name] if name is None or isinstance(name, str) \
+        else list(name)
+    if len(names) != 2:
+        raise ValueError("cases(%s): name is a name or a list of 2 names."
+                         % text)
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        gvs, prems, il = get_syms_prems_concl(z)
+        x = prems[i]
+        if x.has(Wild):
+            _failure[0] = "cases(%s): the subgoal has metavariables." % text
+            return None
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        f = _have_formula(formula, lvs, symbols, x)
+        if f == True or f == False:
+            _failure[0] = "cases(%s): SymPy computes it to %s, so there " \
+                "are no two cases." % (text, f)
+            return None
+        stray = _stray_names(f, x, lvs)
+        if stray:
+            _failure[0] = "cases(%s): %s" % (text, stray.strip(" ()"))
+            return None
+        fs = [f, _complement(f)]
+        new = []
+        for g in fs:
+            body = Implies(And(*xprems, g), xil)
+            vs = tuple(v for v in lvs if v in occurring_symbols(body))
+            new.append(ForAll(Lambda(vs, body)) if vs else body)
+        nprems = prems[:i] + new + prems[i + 1:]
+        r = Implies(And(*nprems), il)
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        for n, g in zip(names, fs):
+            if n is not None:
+                _add_name(n, g, lvs)
+        y = and_implication_normal_form(r, free_dummy=False)
+        if goals:
+            _name_new_goals(z, i, y, list(zip(goals, [
+                get_syms_prems_concl(make_proofstate(g))[1] for g in new])))
+        _notes.append("cases: %s, or %s" % tuple(
+            formula_str(g) for g in fs))
+        return y
+    opts = ([", name=%s" % (name if isinstance(name, str)
+                            else _index_str(names))]
+            if name is not None else []) \
+        + ([", goals=%s" % _index_str(goals)] if goals else [])
+    t = _tactic(proof, "cases(%s%s%s)" % (text, "".join(opts),
+                                          _index_opt(index)),
+                [excluded_middle], cond)
+    ds = [n for n in dict.fromkeys(names) if n is not None]
+    if ds:
+        t.defined_names = ds
+    return t
+
+
+def by_subst (eq, index=0, symbols=None):
+    """A step that eliminates a variable by an equation among the
+    premises of the subgoal (subst of Lean; since 0.79.0): with z = u
+    (or u = z), z a variable that does not occur in u, z is replaced by
+    u in the whole subgoal and the equation is dropped.  eq chooses the
+    premise: its name, its number, a pattern or the equation, e.g.
+    by_subst("z = u").  If both sides are variables, the left one is
+    replaced."""
+    cond = pattern_cond(index, symbols)
+    text = eq if isinstance(eq, (str, int)) else formula_str(eq)
+    cell = [eq]
+    def resolve (facts):
+        if isinstance(eq, str) and eq in facts:
+            cell[0] = facts[eq]
+    def proof (z):
+        i = _pick(z, cond)
+        if i is None:
+            return None
+        gvs, prems, il = get_syms_prems_concl(z)
+        x = prems[i]
+        if x.has(Wild):
+            _failure[0] = "subst(%s): the subgoal has metavariables." % text
+            return None
+        lvs, xprems, xil = get_syms_prems_concl(x)
+        a = _named_premise(z, i, cell[0])
+        if a is _NoPremise:
+            return None
+        if isinstance(a, str) and not _is_name(a):
+            # The equation itself first, then as a pattern.
+            try:
+                f = _have_formula(a, lvs, symbols, x)
+            except Exception:
+                f = None
+            if f in xprems:
+                a = f
+        j = _premise_index(a, xprems, symbols)
+        if j is None:
+            _failure[0] = "subst(%s): no such premise in the subgoal %d " \
+                "(%s)." % (text, i, _goal_str(x))
+            return None
+        e = xprems[j]
+        def var (l, r):
+            return isinstance(l, (Symbol, MatrixSymbol)) \
+                and not isinstance(l, Wild) and l not in occurring_symbols(r) \
+                and l not in _shape_symbols([p for p in xprems + [xil]])
+        if not isinstance(e, Equality) or isinstance(e.lhs, Boolean) \
+                and not isinstance(e.lhs, Symbol):
+            _failure[0] = "subst(%s): the premise %s is not an equation." \
+                % (text, formula_str(e))
+            return None
+        if var(e.lhs, e.rhs):
+            v, t = e.lhs, e.rhs
+        elif var(e.rhs, e.lhs):
+            v, t = e.rhs, e.lhs
+        else:
+            _failure[0] = "subst(%s): neither side of %s is a variable " \
+                "that does not occur in the other (rewrite with " \
+                "by_rewrite_asm)." % (text, formula_str(e))
+            return None
+        rest = xprems[:j] + xprems[j + 1:]
+        new = xreplace_avoiding(Implies(And(*rest), xil) if rest else xil,
+                                {v: t})
+        vs = tuple(w for w in lvs if w in occurring_symbols(new))
+        new = ForAll(Lambda(vs, new)) if vs else new
+        nprems = prems[:i] + [new] + prems[i + 1:]
+        r = Implies(And(*nprems), il)
+        if gvs:
+            r = ForAll(Lambda(gvs, r))
+        return and_implication_normal_form(r, free_dummy=False)
+    t = _tactic(proof, "subst(%s%s)" % (text, _index_opt(index)), [], cond)
+    t.resolve = resolve
     return t
 
 
@@ -2523,7 +2698,7 @@ def by_auto (*rules, depth=6, max_nodes=2000, safe=(), index=None,
         if path is None:
             _free_rule_hint(z, list(rules) + [r for r, i in safe])
             if _failure[0] is None:
-                _failure[0] = _auto_progress(z, rules)
+                _failure[0] = _auto_progress(z, rules, safe)
             return None
         if closer is not None:
             closer.note(path)
@@ -2623,7 +2798,50 @@ def _bound_kinds (f):
         for v in q.arguments[0].signature if kind(v)})
 
 
-def _auto_progress (z, rules):
+def _auto_advice (x, rules, safe):
+    # What by_auto(*rules, safe=safe) lacks for the subgoal x: it uses
+    # only the rules given.
+    lvs, prems, concl = get_syms_prems_concl(x)
+    given = {r.name for r in rules if isinstance(r, Theorem)}
+    r = []
+    if isinstance(concl, Or) and not given & {"disjI1", "disjI2"}:
+        r.append("by_auto uses only the rules given: for the ∨ of the "
+                 "conclusion give disjI1 and disjI2 (or use by_tauto()).")
+    if any(isinstance(p, Or) for p in prems) and not safe:
+        r.append("To split the ∨ among the premises, give safe=SAFE.")
+    for p in prems:
+        if isinstance(p, Implies) and p.args[1] == Bot and all(
+                _known(a, prems) for a in And.make_args(p.args[0])) \
+                and concl != Bot and "botE" not in given:
+            r.append("The premises contradict each other; give botE (or "
+                     "use by_tauto()).")
+            break
+    # Also under ∀, with the names as written (a for a2).
+    def open_ (p):
+        if not is_ForAll(p):
+            return p
+        vs, body = get_forall_symbols(p)
+        return body.xreplace({v: Symbol(
+            _base_name(str(v.name)), **v.assumptions0) for v in vs
+            if isinstance(v, Symbol) and not isinstance(v, Dummy)
+            and _base_name(str(v.name))})
+    prems = [open_(p) for p in prems]
+    for p in prems:
+        if isinstance(p, Implies) and p.args[1] != Bot:
+            a = p.args[0]
+            b = _complement(a)
+            if any(isinstance(q, Implies) and q != p
+                   and _known(b, And.make_args(q.args[0])) for q in prems):
+                r.append("To split into the cases %s and %s, use "
+                         "by_cases(%r) before." % (
+                             formula_str(a), formula_str(b),
+                             formula_str(a) if not isinstance(a, Relational)
+                             else "[%s]" % formula_str(a)))
+                break
+    return r
+
+
+def _auto_progress (z, rules, safe=()):
     # What by_auto says when it fails: a rule that would apply without
     # the assumptions of its variables, and the subgoals that the safe
     # steps leave (since 0.74.0), or None.
@@ -2639,6 +2857,10 @@ def _auto_progress (z, rules):
                         if h is not None:
                             why.append(h)
         y, used = _safe_steps(z, False)
+        for x in get_syms_prems_concl(y)[1] or get_syms_prems_concl(z)[1]:
+            for h in _auto_advice(x, rules, safe):
+                if h not in why:
+                    why.append(h)
         if y != z and get_syms_prems_concl(y)[1]:
             why.append("After the safe steps (by_safe) there remain:\n%s"
                        % proofstate_str(y, turnstile=True))
@@ -2652,7 +2874,9 @@ def _same_formula (p, q):
 
 
 def _known (f, fs):
-    return any(_same_formula(f, g) for g in fs)
+    # a > b and b < a are the same.
+    f = _less_form(f)
+    return any(_same_formula(f, _less_form(g)) for g in fs)
 
 
 def _safe_premises (z):
@@ -3543,8 +3767,11 @@ def _linarith_instances (x, rules, extra, products, hints, max_rows,
     rs = _refute_all(hyps, runs, products, hints, max_rows)
     if rs is not None:
         return finish(rs)
+    # Last, the negated conclusion is used also for the premises of
+    # the instances: S < g → y = 0 and y = 1 give g <= S.
+    negated = []
     pending, tried, count = [], set(), 0
-    for n in range(rounds):
+    for n in range(rounds + 1):
         grounds = _in.ground_terms(known + [concl])
         for k, (name, f, part) in enumerate(parts):
             for d in _in.substitutions(part, grounds, extra, known=known):
@@ -3569,7 +3796,7 @@ def _linarith_instances (x, rules, extra, products, hints, max_rows,
                     if g is not None:
                         sides.append((g, []))
                         continue
-                    res = _refute_all(hyps, _negated_runs(h) or [],
+                    res = _refute_all(hyps + negated, _negated_runs(h) or [],
                                       products, hints, min(max_rows, 500)) \
                         if isinstance(h, Relational) \
                         and relation_hyps(h, negate=not isinstance(
@@ -3595,11 +3822,14 @@ def _linarith_instances (x, rules, extra, products, hints, max_rows,
                         hyps.append(Hyp(Integer(-1), ">=", q))
                     else:
                         hyps += relation_hyps(q) or []
-        if not new:
+        if new:
+            rs = _refute_all(hyps, runs, products, hints, max_rows)
+            if rs is not None:
+                return finish(rs)
+        elif negated or not pending or len(runs) != 1 or not runs[0]:
             return None
-        rs = _refute_all(hyps, runs, products, hints, max_rows)
-        if rs is not None:
-            return finish(rs)
+        else:
+            negated = runs[0]
     return None
 
 
@@ -3892,6 +4122,17 @@ def by_steps (*tactics):
                 t.resolve(facts)
     r.resolve = resolve
     return r
+
+
+def _is_statement (z, st):
+    """Whether the formula z that a proof proved is the statement st (a
+    normal form), up to the names of the bound variables: the normal
+    form numbers them by the order of the parts of a ∧, which depends
+    on the names (∃t1. ... ∧ ∃t2. ...)."""
+    from .logic_tools import alpha_key
+    z = and_implication_normal_form(z)
+    return z == st or alpha_key(z, all_binders=True) \
+        == alpha_key(st, all_binders=True)
 
 
 def _same_up_to_bound (p, q):

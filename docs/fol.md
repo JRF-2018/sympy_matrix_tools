@@ -429,6 +429,8 @@ as an axiom; `explain()` lists the axioms that a theorem rests on.
 | `by_name(name, asm)`, `by_rename("x1", "y")` | name a premise; rename a variable of a subgoal |
 | `by_name_goal(name, index=0)` | name a subgoal; the name follows the subgoals made of it, and `index="g1"` or `("goal", "g1")` chooses them; `goals=["base", "step"]` of `by_rule`, `by_induct` and `by_have` names the subgoals they make |
 | `by_have(formula, by=None)` | add `formula` as a premise of the subgoal, proved from its premises by the tactic `by` (`subgoal_tac` of Isabelle, `have` of Lean); `name="ne"`, `using=["h1"]` |
+| `by_cases(formula)` | split a subgoal into the cases of `formula` and its negation (`by_cases` of Lean), e.g. `by_cases("[t <= a]")` into `t <= a` and `a < t`; `name="h"`, `goals=["le", "gt"]` |
+| `by_subst("z = u")` | eliminate the variable `z` by an equation among the premises (`subst` of Lean) |
 | `index="G(_) → _ = _"` | (every tactic) choose the subgoal by a pattern; `["G(_)", -1]` is the last that matches; `at=` and `asm=` take the same forms |
 | `th.instance(x=t, ...)` | the instance of `th` at `x := t`; `given={axiom: tactic or theorem}` discharges the hypotheses that remain (of a discharged theorem, or the premises: `given={0: ...}`) and replaces axioms (as `cut`); one tactic or theorem without a key is tried on all |
 | `th.cas(func="doit")` | `th` with its terms computed by SymPy |
@@ -673,6 +675,39 @@ proof but the sign that the subgoal is false.
     fact to one subgoal of several, choose it by `index=` (a number or
     a pattern); `by_each(by_have(...))` adds it to every subgoal where
     it is proved, with the same name in each.
+  * `by_cases(formula, name=None, index=0, goals=None)` (since 0.79.0)
+    splits the subgoal `∀xs. H → C` into `∀xs. H ∧ formula → C` and
+    `∀xs. H ∧ ¬formula → C`, by the law of excluded middle (`by_cases`
+    of Lean).  For a relation of numbers the other case is written
+    with `<` or `<=`, as the order is linear: `by_cases("[t <= a]")`
+    gives `t <= a` and `a < t` (`rcases le_or_gt t a`).  `name="h"`
+    names the new premise in both cases (`name=["h1", "h2"]` one for
+    each), and `goals=["le", "gt"]` the two subgoals.  (`by_have("[t <=
+    a] ∨ [a < t]")` does not help: SymPy computes that `∨` to True, so
+    no premise is added, and a warning says so.)
+
+    ```python
+    >>> from sympy_matrix_tools.fol import by_cases, by_subst
+    >>> R = {v: symbols(v, real=True) for v in "agStuyz"}
+    >>> th = Theorem("iff", "([g <= S] → y = 1) ∧ ([S < g] → y = 0) → "
+    ...              "(y = 1 ↔ [g <= S])", by_steps(by_cases("[g <= S]"),
+    ...              by_safe(cases=True), by_all(by_linarith())), symbols=R)
+    >>> th.verify()
+    True
+
+    ```
+  * `by_subst(eq, index=0)` (since 0.79.0) replaces a variable by the
+    other side of an equation among the premises in the whole subgoal,
+    and drops the equation (`subst` of Lean).  `eq` is the equation,
+    its name, its number or a pattern; the variable must not occur in
+    the other side.
+
+    ```python
+    >>> Theorem("s", "z = u ∧ [S*z < g] → [S*u < g]",
+    ...         by_steps(by_subst("z = u"), by_auto()), symbols=R).verify()
+    True
+
+    ```
   * The premises of a `Theorem` are named `h1`, `h2`, ... in the order
     written (since 0.57.0), or by `assume=[...]`, as in a `Proof`
     (`th.premise_names()` shows them).  A name works where a premise is
@@ -920,7 +955,9 @@ True
     it a polynomial, so that a division in a premise works too:
     `∀u x y. [x < u] ∧ [(u - y)/(u - x) < 1] → [x < y]` (`div_lt_one`
     of Lean) by `products=True`, from `(u - x)*(1 - (u - y)/(u - x))
-    = y - x` (since 0.63.1).
+    = y - x` (since 0.63.1).  The equations are also multiplied by the
+    terms that make a product of the other relations out of them, `S`
+    for `z = u` and `S*z < g` (since 0.79.0).
   * The terms of the relations are taken as real numbers, as in an
     ordered field (`Real` of Lean).  A hint `t` gives `t**2 >= 0`
     for any symbols in it.
@@ -934,11 +971,14 @@ True
     no applied term shows.  `explain()` shows the instances used.  A
     variable takes only the terms known to have its sign and to be an
     integer if it is (`integer=True`, `positive=True`); that a term is
-    real is taken for granted, as for all terms here.  It finds the
+    real is taken for granted, as for all terms here.  If nothing
+    else is found, the negated conclusion is used for the `H_i` too:
+    `y = 1 ∧ ([S < g] → y = 0) → [g <= S]` (since 0.79.0).  It finds the
     usual instances, not all of them; give one by `by_have`
     otherwise.
   * It does not split cases (a premise `A ∨ B`); use
-    `by_steps(by_safe(cases=True), by_all(by_linarith()))`.
+    `by_steps(by_safe(cases=True), by_all(by_linarith()))`, and
+    `by_cases("[t <= a]")` for the two cases of a relation.
 
 `by_auto(*rules, arith=True)` (since 0.74.0) is `by_auto` that removes,
 at each step of its search, the subgoals that `by_linarith(inst=True)`
@@ -1139,7 +1179,8 @@ alone (`simp only`).  Without `only`, the entries tagged `simp` of the
 packs are used too.  The rules are equation theorems, also conditional
 ones (`∀x. [x >= 0] → Abs(x) = x`), and names of premises (`"h1"`, the
 facts of a `Proof`); `"*"` is all the equations among the premises
-(`simp [*]`).  A conditional rule rewrites only where its condition is
+(`simp [*]`), those with the larger left sides first (since 0.79.0).
+A conditional rule rewrites only where its condition is
 proved, by the premises, `by_positivity` or `by_linarith` (in this
 order; `discharger=` replaces them).  The premises are always there
 for the conditions, named or not, but are rewrite rules only when

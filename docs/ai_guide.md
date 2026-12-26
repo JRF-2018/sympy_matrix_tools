@@ -453,7 +453,10 @@ sympy_matrix_tools", work as follows.
          inst=True)`, or `by_auto(lemma, arith=True)` for logic around
          it, instead of a `by_have` for each instance.  To see what
          remains after the routine steps: `by_safe()`, then
-         `by_all(by_linarith())`.
+         `by_all(by_linarith())`.  For a case split (`t <= a` or `a <
+         t`; `P(x)` or not): `by_cases("[t <= a]")`, then a tactic for
+         both cases in `by_all`; to eliminate a variable by `z = u`:
+         `by_subst("z = u")`.
        * other arithmetic after Lean (docs/fol.md, "Arithmetic
          tactics"): `by_positivity()` for `0 < e`, `by_linear_combination`
          and `by_polyrith()` for an equation from equations,

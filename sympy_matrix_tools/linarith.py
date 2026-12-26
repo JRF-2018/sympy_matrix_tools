@@ -21,11 +21,11 @@ certificate of degree 2).  A product is cancelled when that makes it a
 polynomial: (u - x)*(1 - (u - y)/(u - x)) is y - x.
 """
 
-__version__ = '0.74.0' # Time-stamp: <2026-12-22T14:36:21Z>
+__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
 
 from fractions import Fraction
 import itertools
-from sympy import Add, Rational, Integer, S, expand, sympify, cancel, \
+from sympy import Add, Mul, Pow, Rational, Integer, S, expand, sympify, cancel, \
     preorder_traversal, \
     fraction
 from sympy.core.relational import Relational, Equality, \
@@ -363,6 +363,43 @@ def product_hyps (hyps, hints=()):
     return r
 
 
+def equation_products (hyps, rounds=2, limit=80):
+    """The equations L = 0 among hyps times the terms m that turn an
+    atom of them into a product that occurs in hyps (S for z - u = 0
+    and S*z), as Hyp's with the source ("product", h, m)."""
+    eqs = [h for h in hyps if h.kind == "="]
+    r, seen = [], set()
+    todo = list(hyps)
+    for n in range(rounds if eqs else 0):
+        terms = set()
+        for h in todo:
+            lf = linear_form(h.expr)
+            if lf is not None:
+                terms |= {t for t in lf[0] if isinstance(t, (Mul, Pow))}
+        todo = []
+        for k, h in enumerate(eqs):
+            lf = linear_form(h.expr)
+            if lf is None:
+                continue
+            for a in sorted(lf[0], key=str):
+                for t in sorted(terms, key=str):
+                    m = t / a
+                    if a == t or a not in Mul.make_args(t) and not (
+                            isinstance(t, Pow) and t.base == a
+                            and t.exp.is_Integer and t.exp > 1) and not any(
+                            isinstance(f, Pow) and f.base == a
+                            and f.exp.is_Integer and f.exp > 1
+                            for f in Mul.make_args(t)):
+                        continue
+                    if (k, m) in seen or len(r) >= limit:
+                        continue
+                    seen.add((k, m))
+                    todo.append(Hyp(expand(m * h.expr), "=", (
+                        "product", h, Hyp(m, None, str(m)))))
+                    r.append(todo[-1])
+    return r
+
+
 def assumption_hyps (exprs):
     """Hyp's from the assumptions of SymPy of the atoms in exprs (x > 0
     for a positive x, exp(t) > 0, ...)."""
@@ -449,6 +486,10 @@ def linarith_refute (hyps, products=False, hints=(), max_rows=4000):
             # The signs of the symbols are factors too.
             hs = hs + symbol_sign_hyps([h.expr for h in hs], hs)
         tries.append(hs + product_hyps(hs if products else [], hints))
+        if products:
+            es = equation_products(tries[-1])
+            if es:
+                tries.append(tries[-1] + es)
     for t in tries:
         cert = farkas_certificate(t, max_rows=max_rows)
         c = check_certificate(t, cert)
