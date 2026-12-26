@@ -5,6 +5,16 @@ All notable changes are recorded here.  The format is based on
 tagged as `vX.Y.Z` on GitHub.
 
 
+## [0.79.1] - 2026-12-26
+
+### Fixed
+- `by_rule` (and any resolution) did not end when the conclusion of the
+  rule and the subgoal were long `∧` that do not match, e.g. a
+  conjunction of `∃` statements that differ in one part, depending on
+  the order of the subgoals.  A long `∧` with metavariables is matched
+  in any order now, not only in the order of its parts.
+
+
 ## [0.79.0] - 2026-12-26
 
 ### Added

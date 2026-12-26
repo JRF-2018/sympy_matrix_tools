@@ -10,7 +10,7 @@ in the logical notation.
 
 See docs/logic.md and docs/fol.md.
 """
-__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
+__version__ = '0.79.1' # Time-stamp: <2026-12-26T09:31:39Z>
 
 import re
 import functools
@@ -32,7 +32,8 @@ from .matrix_symbol import make_dummy, make_wild, fresh_symbols, \
 from .unif_tools import rename_bound_symbols_uniquely, construct_term, \
     xreplace_avoiding, renamed_symbol
 from .apply import Apply, MatApply, PredApply
-from .hounif import ho_unify, eval_matrix_ops, _keeps_assumptions
+from .hounif import ho_unify, eval_matrix_ops, _keeps_assumptions, \
+    MAX_AC_ARGS
 from .kinds import fact_kinds, with_facts, takes, kind, is_quantifier, \
     quantifier_kinds, at_kind
 
@@ -868,6 +869,10 @@ def _match_or_unify_in (z1, z2, d):
             if r is not None:
                 yield r
         w = z1.atoms(Wild) | z2.atoms(Wild)
+        # The unify of SymPy tries all the orders of a ∧ or ∨.
+        if any(len(a.args) > MAX_AC_ARGS for z in (z1, z2)
+               for a in z.atoms(And, Or)):
+            return
         try:
             yield from unify(z1, z2, variables=w)
         except Exception:
@@ -877,6 +882,16 @@ def _match_or_unify_in (z1, z2, d):
     binders = set()
     for lam in z1.atoms(Lambda) | z2.atoms(Lambda):
         binders |= set(lam.signature)
+    if not (z1.atoms(Wild) | z2.atoms(Wild)) - binders:
+        # No metavariable: z1 and z2 are the same formula up to the
+        # names of the bound variables, or there is no unifier.  The
+        # unify of SymPy would try all the orders of the parts of a ∧
+        # (n! of them; since 0.79.1).
+        if next(ho_unify(z1, z2), None) == {} \
+           or alpha_key(z1, all_binders=True) \
+           == alpha_key(z2, all_binders=True):
+            yield {}
+        return
     def subst (z, r):
         for i in range(10):
             z2 = eval_matrix_ops(xreplace_avoiding(z, r))

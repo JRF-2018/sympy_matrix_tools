@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '0.79.0' # Time-stamp: <2026-12-26T08:43:36Z>
+__version__ = '0.79.1' # Time-stamp: <2026-12-26T09:31:39Z>
 """Tests of 0.79.0: by_cases, by_subst, equations times terms in
 by_linarith(products=True), the negated conclusion in inst=True, and
 the advice of by_auto when it fails."""
@@ -200,3 +200,41 @@ def test_is_statement ():
     assert not _is_statement(p('∀x. ∃y. P(x, y)'), p('∀x. ∃y. P(y, x)'))
     assert not _is_statement(p('∃x. P(x)'), p('∃x. P(x)',
                                               symbols={'x': N}))
+
+
+def _village (broken, extra=""):
+    # ∃ of many variables over a long ∧, with one part negated.
+    N = ['x%d' % i for i in range(12)]
+    ps = ['[x0 <= x1*x2]', '[x3 < 1]', '[x4*x5 < x6]', '[x7 <= x8]',
+          '[x9 < x10]', '[x11*x1 <= x2*x3]']
+    return '∃%s. %s ∧ %s%s' % (
+        ' '.join(N), ' ∧ '.join('[0 <= %s]' % v for v in N),
+        ' ∧ '.join('¬' + p if i == broken else p
+                   for i, p in enumerate(ps)), extra)
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0), (4, 0, 2, 5)])
+def test_by_rule_long_conjunctions (order):
+    # The unify of SymPy tried all the orders of the ∧ of the subgoal
+    # that does not match (did not end in 0.79.0).
+    ss = [_village(k) for k in order]
+    ths = [Theorem('v%d' % k, s, axiom=True, symbols=R)
+           for k, s in enumerate(ss)]
+    assert T(' ∧ '.join('(%s)' % s for s in ss),
+             by_steps(*[by_rule(th) for th in ths])).verify()
+
+
+def test_by_rule_long_conjunction_with_metavariable ():
+    th = Theorem('v', '∀z. ' + _village(0, ' ∧ P(z)'), axiom=True,
+                 symbols=R)
+    assert T(_village(0, ' ∧ P(3)'), by_rule(th)).verify()
+    with pytest.raises(ProofError):
+        T(_village(1, ' ∧ P(3)'), by_rule(th)).verify()
+    # The order of the ∧ depends on the names (z and b).
+    ex = '∃%s. ' % ' '.join('x%d' % i for i in range(7))
+    ps = ' ∧ '.join(['[0 < x%d]' % i for i in range(7)] + ['[x1 < 1]'])
+    th = Theorem('w', '∀z. ' + ex + ps + ' ∧ [x0 <= z]', axiom=True,
+                 symbols=R)
+    assert T(ex + ps + ' ∧ [x0 <= b]', by_rule(th)).verify()
+    with pytest.raises(ProofError):
+        T(ex + ps + ' ∧ [b <= x0]', by_rule(th)).verify()

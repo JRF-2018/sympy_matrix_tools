@@ -13,7 +13,7 @@ more than one unifier.  For associative operators (And, Or, Add, Mul, MatAdd and
 MatMul), a metavariable may stand for several arguments, e.g. ?M + ?N
 unifies with A + B + C.
 """
-__version__ = '0.75.0' # Time-stamp: <2026-12-22T14:53:51Z>
+__version__ = '0.79.1' # Time-stamp: <2026-12-26T09:31:39Z>
 
 from itertools import permutations, combinations
 from sympy import Wild, Lambda, Dummy, And, Or, Add, Mul, Equivalent, \
@@ -29,6 +29,7 @@ from sympy.functions.elementary.miscellaneous import IdentityFunction
 _COMMUTATIVE = (And, Or, Equivalent)
 MAX_PERMUTATION_ARGS = 5
 MAX_AC_ARGS = 8
+MAX_COMMUTATIVE_STEPS = 4000
 
 
 def eval_matrix_ops (z):
@@ -504,7 +505,48 @@ def _unify_struct (s, t, sigma, local):
                     seen.append(r)
                     yield r
         return
+    if _is_commutative_op(s):
+        seen = []
+        for g in (_unify_args(s.args, t.args, sigma, local),
+                  _unify_commutative(s.args, t.args, sigma, local)):
+            for r in g:
+                if r not in seen:
+                    seen.append(r)
+                    yield r
+        return
     yield from _unify_args(s.args, t.args, sigma, local)
+
+
+def _unify_commutative (sargs, targs, sigma, local):
+    # The arguments of a long ∧ in any order (since 0.79.1; their order
+    # depends on the names of the variables): those that unify with
+    # the fewest arguments of the other side first, in a bounded number
+    # of steps.
+    l = []
+    for a in sargs:
+        js = [j for j, b in enumerate(targs)
+              if next(_unify(a, b, sigma, local), None) is not None]
+        if not js:
+            return
+        l.append((a, js))
+    l.sort(key=lambda p: len(p[1]))
+    steps = [MAX_COMMUTATIVE_STEPS]
+
+    def go (i, used, sigma):
+        if i == len(l):
+            yield sigma
+            return
+        a, js = l[i]
+        for j in js:
+            if j in used:
+                continue
+            steps[0] -= 1
+            if steps[0] < 0:
+                return
+            for r in _unify(a, targs[j], sigma, local):
+                yield from go(i + 1, used | {j}, r)
+
+    yield from go(0, frozenset(), sigma)
 
 
 def _is_var (a):
